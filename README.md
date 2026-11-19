@@ -6,7 +6,7 @@ decompilation of *Sonic Advance 3*.
 The game's C code is compiled for the 3DS's ARM11 processor instead of running in a
 GBA emulator. It uses sa3's own portable build (the one its SDL PC port uses), with
 a 3DS platform layer in place of SDL. The approach follows
-[pmd-red-3ds](https://github.com/ethangarsia517/pmd-red-3ds).
+[pmd-red-3ds](https://github.com/nibbles517/pmd-red-3ds).
 
 **Status:** stage 1, untested on hardware. The whole game compiles for the 3DS
 CPU and links with the 3DS backend; nothing has run yet. See

@@ -17,7 +17,7 @@ Needs an `arm-none-eabi` GCC (the one you use for pmd-red-3ds's `make prelink`
 is fine), host GCC/G++, libpng and Python 3, as sa3 itself does.
 
 ```sh
-git clone https://github.com/ethangarsia517/sa3-3ds
+git clone https://github.com/nibbles517/sa3-3ds
 cd sa3-3ds
 tools/bootstrap.sh                                  # fetch SAT-R/sa3 at the pinned commit, apply the patch
 cp /path/to/your-rom.gba build/upstream/baserom_sa3.gba
