@@ -1125,7 +1125,14 @@ static void FillSpan(uint8_t *wm, int lo, int hi, uint8_t value)
 // Lines a window can reach: 160, or the wide view's height. A window that
 // reaches the GBA screen's bottom reaches the wide screen's bottom.
 static int sVLimit = GBA_H;
-static inline int WinBottom(int hi) { return (sWide && hi >= GBA_H) ? sViewH : hi; }
+// (sa3-3ds: the game's wide view uses the screen's lines; only a bottom at
+// the GBA screen's, which some code still writes as 160, is stretched)
+static inline int WinBottom(int hi)
+{
+    if (PMD_WIDE_HACKS)
+        return (sWide && hi >= GBA_H) ? sViewH : hi;
+    return (sWide && hi == GBA_H) ? sViewH : hi;
+}
 
 // The window mask of a line: per pixel (wm), bits 0-3 BG0-3, bit 4 OBJ,
 // bit 5 colour effects. Returns the bits set everywhere on the line (the AND

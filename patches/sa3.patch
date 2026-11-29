@@ -297,10 +297,15 @@ index 8e7aa2c..e805ea2 100644
                  if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
                      sp0C = 64;
 diff --git a/src/core.c b/src/core.c
-index 32caf61..b1793fc 100644
+index 32caf61..c96b75a 100644
 --- a/src/core.c
 +++ b/src/core.c
-@@ -57,7 +57,7 @@ u32 gMultiSioStatusFlags = 0;
+@@ -1,3 +1,4 @@
++#include <string.h>
+ #include "global.h"
+ #include "core.h"
+ #include "color.h"
+@@ -57,7 +58,7 @@ u32 gMultiSioStatusFlags = 0;
  bool8 gMultiSioEnabled = FALSE;
  
  struct Task *gTaskPtrs[] ALIGNED(16) = {};
@@ -309,6 +314,34 @@ index 32caf61..b1793fc 100644
  u16 gObjPalette[] = {};
  Tilemap **gTilemapsRef = NULL;
  u32 gFrameCount = 0;
+@@ -674,6 +675,13 @@ void UpdateScreenDma(void)
+                   OAM_SIZE / 4);
+         DmaCopy16(3, gOamBuffer + (OAM_ENTRY_COUNT / 4) * 3, (void *)OAM + (OAM_ENTRY_COUNT * (OAM_DATA_SIZE_AFFINE / 4) * 3),
+                   OAM_SIZE / 4);
++#if PLATFORM_3DS
++        {
++            extern s16 gPortOamBufferY[OAM_ENTRY_COUNT];
++            extern s16 gPortOamY[128]; // (the renderer's: port/core/pmd; sprite.c)
++            memcpy(gPortOamY, gPortOamBufferY, sizeof(gPortOamBufferY));
++        }
++#endif
+     }
+ 
+     for (i = 0; i < gNumVBlankIntrs; i++) {
+@@ -801,6 +809,13 @@ void UpdateScreenCpuSet(void)
+     if (sLastCalledVblankFuncId == VBLANK_FUNC_ID_NONE) {
+         ProcessOamBuffers();
+         CpuFastCopy(gOamBuffer, (void *)OAM, OAM_SIZE);
++#if PLATFORM_3DS
++        {
++            extern s16 gPortOamBufferY[OAM_ENTRY_COUNT];
++            extern s16 gPortOamY[128]; // (the renderer's: port/core/pmd)
++            memcpy(gPortOamY, gPortOamBufferY, sizeof(gPortOamBufferY));
++        }
++#endif
+     }
+ 
+     for (i = 0; i < gNumVBlankIntrs; i++) {
 diff --git a/src/game/sa3/bosses/boss_extra.c b/src/game/sa3/bosses/boss_extra.c
 index ba3910e..079d75f 100644
 --- a/src/game/sa3/bosses/boss_extra.c
@@ -740,6 +773,101 @@ index ebcd6e1..714d7ab 100644
  }
  
  void UpdateCamera(s16 arg0)
+diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
+index b47e73d..c441ff3 100644
+--- a/src/game/sa3/stage/intro.c
++++ b/src/game/sa3/stage/intro.c
+@@ -66,6 +66,19 @@ typedef struct {
+ } StageIntro_170;
+ 
+ void Task_170_80577D4(void);
++
++#if PLATFORM_3DS
++// sa3-3ds: in the wide view (port/core/view.c) the act's title card keeps
++// its GBA layout (the names stop by the strip, as on the GBA's 240x160),
++// all of it CARD_OY lower.
++#define CARD_OY (gPortWideView ? 64 : 0)
++#define CARD_W  240
++#define CARD_H  160
++#else
++#define CARD_OY 0
++#define CARD_W  DISPLAY_WIDTH
++#define CARD_H  DISPLAY_HEIGHT
++#endif
+ void Task_70_8057054(void);
+ void Task_70_805722C(void);
+ void Task_70_80572CC(void);
+@@ -229,7 +242,7 @@ void CreateStageIntro(void)
+     strc->unk0 = 0;
+     strc->unk1 = zone;
+     strc->unk2 = (u8)(var_r6 - 3);
+-    strc->unk5 = 80;
++    strc->unk5 = 80 + CARD_OY;
+     strc->unk6 = 80;
+     strc->unkA = 0;
+     strc->unkC = 0x100;
+@@ -383,7 +396,7 @@ void CreateStageIntro(void)
+     s->animSpeed = 0x10;
+     s->palId = 0;
+     s->x = 200;
+-    s->y = 150;
++    s->y = 150 + CARD_OY;
+     s->frameFlags = (gNextFreeAffineIndex++ | 0x60);
+     UpdateSpriteAnimation(s);
+ 
+@@ -520,7 +533,7 @@ void Task_170_805732C()
+ 
+     s = strc170->sprites20;
+     strc170->unkA++;
+-    strc170->unk5 = ((strc170->unkA * 7) >> 1) + 80;
++    strc170->unk5 = ((strc170->unkA * 7) >> 1) + 80 + CARD_OY;
+     if (strc170->unkA > 8U) {
+         if (strc170->unkC != 0) {
+             strc170->unkC -= 0x10;
+@@ -614,13 +627,13 @@ void Task_170_80573AC()
+     strc170->unk10 += strc170->unk18;
+     strc170->unk14 += strc170->unk1C;
+     var_r5 = I(strc170->unk10);
+-    var_r8 = I(strc170->unk14);
++    var_r8 = I(strc170->unk14) + CARD_OY;
+ 
+-    if (var_r5 < DISPLAY_WIDTH - 20) {
+-        var_r5 = DISPLAY_WIDTH - 20;
++    if (var_r5 < CARD_W - 20) {
++        var_r5 = CARD_W - 20;
+     }
+-    if (var_r8 > DISPLAY_HEIGHT - 40) {
+-        var_r8 = DISPLAY_HEIGHT - 40;
++    if (var_r8 > CARD_H - 40 + CARD_OY) {
++        var_r8 = CARD_H - 40 + CARD_OY;
+     }
+ 
+     var_r5 = var_r5 - gUnknown_080D1D7C[strc170->unk4][1];
+@@ -693,7 +706,7 @@ void Task_170_80575F0()
+ 
+         s = &strc170->sprite138;
+         s->x = 200 - temp_r5;
+-        s->y = 150;
++        s->y = 150 + CARD_OY;
+         s->frameFlags = 0;
+         UpdateSpriteAnimation(s);
+         DisplaySprite(s);
+@@ -767,6 +780,15 @@ void sub_8057848(void)
+     if (y > DISPLAY_HEIGHT) {
+         y = DISPLAY_HEIGHT;
+     }
++#if PLATFORM_3DS
++    // (the card CARD_OY lower: its edges at the GBA screen's edges, the screen's)
++    if (strc170->unk5 - CARD_OY - strc170->unk6 <= 0) {
++        x = 0;
++    }
++    if (strc170->unk5 - CARD_OY + strc170->unk6 >= CARD_H) {
++        y = DISPLAY_HEIGHT;
++    }
++#endif
+     gWinRegs[WINREG_WIN0H] = WIN_RANGE(0, DISPLAY_WIDTH);
+     gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
+     gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
 index 314b5e5..a1cdd9d 100644
 --- a/src/game/sa3/stage/player.c
@@ -943,10 +1071,28 @@ index 8177621..335a793 100644
      for (int dmaNum = 0; dmaNum < DMA_COUNT; dmaNum++) {
          struct DMATransfer *dma = &DMAList[dmaNum];
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..7f6964c 100644
+index 01961e2..1bb15cd 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
-@@ -895,6 +895,9 @@ void DisplaySprite(Sprite *s)
+@@ -11,6 +11,17 @@
+ #include "constants/anim_commands.h"
+ #include "constants/move_states.h"
+ 
++#if PLATFORM_3DS
++// sa3-3ds: each sprite's whole y (OAM keeps 8 bits, which a 240-line screen
++// can't tell apart: the wide view, port/core/view.c), from DisplaySprite to
++// the renderer (gPortOamY, copied in VBlank with OAM: core.c). An entry
++// without one gets a value whose low byte doesn't match, which the renderer
++// ignores (the GBA's rule then).
++static s16 sPortMallocY[OAM_ENTRY_COUNT];
++static u8 sPortMallocYValid[OAM_ENTRY_COUNT];
++s16 gPortOamBufferY[OAM_ENTRY_COUNT];
++#endif
++
+ extern const AnimationCommandFunc animCmdTable[];
+ 
+ #define ReadInstruction(script, cursor) ((void *)(script) + (cursor * sizeof(s32)))
+@@ -895,7 +906,14 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -954,8 +1100,42 @@ index 01961e2..7f6964c 100644
 +            // data has it set, which would make the sprite affine with a stale matrix.
 +            oam->all.attr0 &= ~0x100;
              oam->all.attr0 |= sp14;
++#if PLATFORM_3DS
++            sPortMallocY[oam - gOamMallocBuffer] = y + sprY;
++            sPortMallocYValid[oam - gOamMallocBuffer] = 1;
++#endif
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
+             if (oam->split.bpp) {
+@@ -1077,6 +1095,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+ //
+ // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
+ // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
++
+ OamData *OamMalloc(u8 order)
+ {
+     OamData *result;
+@@ -1100,6 +1119,9 @@ OamData *OamMalloc(u8 order)
+ 
+         gOamFreeIndex++;
+         result = &gOamMallocBuffer[gOamFreeIndex - 1];
++#if PLATFORM_3DS
++        sPortMallocYValid[gOamFreeIndex - 1] = 0;
++#endif
+     }
+ 
+     return result;
+@@ -1123,6 +1145,10 @@ void ProcessOamBuffers(void)
+             byteArray += index;
+             newI = i++;
+             *byteArray = newI;
++#if PLATFORM_3DS
++            gPortOamBufferY[newI]
++                = sPortMallocYValid[index] ? sPortMallocY[index] : (s16)(gOamMallocBuffer[index].split.y ^ 1);
++#endif
+             index = gOamMallocBuffer[index].split.fractional;
+         };
+     }
 diff --git a/src/task.c b/src/task.c
 index 4a3d8b9..a0032da 100644
 --- a/src/task.c

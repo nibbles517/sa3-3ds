@@ -14,6 +14,7 @@
 //   <frame> spstage <zone>     jump to zone 0-6's Special Stage
 //   <frame> entities <level>   list a level's (zone * 10 + act) interactables
 //   <frame> move <x> <y>       put player 1 at a world position
+//   <frame> oam                print the visible OAM entries
 //   <frame> wide <0|1>         the wide view wanted (as X): from the next area on
 //   <frame> quit
 
@@ -28,12 +29,13 @@
 
 const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
 void HostDebug_MovePlayer(int x, int y);
+void HostDebug_PrintOam(void);
 struct Cmd {
     uint32_t frame;
     int type;
@@ -102,6 +104,8 @@ static void LoadScript(const char *path)
             snprintf(c->name, sizeof(c->name), "%s", arg);
         } else if (strcmp(what, "quit") == 0) {
             c->type = CMD_QUIT;
+        } else if (strcmp(what, "oam") == 0) {
+            c->type = CMD_OAM;
         } else if (strcmp(what, "wide") == 0) {
             c->type = CMD_WIDE;
             c->frames = (uint32_t)atoi(arg);
@@ -192,6 +196,9 @@ void Backend_EndFrame(void)
         case CMD_DUMP:
             snprintf(sDumpName, sizeof(sDumpName), "%s", c->name);
             Port_RequestDump();
+            break;
+        case CMD_OAM:
+            HostDebug_PrintOam();
             break;
         case CMD_WIDE:
             if (Port_WideViewWanted() != (c->frames != 0))
