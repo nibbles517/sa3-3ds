@@ -127,6 +127,19 @@ index 3e3935a..d2c033e 100644
  
  ### SUB-PROGRAMS ###
  
+diff --git a/include/game/special_stage.h b/include/game/special_stage.h
+index 49251a5..3e5f167 100644
+--- a/include/game/special_stage.h
++++ b/include/game/special_stage.h
+@@ -247,6 +247,8 @@ typedef struct {
+     s16 unk8;
+     s16 unkA;
+     s8 unkC;
++    // agbcc pads structs to 4 bytes; the ROM's course tables have 16-byte entries.
++    u8 padD[3];
+ } Strc_8E2EF8C;
+ 
+ // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
 index 25cbe5b..cc8ac44 100644
 --- a/include/gba/defines.h
@@ -432,10 +445,15 @@ index e362b62..2e9808c 100644
  {
      // Unfinished (see #else block)
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
-index be31742..895d7c1 100644
+index be31742..f586792 100644
 --- a/src/game/sa3/special_stage.c
 +++ b/src/game/sa3/special_stage.c
-@@ -1199,6 +1199,7 @@ void Task_80B3080(void)
+@@ -1,3 +1,4 @@
++#include <stddef.h>
+ #include "global.h"
+ #include "core.h"
+ #include "trig.h"
+@@ -1199,6 +1200,7 @@ void Task_80B3080(void)
              /* bg2pb */ *ioDataS16++ = (s16)((s32)(sp10 * temp_r2_2) >> 0x10);
              /* bg2pc */ *ioDataS16++ = (s16)((s32)(temp_r2_2 * temp_r3) >> 0x10);
              /* bg2pd */ *ioDataS16++ = (s16)temp_r1_4;
@@ -443,6 +461,95 @@ index be31742..895d7c1 100644
          }
  #endif
          temp_r3_2 = (s32)(v) >> 0x10;
+@@ -3537,6 +3539,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
+     }
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: a working (not matching) sub_80B67C4, from its assembly
++// (asm/non_matching/game/sa3/spstg__sub_80B67C4.inc), until the decompilation
++// finishes it: then delete this and use that. The draft below always stepped
++// its binary search the same way, so no ring was ever on screen.
++//
++// Projects a Special Stage object (arg1: its position) onto the screen
++// (arg0); 0 if it is off it. The floor rows' depths are in arg2->unkB0[].y,
++// their half-widths in .x; arg3 is a vertical offset.
++s16 sub_80B67C4(Strc_8E2EF8C_2 *arg0, Strc_8E2EF8C_3 *arg1, SpStgContext *arg2, s32 arg3)
++{
++    Arg2Task0 *task0 = TASK_DATA(arg2->task0);
++    Arg2TaskC *taskC = TASK_DATA(arg2->taskC);
++    const s32 *scale = (const s32 *)task0->unkC;
++    // (160 rows, though declared as 8: through a plain pointer)
++    const Vec2_32 *rows = (const Vec2_32 *)((const u8 *)arg2 + offsetof(SpStgContext, unkB0));
++    u32 angle = (-arg2->unk8BC) & 0x3FF;
++    s32 sin4 = gSineTable[angle] * 4;
++    s32 cosv = gSineTable[angle + 0x100] >> 6;
++    s32 dx = (taskC->unk4C - arg1->unk0) >> 8;
++    s32 dz = (arg2->unk8B4 - arg1->unk4) >> 8;
++    s32 side = ((sin4 >> 8) * dz + cosv * dx) >> 2;
++    s32 depth = (((-sin4) >> 8) * dx + cosv * dz) >> 1;
++    s16 step, row;
++    s32 halfW, lo, hi;
++
++    if (depth <= arg2->unk5AC || depth >= rows[arg2->unk8DF].y) {
++        return 0;
++    }
++
++    // The floor row at that depth (rows unk8DF..0x9F, depths decreasing down)
++    step = arg2->unk8E0;
++    row = arg2->unk8E1;
++    while (step != 0) {
++        if (row > 0x9F) {
++            row = row - (step >> 1);
++        } else if (row < arg2->unk8DF) {
++            row = row + (step >> 1);
++        } else if (rows[row].y > depth) {
++            row = row + (step >> 1);
++        } else if (rows[row].y < depth) {
++            row = row - (step >> 1);
++        } else {
++            break;
++        }
++        step >>= 1;
++    }
++
++    halfW = rows[row].x >> 1;
++    lo = (-halfW * 9) >> 3;
++    hi = (halfW * 9) >> 3;
++    if (side <= lo || side >= hi) {
++        return 0;
++    }
++
++    arg0->unkA = row;
++    arg0->unk4 = (s16)(row - arg1->unkE - (((s32)arg1->unk12 << 16) / scale[row]) + arg3);
++    arg0->unk8 = 120 - ((side * 135) / hi);
++    arg0->unk2 = arg0->unk8 - arg1->unkC;
++    if (arg1->unk8 != 0) {
++        arg0->unk6 = (((arg1->unk8 * 8) / scale[row]) * 9) >> 2;
++    } else {
++        arg0->unk6 = 0;
++    }
++    {
++        // The sprite's rotation/scale matrix: halfwords at 0x0C-0x13 (the
++        // struct still has bytes there), written to OAM by sub_80B5CC4 & co.
++        u16 *matrix = (u16 *)((u8 *)arg0 + 0x0C);
++        matrix[0] = matrix[3] = scale[row] >> 8; // pa, pd
++        matrix[1] = matrix[2] = 0; // pb, pc
++    }
++    return 1;
++}
++#else
+ // (58.02%) https://decomp.me/scratch/JZSdj
+ NONMATCH("asm/non_matching/game/sa3/spstg__sub_80B67C4.inc",
+          s16 sub_80B67C4(Strc_8E2EF8C_2 *arg0, Strc_8E2EF8C_3 *arg1, SpStgContext *arg2, s32 arg3))
+@@ -3624,6 +3700,7 @@ block_15:
+     return 0;
+ }
+ END_NONMATCH
++#endif
+ 
+ void sub_8E8_80B69B4(Sprite *s)
+ {
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
 index 314b5e5..a1cdd9d 100644
 --- a/src/game/sa3/stage/player.c
