@@ -125,7 +125,9 @@ with a backend that runs without a screen, driven by a script:
 `build/sa3host script.txt` writes `host-out/menu.ppm` and `host-out/menu.bin`
 (a frame dump as above). `press KEYS [n]` holds keys (e.g. `A+RIGHT`) for n
 frames. `spstage N` jumps to zone N's (0-6) Special Stage, as entering one
-from a level does. This reproduces most bugs without a 3DS.
+from a level does. `stage Z A` jumps to zone Z (0-7), act A (2 is the zone's
+hub, 3-5 acts 1-3, 7 the boss), `move X Y` puts the player at a world
+position, and `entities L` lists level L's (zone × 10 + act) objects. This reproduces most bugs without a 3DS.
 
 ## The shared build (GitHub Actions)
 

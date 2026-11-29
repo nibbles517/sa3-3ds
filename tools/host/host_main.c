@@ -10,7 +10,10 @@
 //                                              LEFT RIGHT L R, joined with +
 //   <frame> shot <name>        that frame's picture -> <folder>/<name>.ppm
 //   <frame> dump <name>        a frame dump of the next frame -> <name>.bin
+//   <frame> stage <zone> [act] jump to a zone (0-7) and act (default 2: its hub)
 //   <frame> spstage <zone>     jump to zone 0-6's Special Stage
+//   <frame> entities <level>   list a level's (zone * 10 + act) interactables
+//   <frame> move <x> <y>       put player 1 at a world position
 //   <frame> quit
 
 #include <stdarg.h>
@@ -24,9 +27,12 @@
 
 const int Backend_Version6_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
+void HostDebug_StartStage(int zone, int act);
+void HostDebug_ListInteractables(int level);
+void HostDebug_MovePlayer(int x, int y);
 struct Cmd {
     uint32_t frame;
     int type;
@@ -95,6 +101,15 @@ static void LoadScript(const char *path)
             snprintf(c->name, sizeof(c->name), "%s", arg);
         } else if (strcmp(what, "quit") == 0) {
             c->type = CMD_QUIT;
+        } else if (strcmp(what, "move") == 0) {
+            c->type = CMD_MOVE;
+            c->frames = (uint32_t)atoi(arg) * 65536 + n;
+        } else if (strcmp(what, "entities") == 0) {
+            c->type = CMD_ENTITIES;
+            c->frames = (uint32_t)atoi(arg);
+        } else if (strcmp(what, "stage") == 0) {
+            c->type = CMD_STAGE;
+            c->frames = (uint32_t)atoi(arg) * 16 + (got >= 4 ? n : 2);
         } else if (strcmp(what, "spstage") == 0) {
             c->type = CMD_SPSTAGE;
             c->frames = (uint32_t)atoi(arg);
@@ -173,6 +188,16 @@ void Backend_EndFrame(void)
         case CMD_DUMP:
             snprintf(sDumpName, sizeof(sDumpName), "%s", c->name);
             Port_RequestDump();
+            break;
+        case CMD_MOVE:
+            HostDebug_MovePlayer((int)(c->frames >> 16), (int)(c->frames & 0xFFFF));
+            break;
+        case CMD_ENTITIES:
+            HostDebug_ListInteractables((int)c->frames);
+            break;
+        case CMD_STAGE:
+            printf("frame %u: stage %u act %u\n", f, c->frames / 16, c->frames % 16);
+            HostDebug_StartStage((int)(c->frames / 16), (int)(c->frames % 16));
             break;
         case CMD_SPSTAGE:
             printf("frame %u: special stage %u\n", f, c->frames);

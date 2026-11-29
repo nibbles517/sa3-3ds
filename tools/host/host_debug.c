@@ -1,14 +1,20 @@
 // Debug jumps for the headless runner, compiled with sa3's own headers
 // (tools/host/build.sh). Called between frames, outside the task loop.
+#include <stdio.h>
+#include <stdlib.h>
 #include "global.h"
 #include "core.h"
 #include "task.h"
 #include "game/sa3/stage/stage.h"
 #include "game/shared/stage/player.h"
+#include "constants/zones.h"
+#include "game/shared/stage/entity.h"
+#include "game/shared/stage/camera.h"
 
 extern void sub_8001E58(void);
 extern void sub_8003D2C(void);
 extern void sub_80B1AF4(s16 character, s16 zone, u8 collectedEmeralds);
+#include "game/shared/stage/intro.h"
 
 // What the game does on entering a Special Stage (code_1_3.c), for zone 0-6.
 void HostDebug_StartSpecialStage(int zone)
@@ -24,4 +30,60 @@ void HostDebug_StartSpecialStage(int zone)
     gStageData.unkD = 0;
     p = &gPlayers[gStageData.playerIndex];
     sub_80B1AF4(p->charFlags.character, zone, 0);
+}
+
+// What a zone warp does (zone_warp.c), for any zone (0-7) and act
+// (constants/zones.h: 2 the zone's hub, 3-5 acts 1-3, 7 the boss).
+void HostDebug_StartStage(int zone, int act)
+{
+    gStageData.zone = zone;
+    gStageData.act = act;
+    gStageData.currentLevel = LEVEL_INDEX(zone, act);
+    gStageData.nextMapIndex = LEVEL_INDEX(zone, act);
+    gStageData.unkC = 0;
+    sub_8003D2C();
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    StageIntro_ShowZoneName(gStageData.zone, 0, 0);
+}
+
+// Every interactable placed in a level (zone * 10 + act): its type (the index
+// into gSpriteInits_Interactables, entities_manager.c) and world position.
+extern const RLCompressed *const gSpritePosData_interactables[];
+void HostDebug_ListInteractables(int level)
+{
+    const RLCompressed *rl = gSpritePosData_interactables[level];
+    u32 *buf = malloc(rl->size), *data;
+    u32 regionsX, regionsY, rx, ry;
+
+    RLUnCompWram(rl, buf);
+    regionsX = buf[1]; // (buf[0]: the size)
+    regionsY = buf[2];
+    data = buf + 3;
+    for (ry = 0; ry < regionsY; ry++) {
+        for (rx = 0; rx < regionsX; rx++) {
+            u32 start = data[regionsX * ry + rx];
+            MapEntity *me;
+            if (start == 0)
+                continue;
+            for (me = (MapEntity *)((u8 *)data + start - 8); (s8)me->x != -1; me++) {
+                if ((s8)me->x < -2)
+                    continue;
+                printf("interactable %3d at %5u,%5u data %d %d %d %d %d\n", me->index, TO_WORLD_POS(me->x, rx),
+                       TO_WORLD_POS(me->y, ry), me->d.sData[0], me->d.sData[1], me->d.sData[2], me->d.sData[3], 0);
+            }
+        }
+    }
+    free(buf);
+}
+
+// Puts player 1 (and the camera after it) at a world position.
+void HostDebug_MovePlayer(int x, int y)
+{
+    Player *p = &gPlayers[gStageData.playerIndex];
+    p->qWorldX = Q(x);
+    p->qWorldY = Q(y);
+    p->qSpeedAirX = p->qSpeedAirY = p->qSpeedGround = 0;
 }
