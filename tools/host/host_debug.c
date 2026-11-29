@@ -7,6 +7,7 @@
 #include "task.h"
 #include "game/sa3/stage/stage.h"
 #include "game/shared/stage/player.h"
+#include "game/shared/stage/player_callbacks.h"
 #include "constants/zones.h"
 #include "game/shared/stage/entity.h"
 #include "game/shared/stage/camera.h"
@@ -32,10 +33,19 @@ void HostDebug_StartSpecialStage(int zone)
     sub_80B1AF4(p->charFlags.character, zone, 0);
 }
 
-// What a zone warp does (zone_warp.c), for any zone (0-7) and act
-// (constants/zones.h: 2 the zone's hub, 3-5 acts 1-3, 7 the boss).
+// What a zone warp does (zone_warp.c), for any zone's hub (act 2); other acts
+// (constants/zones.h: 3-5 acts 1-3, 7 the boss) as an Act Ring does, from a
+// stage already running (jump to the zone's hub first).
 void HostDebug_StartStage(int zone, int act)
 {
+    if (act != ACT_HUB) {
+        // What an Act Ring does (act_ring.c): needs a stage running, e.g. a hub
+        gStageData.zone = zone;
+        gStageData.nextMapIndex = LEVEL_INDEX(zone, act);
+        gStageData.unkC = 0;
+        SetPlayerCallback(&gPlayers[gStageData.playerIndex], Player_800AD24);
+        return;
+    }
     gStageData.zone = zone;
     gStageData.act = act;
     gStageData.currentLevel = LEVEL_INDEX(zone, act);
@@ -72,7 +82,7 @@ void HostDebug_ListInteractables(int level)
                 if ((s8)me->x < -2)
                     continue;
                 printf("interactable %3d at %5u,%5u data %d %d %d %d %d\n", me->index, TO_WORLD_POS(me->x, rx),
-                       TO_WORLD_POS(me->y, ry), me->d.sData[0], me->d.sData[1], me->d.sData[2], me->d.sData[3], 0);
+                       TO_WORLD_POS(me->y, ry), me->d.sData[0], me->d.sData[1], me->d.sData[2], me->d.sData[3], me->d.sData[4]);
             }
         }
     }
@@ -86,4 +96,6 @@ void HostDebug_MovePlayer(int x, int y)
     p->qWorldX = Q(x);
     p->qWorldY = Q(y);
     p->qSpeedAirX = p->qSpeedAirY = p->qSpeedGround = 0;
+    gCamera.x = x - DISPLAY_WIDTH / 2;
+    gCamera.y = y - DISPLAY_HEIGHT / 2;
 }
