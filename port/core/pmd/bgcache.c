@@ -54,7 +54,7 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
     unsigned rows = 0; // 2 bits per row: 0 clear, 1 some, 2 opaque
     unsigned dPx = 0, dIdx = 0; // (whether the tile's pixels, colour numbers changed: the GPU's texture)
 
-    if (e < 0 || (c->wideMap && e == PORT_WIDE_BLACK)) {
+    if (e < 0 || (PMD_WIDE_HACKS && c->wideMap && e == PORT_WIDE_BLACK)) {
         uint16_t v = e < 0 ? TRANSPARENT : 0; // (the wide map's black: opaque)
         uint8_t n = e < 0 ? 0 : 0x10;
         for (int r = 0; r < 8; r++)
@@ -199,7 +199,7 @@ static void BuildTable(BgCache *c)
 // Tile data or palette of entry e changed since the last Prepare.
 static inline int EntryChanged(const BgCache *c, unsigned e, unsigned palChanged)
 {
-    if (c->wideMap && e == PORT_WIDE_BLACK)
+    if (PMD_WIDE_HACKS && c->wideMap && e == PORT_WIDE_BLACK)
         return 0;
     if (c->edge && e == EDGE_TILE)
         e = 0;
@@ -331,7 +331,7 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
                 want.screenBase = ((cnt >> 8) & 0x1F) * 0x800;
                 want.size = (cnt >> 14) & 3;
                 // (gPortTileBg: drawn as in the GBA view, while unscrolled)
-                want.edge = wide && !(gPortTileBg[bg] && hofs == 0 && vofs == 0);
+                want.edge = PMD_WIDE_HACKS && wide && !(gPortTileBg[bg] && hofs == 0 && vofs == 0);
             }
             if (!c->valid || c->wideMap != want.wideMap || c->charBase != want.charBase
                 || c->screenBase != want.screenBase || c->color256 != want.color256

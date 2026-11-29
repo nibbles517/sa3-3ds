@@ -5,7 +5,6 @@
 #                  builds SAT-R/sa3 with PLATFORM=3ds, game + platform core
 #                  partially linked -> build/sa3-game.o
 #                  It contains data from your ROM: keep it to yourself.
-#                  WIDE=1: the 400x240 picture (fills the top screen 1:1)
 #                  instead of the GBA's 240x160.
 #   make 3ds       (devkitPro) links the 3DS backend with build/sa3-game.o
 #                  -> build/sa3-3ds.3dsx
@@ -21,7 +20,6 @@
 ROOT     := $(abspath .)
 UPSTREAM ?= $(ROOT)/build/upstream
 BUILD    := $(ROOT)/build
-WIDE     ?= 0
 JOBS     ?= $(shell nproc 2>/dev/null || echo 4)
 
 .PHONY: all prelink 3ds clean test render_dump prelink-shared romdata-list
@@ -32,20 +30,19 @@ all: 3ds
 
 PRELINK ?= $(BUILD)/sa3-game.o
 
-# A plain target: sa3's own Makefile knows what to rebuild. Switching WIDE
-# needs a clean game build (make clean first): the picture size is compiled in.
+# A plain target: sa3's own Makefile knows what to rebuild.
 prelink:
 	@test -f $(UPSTREAM)/baserom_sa3.gba || { echo "Missing $(UPSTREAM)/baserom_sa3.gba (run tools/bootstrap.sh, then copy your ROM there)"; false; }
 	@tools/sync_upstream.sh
-	@$(MAKE) -C $(UPSTREAM) PLATFORM=3ds WIDE=$(WIDE) PORT_TOOLS=$(ROOT)/tools -j$(JOBS)
+	@$(MAKE) -C $(UPSTREAM) PLATFORM=3ds PORT_TOOLS=$(ROOT)/tools -j$(JOBS)
 	@cp $(UPSTREAM)/sa3-game.o $(PRELINK)
-	@echo "  ->   $(PRELINK) (partial; WIDE=$(WIDE))"
+	@echo "  ->   $(PRELINK) (partial)"
 
 # The shared build. tools/rom_scrub.py zeroes every stretch of the game's
 # objects that is the ROM's own bytes, as port/romdata.list.xz lists them
 # (object, section, offset, ROM offset, length: no data), and writes the table
 # romdata.c copies them back with. The list fits objects built exactly as when
-# it was made: from sa3's pinned commit with the patch, WIDE=0, and xPack's
+# it was made: from sa3's pinned commit with the patch, and xPack's
 # arm-none-eabi-gcc 14.2.1 (what the cloud uses). Anywhere else, a stand-in
 # ROM of zeros does as well as the real one (head -c 16777216 /dev/zero).
 SHARED_GCC     := 14.2.1
@@ -64,7 +61,7 @@ prelink-shared:
 	$(check_shared_gcc)
 	@test -f $(UPSTREAM)/baserom_sa3.gba || { echo "Missing $(UPSTREAM)/baserom_sa3.gba (your ROM, or 16 MiB of zeros)"; false; }
 	@tools/sync_upstream.sh
-	@$(MAKE) -C $(UPSTREAM) PLATFORM=3ds WIDE=0 PORT_TOOLS=$(ROOT)/tools -j$(JOBS)
+	@$(MAKE) -C $(UPSTREAM) PLATFORM=3ds PORT_TOOLS=$(ROOT)/tools -j$(JOBS)
 	@rm -rf $(SCRUB) && mkdir -p $(SCRUB)/game
 	@cd $(SA3_OBJ) && python3 $(ROOT)/tools/rom_scrub.py --from-list $(ROOT)/$(ROMDATA_LIST) $(SCRUB)/game \
 		$(SCRUB)/romdata_table.s --objcopy $(PREFIX)objcopy $$(cat objects.txt)
@@ -74,7 +71,7 @@ prelink-shared:
 
 romdata-list:
 	$(check_shared_gcc)
-	@$(MAKE) prelink WIDE=0
+	@$(MAKE) prelink
 	@cd $(SA3_OBJ) && python3 $(ROOT)/tools/rom_scrub.py --list $(BUILD)/romdata.list $(UPSTREAM)/baserom_sa3.gba $$(cat objects.txt)
 	@xz -9e -c $(BUILD)/romdata.list > $(ROMDATA_LIST)
 	@echo "  ->   $(ROMDATA_LIST)"

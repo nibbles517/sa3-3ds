@@ -31,10 +31,10 @@
 extern IntrFunc gIntrTable[16];
 
 struct scanlineData {
-    uint16_t layers[4][DISPLAY_WIDTH];
-    uint16_t spriteLayers[4][DISPLAY_WIDTH];
+    uint16_t layers[4][DISPLAY_WIDTH_MAX];
+    uint16_t spriteLayers[4][DISPLAY_WIDTH_MAX];
     uint16_t bgcnts[4];
-    uint16_t winMask[DISPLAY_WIDTH];
+    uint16_t winMask[DISPLAY_WIDTH_MAX];
     // priority bookkeeping
     signed char bgtoprio[4]; // background to priority
     signed char prioritySortedBgs[4][4];

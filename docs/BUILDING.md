@@ -31,10 +31,6 @@ After `git pull`, just `make prelink` again: if `patches/sa3.patch` or the
 pinned sa3 commit changed, it sets up `build/upstream` again by itself (and builds the game half
 from clean, a few minutes). Your ROM stays where it is.
 
-`make prelink WIDE=1` builds the 400x240 widescreen picture instead (sa3's
-widescreen support, which fills the 3DS top screen 1:1). It has more visual
-bugs than the GBA size and costs about 2.5x the drawing time. Switching
-between the two needs `make clean` first.
 
 ## 3DS half on Windows (devkitPro)
 
@@ -60,8 +56,12 @@ between the two needs `make clean` first.
 - **3DS:** copy it to `SD:/3ds/sa3-3ds/sa3-3ds.3dsx` and start it from the
   Homebrew Launcher. Sound needs `SD:/3ds/dspfirm.cdc`.
 
-Controls are the GBA's: A (or X) jump, B, L, R (or ZL/ZR), START, SELECT, D-pad
-or Circle Pad. **Y** switches the picture between 1:1 and 1.5x. **Touching the
+Controls are the GBA's: A jump, B, L, R (or ZL/ZR), START, SELECT, D-pad
+or Circle Pad. **Y** switches the picture between 1:1 and 1.5x. **X** switches
+the wide view on or off (on at first), from the next area on: the whole
+400x240 top screen in each zone's hub, all acts, the hub with the zone warps,
+the enemies bonus game and Zone 2's boss (elsewhere the GBA's 240x160). It
+takes about 2.5x the drawing time of the GBA's size. **Touching the
 bottom screen** switches frame skip on or off (on at first), except its
 bottom-right corner, which saves a frame dump (below). **HOME** to quit.
 
@@ -124,7 +124,7 @@ with a backend that runs without a screen, driven by a script:
 
 `build/sa3host script.txt` writes `host-out/menu.ppm` and `host-out/menu.bin`
 (a frame dump as above). `press KEYS [n]` holds keys (e.g. `A+RIGHT`) for n
-frames. `spstage N` jumps to zone N's (0-6) Special Stage, as entering one
+frames. `wide 0|1` sets the wide view as X does. `spstage N` jumps to zone N's (0-6) Special Stage, as entering one
 from a level does. `stage Z A` jumps to zone Z (0-7), act A (2 is the zone's
 hub, 3-5 acts 1-3, 7 the boss), `move X Y` puts the player at a world
 position, and `entities L` lists level L's (zone × 10 + act) objects. This reproduces most bugs without a 3DS.

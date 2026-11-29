@@ -14,6 +14,7 @@
 //   <frame> spstage <zone>     jump to zone 0-6's Special Stage
 //   <frame> entities <level>   list a level's (zone * 10 + act) interactables
 //   <frame> move <x> <y>       put player 1 at a world position
+//   <frame> wide <0|1>         the wide view wanted (as X): from the next area on
 //   <frame> quit
 
 #include <stdarg.h>
@@ -25,9 +26,9 @@
 #include <sys/stat.h>
 #include "../../port/core/port.h"
 
-const int Backend_Version6_UpdateRepoIfMissing = 1;
+const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartStage(int zone, int act);
@@ -101,6 +102,9 @@ static void LoadScript(const char *path)
             snprintf(c->name, sizeof(c->name), "%s", arg);
         } else if (strcmp(what, "quit") == 0) {
             c->type = CMD_QUIT;
+        } else if (strcmp(what, "wide") == 0) {
+            c->type = CMD_WIDE;
+            c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "move") == 0) {
             c->type = CMD_MOVE;
             c->frames = (uint32_t)atoi(arg) * 65536 + n;
@@ -188,6 +192,10 @@ void Backend_EndFrame(void)
         case CMD_DUMP:
             snprintf(sDumpName, sizeof(sDumpName), "%s", c->name);
             Port_RequestDump();
+            break;
+        case CMD_WIDE:
+            if (Port_WideViewWanted() != (c->frames != 0))
+                Port_ToggleWideView();
             break;
         case CMD_MOVE:
             HostDebug_MovePlayer((int)(c->frames >> 16), (int)(c->frames & 0xFFFF));

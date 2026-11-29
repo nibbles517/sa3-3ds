@@ -91,7 +91,9 @@ void Ppu_SetView(int wide)
     sW = wide ? sViewW : GBA_W;
     sOx = wide ? sViewOx : 0;
     sGs = sW > 256 ? 4 : 3;
-    sObjXWrap = sW > 320 ? 344 : sW > 256 ? 320 : 256; // (OAM x 0-511: at and past this, left of the GBA screen)
+    // (OAM x 0-511: at and past this, left of the screen; sa3-3ds: the game's
+    // sprites reach the wide screen's right edge)
+    sObjXWrap = PMD_WIDE_HACKS ? (sW > 320 ? 344 : sW > 256 ? 320 : 256) : (sW > 256 ? sW : 256);
 }
 #define TRANSPARENT 0x8000u
 
@@ -486,7 +488,7 @@ static int RenderWideBg(int bg, int line, uint16_t *out)
         uint16_t px[8];
         int got;
         if (n > sW - sx) n = sW - sx;
-        if (e == PORT_WIDE_BLACK) {
+        if (PMD_WIDE_HACKS && e == PORT_WIDE_BLACK) {
             for (int i = 0; i < n; i++) out[sx + i] = 0;
             any = 1;
             mask |= Groups(sx, n);
@@ -609,7 +611,7 @@ static int RenderTextBg(int bg, int line, uint16_t *out)
         sWantPtr = 0; // (these change the line after: in sBg)
         return RenderTiledBg(bg, line, out);
     }
-    if (sWide && bg < 2) {
+    if (PMD_WIDE_HACKS && sWide && bg < 2) {
         sWantPtr = 0;
         // BG0/BG1 hold the text windows: in the wide view they reach the
         // screen's bottom (the game moves them down, text_1.c), but stay
@@ -701,7 +703,7 @@ static int RenderTextBgVram(int bg, int line, uint16_t *out, uint16_t cnt)
     int y = (line + vofs) & (heightPx - 1);
     BgCache *c = &gBgCache[bg];
     if (c->valid && !c->wideMap && c->charBase == charBase && c->screenBase == screenBase
-        && c->color256 == color256 && c->size == size && c->edge == sWide) {
+        && c->color256 == color256 && c->size == size && c->edge == (PMD_WIDE_HACKS && sWide)) {
         gPpuStat[PPU_ST_BG_CACHED]++;
         return RenderCachedLine(c, y, (hofs - sOx) & (widthPx - 1), out);
     }
@@ -725,7 +727,7 @@ static int RenderTextBgVram(int bg, int line, uint16_t *out, uint16_t cnt)
         }
         else {
             uint16_t e = *(const uint16_t *)&gPortVram[mapOff]; // map entries are 2-byte aligned
-            if (sWide && e == EDGE_TILE)
+            if (PMD_WIDE_HACKS && sWide && e == EDGE_TILE)
                 e = 0; // see EDGE_TILE
             if (n == 8) {
                 int got = DecodeTileRow(e, charBase, inY, color256, &out[sx]);

@@ -86,7 +86,7 @@ struct Dump {
     uint8_t vram[DUMP_VRAM];
     uint8_t pltt[0x400];
     uint8_t oam[0x400];
-    uint8_t regs[DISPLAY_HEIGHT][DUMP_REGS];
+    uint8_t regs[160][DUMP_REGS]; // (the GBA-sized picture's: no dumps of the wide view)
     uint8_t plttEnd[0x400];
 };
 static struct Dump sDump;
@@ -111,23 +111,55 @@ static void DumpEnd(void)
     Backend_SaveDump(&sDump, sizeof(sDump));
 }
 
-#if !SA3_3DS_WIDE
 
 // pmd/port.h and pmd/bgcache.h (not included: they're plain stdint C, and
 // sa3's headers name the same memory differently)
 void Ppu_BeginFrame(void);
 void Ppu_RenderLine(int line, uint16_t *dst);
+void Ppu_SetView(int wide);
 void BgCache_Prepare(const uint8_t *regs, int wide);
+extern int gPortScreenW, gPortScreenH;
+struct PortWideBg {
+    uint16_t *map;
+    int32_t scrollX, scrollY;
+};
+extern struct PortWideBg gPortWideBg[4];
+
+// The wide view's level maps (screen blocks 32-63: 512x512, rows of 64
+// entries, as sa3's widescreen build lays them out; background.c) drawn
+// through the renderer's wide-map path, scrolled by the line's registers.
+static void SetWideMaps(void)
+{
+    u16 dispcnt = *(u16 *)&REG_BASE[0];
+    int mode = dispcnt & 7;
+    for (int bg = 0; bg < 4; bg++) {
+        u16 cnt = *(u16 *)&REG_BASE[0x08 + bg * 2];
+        int text = mode == 0 || (mode == 1 && bg < 2);
+        int sb = (cnt >> 8) & 0x3F;
+        struct PortWideBg *w = &gPortWideBg[bg];
+        if (gPortWideView && text && sb >= 32) {
+            w->map = (uint16_t *)&VRAM[sb * 0x800];
+            w->scrollX = *(u16 *)&REG_BASE[0x10 + bg * 4] & 0x1FF;
+            w->scrollY = *(u16 *)&REG_BASE[0x12 + bg * 4] & 0x1FF;
+        } else {
+            w->map = NULL;
+        }
+    }
+}
 
 void Ppu_DrawFramePmd(uint16_t *out)
 {
     uint64_t (*ticks)(void) = gPpuTicks;
     uint64_t t0 = ticks ? ticks() : 0;
-    bool dump = sDumpWanted;
+    bool dump = sDumpWanted && !gPortWideView;
     sDumpWanted = false;
     if (dump)
         DumpBegin();
-    BgCache_Prepare(REG_BASE, 0); // (before the first line)
+    gPortScreenW = DISPLAY_WIDTH;
+    gPortScreenH = DISPLAY_HEIGHT;
+    Ppu_SetView(gPortWideView);
+    SetWideMaps();
+    BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
     Ppu_BeginFrame();
     uint64_t t1 = ticks ? ticks() : 0;
     sProf[PROF_PREPARE] += t1 - t0;
@@ -138,6 +170,8 @@ void Ppu_DrawFramePmd(uint16_t *out)
         uint64_t b = ticks ? ticks() : 0;
         if (dump)
             memcpy(sDump.regs[line], REG_BASE, DUMP_REGS);
+        if (gPortWideView)
+            SetWideMaps();
         Ppu_RenderLine(line, &out[line * DISPLAY_WIDTH]);
         uint64_t c = ticks ? ticks() : 0;
         LineEnd();
@@ -147,5 +181,3 @@ void Ppu_DrawFramePmd(uint16_t *out)
     if (dump)
         DumpEnd();
 }
-
-#endif

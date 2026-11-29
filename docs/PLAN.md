@@ -21,7 +21,7 @@ replaces `sdl2.c` with:
   with it, the HBlank/VCount interrupts between lines. `make test` checks it
   against pmd-red-3ds's reference renderer, pixel for pixel, on random
   screens (`tools/test/test_renderer.c`).
-- `port/core/ppu_sdl.c`: `sdl2.c`'s renderer, still used by `WIDE=1` builds
+- `port/core/ppu_sdl.c`: `sdl2.c`'s renderer (no longer used)
   (pmd-red-3ds's draws 240-pixel lines only).
 - `port/3ds/main.c`: the libctru backend (screen, DSP sound, buttons, SD card).
 
@@ -36,8 +36,8 @@ The patch also:
 - fixes two declarations that only matched on 64-bit hosts (`RunDMAs`,
   `sub_80AE110`: an enum against `s32`/`u32`, which are `long` on 32-bit
   ARM);
-- adds the 3DS picture size to `include/gba/defines.h` (240x160, or 400x240
-  with `WIDE=1`).
+- makes the picture size a variable in `include/gba/defines.h` (240x160, or
+  400x240 in the wide view: `port/core/view.c`).
 
 ## Checked so far (without a ROM or devkitPro)
 
@@ -98,7 +98,8 @@ Not checked: the final devkitARM link, 3dsxtool, and anything at run time.
    drawing list.
 3. **Saves**: give the portable build a flash chip (an `agb_flash` patch that
    writes `FLASH_BASE` directly), so the port's save file is used.
-4. **Widescreen** (`WIDE=1`): 400x240 1:1 on the top screen, on New 3DS.
+4. **Widescreen**: done as the wide view (`port/core/view.c`, X): 400x240 1:1 in
+   the stages; more areas (other bosses, menus) later.
 5. **Extras**: the bottom screen, options, a ROM-based builder.
 
 ## Renderer notes
@@ -108,5 +109,5 @@ both sprite tile mappings, windows and the object window, blending,
 brighten/darken and mosaic. It reads the sprite list once a frame (OAM is
 written in VBlank).
 
-`sdl2.c`'s (WIDE=1 only now): modes 2-5 and 2-D sprite tile mapping aren't
+`sdl2.c`'s (no longer used): modes 2-5 and 2-D sprite tile mapping aren't
 drawn; mosaic on rotated backgrounds is approximate.

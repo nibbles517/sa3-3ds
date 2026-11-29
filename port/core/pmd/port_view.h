@@ -21,7 +21,7 @@ extern int gPortScreenW, gPortScreenH;
 void Port_UpdateScreenSize(void);
 #define SCREEN_W gPortScreenW
 #define SCREEN_H gPortScreenH
-#define WIDE_OX ((SCREEN_W - 240) / 2) // screen x of GBA x 0 in the wide view
+#define WIDE_OX 0 // screen x of GBA x 0 in the wide view (sa3-3ds: the game's own x)
 #define NARROW_OX WIDE_OX               // and in the narrow (GBA-sized) view
 #define NARROW_OY ((SCREEN_H - 160) / 2)
 

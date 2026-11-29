@@ -41,8 +41,8 @@ Controls and options: [docs/BUILDING.md](docs/BUILDING.md#running-it).
 1. Playable from start to finish, with the original 240 × 160 game on the top
    screen (1:1 or 1.5x).
 2. Full speed on Old 3DS with as little frame skipping as possible.
-3. Later: saves, a 400 × 240 widescreen build (`WIDE=1`, using sa3's widescreen
-   support), and use of the bottom screen.
+3. A wide view filling the 400 × 240 top screen in the stages (X switches it).
+4. Later: saves, the wide view in more places, and use of the bottom screen.
 
 ## Building it yourself
 

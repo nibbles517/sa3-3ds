@@ -27,9 +27,9 @@ extern uint8_t FLASH_BASE[FLASH_ROM_SIZE_1M * SECTORS_PER_BANK];
 extern void AgbMain(void);
 
 // (a backend from another version of the repo fails to link: see port.h)
-__attribute__((used)) static const int *const sBackendVersion = &Backend_Version6_UpdateRepoIfMissing;
+__attribute__((used)) static const int *const sBackendVersion = &Backend_Version7_UpdateRepoIfMissing;
 
-static uint16_t sFrame[DISPLAY_WIDTH * DISPLAY_HEIGHT] __attribute__((aligned(64)));
+static uint16_t sFrame[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX] __attribute__((aligned(64)));
 static uint32_t sFrameCount;
 
 int Port_LevelTime(void)
@@ -179,11 +179,7 @@ void VBlankIntrWait(void)
     sStep = STEP_DRAW;
     if (Backend_ShouldDraw()) {
         Backend_DrawStart();
-#if SA3_3DS_WIDE
-        Ppu_DrawFrameSdl(sFrame);
-#else
         Ppu_DrawFramePmd(sFrame);
-#endif
         REG_VCOUNT = DISPLAY_HEIGHT + 1; // in VBlank
         sStep = STEP_PRESENT;
         Backend_Present(sFrame, DISPLAY_WIDTH, DISPLAY_HEIGHT);

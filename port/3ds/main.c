@@ -1,7 +1,8 @@
 // Nintendo 3DS backend (libctru), stage 1.
 //
 // The game's picture goes on the top screen, copied by the CPU: 1:1 in the
-// middle, or 1.5x to 360x240 (Y switches; 1.5x at first). A WIDE=1 build's
+// middle, or 1.5x to 360x240 (Y switches; 1.5x at first). In the wide view
+// (some areas; X switches it from the next area on: core/view.c) the game's
 // 400x240 picture fills the top screen 1:1. The bottom screen shows a short
 // status text with the frame rate. Sound goes through the DSP (needs
 // sdmc:/3ds/dspfirm.cdc, which most custom firmware setups already have).
@@ -32,7 +33,7 @@
 #define CPU_VIDEO_FLAG DATA_DIR "/cpu-video.txt" // the picture copied by the CPU, not the GPU
 #define SYSCORE_FLAG DATA_DIR "/syscore.txt"     // Old 3DS: the sound on the system core
 
-const int Backend_Version6_UpdateRepoIfMissing = 1;
+const int Backend_Version7_UpdateRepoIfMissing = 1;
 
 // The main thread's stack (libctru's default is 32 KiB; PC builds have MBs).
 u32 __stacksize__ = 1024 * 1024;
@@ -504,8 +505,17 @@ void Backend_DrawStart(void)
 
 void Backend_Present(const uint16_t *frame, int width, int height)
 {
+    static int lastW, lastH;
     Part(T_DRAW);
     sMeterDrawn++;
+    if (width != lastW || height != lastH) {
+        // (the wide view on or off: view.c) the old picture's borders cleared
+        lastW = width;
+        lastH = height;
+        if (!sGpu)
+            ClearTop();
+        PrintStatus();
+    }
     int scaled = sScaled && width * 3 / 2 <= TOP_W && height * 3 / 2 <= TOP_H;
     int outW = scaled ? width * 3 / 2 : width;
     int outH = scaled ? height * 3 / 2 : height;
@@ -558,6 +568,13 @@ static void PrintStatus(void)
     else
         printf("Sound  : core %d\n", sWorkerCore);
     printf("Y      : 1:1 / 1.5x\n");
+    printf("X      : wide view %s   \n", Port_WideViewWanted() ? "on " : "off");
+    if (Port_WideViewWanted() != Port_WideViewOn() && Port_WideViewWanted())
+        printf("         (in the next area that has it)\n");
+    else if (Port_WideViewWanted() != Port_WideViewOn())
+        printf("         (from the next area)          \n");
+    else
+        printf("                                       \n");
     printf("Touch  : frame skip %s  \n", sSkipOn ? "on " : "off");
     if (sDumpNote == 1)
         printf("Corner : dumping the next frame...    \n");
@@ -588,6 +605,10 @@ uint16_t Backend_PollKeys(void)
         ClearTop();
         PrintStatus();
     }
+    if (down & KEY_X) {
+        Port_ToggleWideView(); // (from the next area on: view.c)
+        PrintStatus();
+    }
     if (down & KEY_TOUCH) {
         touchPosition t;
         hidTouchRead(&t);
@@ -611,7 +632,6 @@ uint16_t Backend_PollKeys(void)
     if (h & KEY_DOWN) k |= PORT_KEY_DOWN;
     if (h & (KEY_R | KEY_ZR)) k |= PORT_KEY_R;
     if (h & (KEY_L | KEY_ZL)) k |= PORT_KEY_L;
-    if (h & KEY_X) k |= PORT_KEY_A; // (a second jump button)
     // The GBA can't press opposite directions together; the game may not expect it.
     if ((k & (PORT_KEY_LEFT | PORT_KEY_RIGHT)) == (PORT_KEY_LEFT | PORT_KEY_RIGHT))
         k &= ~(PORT_KEY_LEFT | PORT_KEY_RIGHT);

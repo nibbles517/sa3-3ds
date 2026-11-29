@@ -127,6 +127,19 @@ index 3e3935a..d2c033e 100644
  
  ### SUB-PROGRAMS ###
  
+diff --git a/include/core.h b/include/core.h
+index 83494e6..ad2d633 100644
+--- a/include/core.h
++++ b/include/core.h
+@@ -371,7 +371,7 @@ extern OamData gOamMallocBuffer[OAM_ENTRY_COUNT];
+ extern OamData gOamBuffer[OAM_ENTRY_COUNT];
+ 
+ // NOTE(Jace): This could be u16[2][DISPLAY_HEIGHT][2] (or unsigned Vec2_16?)
+-extern int_vcount gBgOffsetsBuffer[2][DISPLAY_HEIGHT][4];
++extern int_vcount gBgOffsetsBuffer[2][DISPLAY_HEIGHT_MAX][4];
+ extern Background *gBackgroundsCopyQueue[16];
+ 
+ // This is used to buffer the xy-shift for each background scanline
 diff --git a/include/game/special_stage.h b/include/game/special_stage.h
 index 49251a5..3e5f167 100644
 --- a/include/game/special_stage.h
@@ -141,25 +154,99 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..cc8ac44 100644
+index 25cbe5b..854f7b5 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,15 @@
+@@ -44,6 +44,20 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
 +#elif PLATFORM_3DS
-+// sa3-3ds: the GBA's own size by default; WIDE=1 fills the 3DS top screen 1:1
-+#if SA3_3DS_WIDE
-+#define DISPLAY_WIDTH  400
-+#define DISPLAY_HEIGHT 240
-+#else
-+#define DISPLAY_WIDTH  240
-+#define DISPLAY_HEIGHT 160
-+#endif
++// sa3-3ds: the size changes as the game runs (the GBA's, or the 3DS top
++// screen's in some areas: port/core/view.c), so a variable. Not a widescreen
++// build (WIDESCREEN_HACK, which changes registers and data all over): the
++// few parts the larger size needs switch on at runtime (gPortWideView: the
++// level maps 512 pixels wide, in VRAM past the GBA's). DISPLAY_*_MAX: buffers.
++extern int gPortDisplayWidth, gPortDisplayHeight;
++extern unsigned char gPortWideView;
++#undef VRAM_SIZE
++#define VRAM_SIZE (0x18000 + (0x800 * (12))) // (screen blocks 48-59: the wide view's level maps)
++#define DISPLAY_WIDTH      gPortDisplayWidth
++#define DISPLAY_HEIGHT     gPortDisplayHeight
++#define DISPLAY_WIDTH_MAX  400
++#define DISPLAY_HEIGHT_MAX 240
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
+@@ -55,7 +69,7 @@
+ 
+ // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
+ //       This hack should best be removed once there's a "native" platform layer.
+-#if ((DISPLAY_WIDTH >= 256) || (DISPLAY_HEIGHT >= 256))
++#if !PLATFORM_3DS && ((DISPLAY_WIDTH >= 256) || (DISPLAY_HEIGHT >= 256))
+ #undef VRAM_SIZE
+ #define VRAM_SIZE (0x18000 + (0x800 * (12)))
+ #define WIDESCREEN_HACK TRUE
+@@ -133,6 +147,15 @@ extern uint8_t OAM[OAM_SIZE];
+ #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
+ #endif
+ 
++#if PLATFORM_3DS
++#undef OBJ_VRAM_TOTAL_SIZE
++#define OBJ_VRAM_TOTAL_SIZE 0x8000 // (sa3-3ds: the extra VRAM is the wide maps', not sprites')
++#endif
++#ifndef DISPLAY_WIDTH_MAX
++#define DISPLAY_WIDTH_MAX  DISPLAY_WIDTH
++#define DISPLAY_HEIGHT_MAX DISPLAY_HEIGHT
++#endif
++
+ #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
+ #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
+ 
+@@ -144,7 +167,13 @@ extern uint8_t OAM[OAM_SIZE];
+ typedef uint32_t winreg_t;
+ #else
+ #define WIN_REG_SIZE 2
++#if PLATFORM_3DS
++// sa3-3ds: 8 bits each, as on the GBA; the wide view's edges (DISPLAY_WIDTH:
++// 400) clamped, which the renderer takes as the screen's edge (>= 240)
++#define WIN_RANGE(a, b) ((((a) > 255 ? 255 : (a)) << 8) | ((b) > 255 ? 255 : (b)))
++#else
+ #define WIN_RANGE(a, b) (((a) << 8) | (b))
++#endif
+ #define WIN_GET_LOWER(win_reg)  (((win_reg) & 0xFF00) >> 8)
+ #define WIN_GET_HIGHER(win_reg) (((win_reg) & 0x00FF) >> 0)
+ typedef uint16_t winreg_t;
+diff --git a/include/gba/io_reg.h b/include/gba/io_reg.h
+index 237fec0..b190b23 100644
+--- a/include/gba/io_reg.h
++++ b/include/gba/io_reg.h
+@@ -558,7 +558,11 @@ extern unsigned char REG_BASE[IO_SIZE];
+ #define BGCNT_16COLOR           0x0000 // 4 bits per pixel
+ #define BGCNT_256COLOR          0x0080 // 8 bits per pixel
+ #define BGCNT_SCREENBASE(n) ((n) << 8) // Values 0 - 31. Base block for tile map.
+-#if !WIDESCREEN_HACK
++#if PLATFORM_3DS
++// sa3-3ds: text BGs reach screen blocks 32-63 in the wide view (bit 13: an
++// affine BG's wrap otherwise)
++#define BGCNT_SCREENBASE_MASK   (gPortWideView ? 0x3F00 : 0x1F00)
++#elif !WIDESCREEN_HACK
+ #define BGCNT_SCREENBASE_MASK   0x1F00
+ #else
+ // Luckily BGCNT_WRAP is not used with text-mode backgrounds, which stage maps are.
+diff --git a/include/gba/types.h b/include/gba/types.h
+index 6b59066..c0adb17 100644
+--- a/include/gba/types.h
++++ b/include/gba/types.h
+@@ -48,7 +48,7 @@ typedef u16 MetatileIndexType;
+ #endif
+ /// TODO: Technically this should only be #if (DISPLAY_HEIGHT > 255),
+ //        we should probably replace uses of int_vcount with a different type where a high DISPLAY_WIDTH necessitates u16.
+-#if ((DISPLAY_WIDTH > 255) || (DISPLAY_HEIGHT > 255))
++#if !PLATFORM_3DS && ((DISPLAY_WIDTH > 255) || (DISPLAY_HEIGHT > 255))
+ typedef u16 int_vcount;
+ #else
+ typedef u8 int_vcount;
 diff --git a/include/sprite.h b/include/sprite.h
 index f204c8a..2af4687 100644
 --- a/include/sprite.h
@@ -173,6 +260,68 @@ index f204c8a..2af4687 100644
  } TileInfo3;
  
  extern const u8 gOamShapesSizes[12][2];
+diff --git a/src/background.c b/src/background.c
+index 8e7aa2c..e805ea2 100644
+--- a/src/background.c
++++ b/src/background.c
+@@ -35,6 +35,22 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
+ 
+ void DrawBackground(Background *background)
+ {
++#if PLATFORM_3DS
++    // sa3-3ds: in the wide view the level maps (screen blocks 30, 31 on the
++    // GBA) are 512x512, rows of 64 entries, in screen blocks 52 and 56 (past
++    // the GBA's VRAM), as sa3's widescreen build has them (camera.c)
++    if (gPortWideView && (background->flags & BACKGROUND_FLAG_IS_LEVEL_MAP)) {
++        if (background->layoutVram == BG_SCREEN_ADDR(30)) {
++            background->layoutVram = BG_SCREEN_ADDR(52);
++        } else if (background->layoutVram == BG_SCREEN_ADDR(31)) {
++            background->layoutVram = BG_SCREEN_ADDR(56);
++        }
++        if (background->layoutVram == BG_SCREEN_ADDR(52) || background->layoutVram == BG_SCREEN_ADDR(56)) {
++            background->targetTilesX = (DISPLAY_WIDTH / 8) + 1;
++            background->targetTilesY = (DISPLAY_HEIGHT / 8) + 1;
++        }
++    }
++#endif
+     struct MapHeader *mapHeader = (struct MapHeader *)gTilemapsRef[background->tilemapId];
+     const u16 *pal;
+     const u8 *tiles;
+@@ -135,7 +151,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+             bytesPerTileIndex = 1;
+         } else {
+             // _08002BD8
+-#if WIDESCREEN_HACK
++#if WIDESCREEN_HACK || PLATFORM_3DS
+             if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
+                 if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
+                     sp0C = 64;
+diff --git a/src/core.c b/src/core.c
+index 32caf61..b1793fc 100644
+--- a/src/core.c
++++ b/src/core.c
+@@ -57,7 +57,7 @@ u32 gMultiSioStatusFlags = 0;
+ bool8 gMultiSioEnabled = FALSE;
+ 
+ struct Task *gTaskPtrs[] ALIGNED(16) = {};
+-int_vcount gBgOffsetsBuffer[2][DISPLAY_HEIGHT][4] = {}; /* TODO: Find out how this is different from gBgOffsetsHBlankPrimary */
++int_vcount gBgOffsetsBuffer[2][DISPLAY_HEIGHT_MAX][4] = {}; /* TODO: Find out how this is different from gBgOffsetsHBlankPrimary */
+ u16 gObjPalette[] = {};
+ Tilemap **gTilemapsRef = NULL;
+ u32 gFrameCount = 0;
+diff --git a/src/game/sa3/bosses/boss_extra.c b/src/game/sa3/bosses/boss_extra.c
+index ba3910e..079d75f 100644
+--- a/src/game/sa3/bosses/boss_extra.c
++++ b/src/game/sa3/bosses/boss_extra.c
+@@ -53,7 +53,7 @@ extern u8 gUnknown_080D5D30[0x20]; // TODO: Might be [0x1F]?
+ extern const s16 gUnknown_080D5FC4[0xA8];
+ extern const ExtraBossFunc0 gUnknown_08E2ED50[16];
+ 
+-extern winreg_t gUnknown_080D5E84[DISPLAY_HEIGHT];
++extern winreg_t gUnknown_080D5E84[160]; // (the ROM's: one per GBA line)
+ 
+ static inline void sub_808706C_inline(UltimateGemerl *boss, u8 handType)
+ {
 diff --git a/src/game/sa3/cutscenes/new_game_opening.c b/src/game/sa3/cutscenes/new_game_opening.c
 index 157ba26..9d6829d 100644
 --- a/src/game/sa3/cutscenes/new_game_opening.c
@@ -186,6 +335,21 @@ index 157ba26..9d6829d 100644
  {
      Sprite *temp_r6 = (Sprite *)&strc9C->sprC;
      Sprite *var_r5;
+diff --git a/src/game/sa3/game_over.c b/src/game/sa3/game_over.c
+index 3b87c25..137e7d5 100644
+--- a/src/game/sa3/game_over.c
++++ b/src/game/sa3/game_over.c
+@@ -297,6 +297,10 @@ void sub_80026BC(void)
+     u16 temp_r2;
+     u16 var_r0;
+     StageData *sd = &gStageData;
++#if PLATFORM_3DS
++    extern void Port_ChooseStageView(int zone, int act, int gameMode);
++    Port_ChooseStageView(sd->zone, sd->act, sd->gameMode); // (sa3-3ds: port/core/view.c)
++#endif
+ 
+     if (sd->gameMode == 6) {
+         sd->rings = 1;
 diff --git a/src/game/sa3/interactables/windup_block.c b/src/game/sa3/interactables/windup_block.c
 index e362b62..2e9808c 100644
 --- a/src/game/sa3/interactables/windup_block.c
@@ -550,6 +714,32 @@ index be31742..f586792 100644
  
  void sub_8E8_80B69B4(Sprite *s)
  {
+diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
+index ebcd6e1..714d7ab 100644
+--- a/src/game/sa3/stage/camera.c
++++ b/src/game/sa3/stage/camera.c
+@@ -810,6 +810,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+         cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
+         cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
+     }
++#if PLATFORM_3DS
++    // sa3-3ds: in the wide view the level maps' BGs point at their 512x512
++    // maps past the GBA's VRAM (background.c: DrawBackground)
++    if (gPortWideView) {
++        s16 bg;
++        for (bg = 0; bg < 4; bg++) {
++            u16 cnt = gBgCntRegs[bg];
++            u16 sb = (cnt >> 8) & 0x1F;
++            if ((bg < 2 || (gDispCnt & 7) == DISPCNT_MODE_0) && (sb == 30 || sb == 31)) {
++                cnt &= ~(BGCNT_SCREENBASE(0x1F) | BGCNT_TXT512x512);
++                gBgCntRegs[bg] = cnt | BGCNT_SCREENBASE(sb == 30 ? 52 : 56) | BGCNT_TXT512x512;
++            }
++        }
++    }
++#endif
+ }
+ 
+ void UpdateCamera(s16 arg0)
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
 index 314b5e5..a1cdd9d 100644
 --- a/src/game/sa3/stage/player.c
@@ -766,6 +956,23 @@ index 01961e2..7f6964c 100644
              oam->all.attr0 |= sp14;
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
+diff --git a/src/task.c b/src/task.c
+index 4a3d8b9..a0032da 100644
+--- a/src/task.c
++++ b/src/task.c
+@@ -446,6 +446,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
+ {
+     struct Task *cur = gTaskPtrs[0];
+     TaskPtr curOffset = (TaskPtr)(TaskPtr32)cur;
++#if PLATFORM_3DS
++    if (lbound == 0 && rbound == 0xFFFF) {
++        extern void Port_ResetView(void);
++        Port_ResetView(); // (sa3-3ds: the GBA's size until a stage picks its own: port/core/view.c)
++    }
++#endif
+ #ifndef NON_MATCHING
+     asm("" ::: "r5");
+ #endif
 diff --git a/tools/preproc/preproc.cpp b/tools/preproc/preproc.cpp
 index 86b71a0..f804c5f 100644
 --- a/tools/preproc/preproc.cpp

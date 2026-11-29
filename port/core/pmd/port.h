@@ -17,6 +17,12 @@
 #define GBA_W 240
 #define GBA_H 160
 
+// sa3-3ds: pmd-red-3ds's wide view draws a GBA-sized game wider, with
+// pmd-red's own exceptions (its text windows, edge tile, black map entry);
+// sa3's wide view (view.c) is the game's own larger screen, drawn as the
+// hardware would draw a bigger one: those exceptions are off.
+#define PMD_WIDE_HACKS 0
+
 extern unsigned char REG_BASE[];
 extern unsigned char VRAM[];
 extern uint16_t PLTT[];

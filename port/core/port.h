@@ -33,7 +33,7 @@ enum {
 // Sets up the core and runs the game; does not return.
 void Port_Main(void) __attribute__((noreturn));
 // The game's picture size (DISPLAY_WIDTH x DISPLAY_HEIGHT: 240x160, or
-// 400x240 in a WIDE=1 build).
+// 400x240 in the wide view: view.c).
 int Port_DisplayWidth(void);
 int Port_DisplayHeight(void);
 uint32_t Port_FrameCount(void);
@@ -136,6 +136,12 @@ void Port_LoadRomData(void);
 
 // Renamed whenever the backend and the core must change together: linking an
 // old port/3ds/main.c with a newer sa3-game.o fails naming this symbol.
-extern const int Backend_Version6_UpdateRepoIfMissing;
+// The game's screen size (view.c): 240x160, or 400x240 in the wide view
+// (some areas, while wanted; X toggles it: from the next area on).
+bool Port_ToggleWideView(void); // returns whether it is now wanted
+bool Port_WideViewWanted(void);
+bool Port_WideViewOn(void);
+
+extern const int Backend_Version7_UpdateRepoIfMissing;
 
 #endif
