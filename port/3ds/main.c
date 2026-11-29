@@ -32,7 +32,7 @@
 #define CPU_VIDEO_FLAG DATA_DIR "/cpu-video.txt" // the picture copied by the CPU, not the GPU
 #define SYSCORE_FLAG DATA_DIR "/syscore.txt"     // Old 3DS: the sound on the system core
 
-const int Backend_Version5_UpdateRepoIfMissing = 1;
+const int Backend_Version6_UpdateRepoIfMissing = 1;
 
 // The main thread's stack (libctru's default is 32 KiB; PC builds have MBs).
 u32 __stacksize__ = 1024 * 1024;
@@ -930,8 +930,84 @@ void Backend_Fatal(const char *msg)
     exit(1);
 }
 
-int main(void)
+// --- Files (romdata.c reads the player's ROM with these) ----------------------
+
+static char sAppDir[256];
+const char *Backend_AppDir(void)
 {
+    return sAppDir[0] ? sAppDir : NULL;
+}
+
+// The .3dsx's folder, from the path the Homebrew Launcher gives (argv[0])
+static void SetAppDir(int argc, char **argv)
+{
+    if (argc < 1 || argv == NULL || argv[0] == NULL)
+        return;
+    const char *p = argv[0];
+    if (strncmp(p, "sdmc:", 5) == 0)
+        p += 5;
+    const char *slash = strrchr(p, '/');
+    if (p[0] != '/' || slash == NULL || (size_t)(slash - p) >= sizeof(sAppDir))
+        return;
+    memcpy(sAppDir, p, (size_t)(slash - p));
+    sAppDir[slash - p] = 0;
+    if (sAppDir[0] == 0)
+        strcpy(sAppDir, "/."); // (the SD card's root)
+}
+
+typedef struct {
+    FILE *f;
+    uint32_t size;
+} PortFile;
+
+// A name starting with / is a path on the SD card; else a file of DATA_DIR.
+void *Backend_FileOpen(const char *name)
+{
+    char path[320];
+    if (name[0] == '/')
+        snprintf(path, sizeof(path), "sdmc:%s", name);
+    else
+        snprintf(path, sizeof(path), DATA_DIR "/%s", name);
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+        return NULL;
+    PortFile *pf = calloc(1, sizeof(*pf));
+    long size;
+    if (pf == NULL || fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0) {
+        free(pf);
+        fclose(f);
+        return NULL;
+    }
+    pf->f = f;
+    pf->size = (uint32_t)size;
+    return pf;
+}
+
+uint32_t Backend_FileSize(void *file)
+{
+    return file ? ((PortFile *)file)->size : 0;
+}
+
+bool Backend_FileRead(void *file, uint32_t offset, void *dest, uint32_t size)
+{
+    PortFile *pf = file;
+    if (pf == NULL || offset > pf->size || size > pf->size - offset)
+        return false;
+    return fseek(pf->f, (long)offset, SEEK_SET) == 0 && fread(dest, 1, size, pf->f) == size;
+}
+
+void Backend_FileClose(void *file)
+{
+    PortFile *pf = file;
+    if (pf == NULL)
+        return;
+    fclose(pf->f);
+    free(pf);
+}
+
+int main(int argc, char **argv)
+{
+    SetAppDir(argc, argv);
     gfxInitDefault();
     osSetSpeedupEnable(true); // 804 MHz and the L2 cache on New 3DS models
     gfxSetScreenFormat(GFX_TOP, GSP_RGB565_OES);

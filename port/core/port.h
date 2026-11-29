@@ -120,8 +120,22 @@ void Backend_StoreSave(const uint8_t *data, uint32_t size);
 void Backend_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void Backend_Fatal(const char *msg) __attribute__((noreturn));
 
+// Files, for reading the player's ROM (romdata.c): Backend_AppDir is the
+// .3dsx's folder (NULL if unknown); a name starting with / is a path on the
+// SD card, else a file in sdmc:/3ds/sa3-3ds/.
+const char *Backend_AppDir(void);
+void *Backend_FileOpen(const char *name); // NULL: not there
+uint32_t Backend_FileSize(void *file);
+bool Backend_FileRead(void *file, uint32_t offset, void *dest, uint32_t size);
+void Backend_FileClose(void *file);
+
+// A shared build (the cloud's .3dsx) has none of the ROM's data: it is
+// copied in from the player's sa3.gba at start (romdata.c).
+bool Port_RomDataNeeded(void);
+void Port_LoadRomData(void);
+
 // Renamed whenever the backend and the core must change together: linking an
 // old port/3ds/main.c with a newer sa3-game.o fails naming this symbol.
-extern const int Backend_Version5_UpdateRepoIfMissing;
+extern const int Backend_Version6_UpdateRepoIfMissing;
 
 #endif

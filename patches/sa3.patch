@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 3e3935a..805b995 100644
+index 3e3935a..d2c033e 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -42,6 +42,10 @@ ifeq ($(PLATFORM),gba)
@@ -81,17 +81,19 @@ index 3e3935a..805b995 100644
  #### RECIPES ####
  
  include songs.mk
-@@ -458,6 +488,9 @@ ifeq ($(PLATFORM),gba)
+@@ -458,6 +488,11 @@ ifeq ($(PLATFORM),gba)
  	@echo "$(LD) -T $(LDSCRIPT) $(MAP_FLAG) $(MAP) <objects> <lib> -o $@"
  	@$(CPP) -P $(CPPFLAGS) $(LDSCRIPT) > $(OBJ_DIR)/$(LDSCRIPT)
  	@cd $(OBJ_DIR) && $(LD) -T $(LDSCRIPT) $(MAP_FLAG) $(ROOT_DIR)/$(MAP) $(OBJS_REL) $(LIBS) -o $(ROOT_DIR)/$@
 +else ifeq ($(PLATFORM),3ds)
 +	@echo "$(LD) -r <objects> -o $@"
 +	@cd $(OBJ_DIR) && $(LD) -r -o $(ROOT_DIR)/$@ $(OBJS_REL)
++	@# (the objects linked, for sa3-3ds's shared build: tools/rom_scrub.py)
++	$(file >$(OBJ_DIR)/objects.txt,$(OBJS_REL))
  else
  	@echo "$(CC1) $(MAP_FLAG)$(MAP) <objects> <lib> -o $@"
  	@touch $(ROOT_DIR)/$(MAP)
-@@ -470,6 +503,8 @@ ifeq ($(PLATFORM),gba)
+@@ -470,6 +505,8 @@ ifeq ($(PLATFORM),gba)
  	$(FIX) $@ -p -t"$(TITLE)" -c$(GAME_CODE) -m$(MAKER_CODE) -r$(GAME_REVISION) --silent
  else ifeq ($(PLATFORM),sdl)
  	cp $< $@
@@ -100,7 +102,7 @@ index 3e3935a..805b995 100644
  else
  	$(OBJCOPY) -O pei-x86-64 $< $@
  endif
-@@ -502,6 +537,10 @@ $(ASM_BUILDDIR)/%.o: $(ASM_SUBDIR)/%.s $$(asm_dep)
+@@ -502,6 +539,10 @@ $(ASM_BUILDDIR)/%.o: $(ASM_SUBDIR)/%.s $$(asm_dep)
  $(DATA_ASM_BUILDDIR)/%.o: $(DATA_ASM_SUBDIR)/%.s
  	@echo "$(AS) <flags> -o $@ $<"
  	@$(PREPROC) $< $(PLATFORM) "" | $(CPP) $(CPPFLAGS) - | $(AS) $(ASFLAGS) -o $@ -
@@ -111,7 +113,7 @@ index 3e3935a..805b995 100644
  
  # Scan the ASM data dependencies to determine if any .inc files have changed
  $(DATA_ASM_BUILDDIR)/%.d: $(DATA_ASM_SUBDIR)/%.s
-@@ -514,7 +553,13 @@ endif
+@@ -514,7 +555,13 @@ endif
  
  $(SONG_BUILDDIR)/%.o: $(SONG_SUBDIR)/%.s
  	@echo "$(AS) <flags> -o $@ $<"

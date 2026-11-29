@@ -1,0 +1,88 @@
+# Builds the shareable .3dsx: no ROM here, and none of its data in the result.
+#
+# SAT-R's sa3 is built with a stand-in ROM of zeros (the few parts of its
+# build that read the ROM then hold zeros), and tools/rom_scrub.py zeroes
+# every stretch of the game's objects that is the ROM's data, as
+# port/romdata.list.xz lists it. The .3dsx copies those back from the
+# player's own sa3.gba when it starts (port/core/romdata.c).
+#
+# The list only fits objects built exactly as they were when it was made, so
+# the compiler is pinned (xPack arm-none-eabi-gcc 14.2.1-1.1) and sa3's commit
+# comes from upstream.lock. A stale list stops the build (make romdata-list,
+# with the ROM, remakes it).
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Release this build as version (e.g. 1.0.0; empty: just build)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write # (the release, for tags)
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    env:
+      XPACK: xpack-arm-none-eabi-gcc-14.2.1-1.1
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential git python3 python3-git libpng-dev xz-utils curl ca-certificates
+          curl -fsSL -o /tmp/xpack.tar.gz \
+            https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v14.2.1-1.1/$XPACK-linux-x64.tar.gz
+          mkdir -p /opt/xpack && tar -xzf /tmp/xpack.tar.gz -C /opt/xpack
+          echo "/opt/xpack/$XPACK/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: SAT-R/sa3 (with a stand-in ROM)
+        run: |
+          git config --global --add safe.directory '*'
+          sh tools/bootstrap.sh
+          head -c 16777216 /dev/zero > build/upstream/baserom_sa3.gba
+
+      - name: Game (without the ROM's data)
+        run: make prelink-shared JOBS="$(nproc)"
+
+      - name: 3DS
+        run: |
+          make 3ds PRELINK=build/sa3-game-shared.o APP_DESC="Sonic Advance 3 (needs your own sa3.gba)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sa3-3ds
+          path: build/sa3-3ds.3dsx
+
+      # A release: run this workflow by hand (Actions > Build > Run workflow)
+      # with a version, or push a tag v1.2.3. Its notes: docs/releases/<version>.md
+      - name: Release
+        if: inputs.release != '' || startsWith(github.ref, 'refs/tags/v')
+        id: version
+        run: |
+          v="${{ inputs.release }}"
+          [ -n "$v" ] || v="${GITHUB_REF_NAME#v}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          notes="docs/releases/$v.md"
+          [ -f "$notes" ] || { echo "See README.md." > /tmp/notes.md; notes=/tmp/notes.md; }
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+
+      - if: steps.version.outputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.version.outputs.version }}
+          body_path: ${{ steps.version.outputs.notes }}
+          files: build/sa3-3ds.3dsx

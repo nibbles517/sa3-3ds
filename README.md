@@ -8,27 +8,46 @@ GBA emulator. It uses sa3's own portable build (the one its SDL PC port uses), w
 a 3DS platform layer in place of SDL. The approach follows
 [pmd-red-3ds](https://github.com/nibbles517/pmd-red-3ds).
 
-**Status:** stage 1, untested on hardware. The whole game compiles for the 3DS
-CPU and links with the 3DS backend; nothing has run yet. See
-[docs/BUILDING.md](docs/BUILDING.md) and [docs/PLAN.md](docs/PLAN.md).
+**No game data is included.** The `.3dsx` built by GitHub Actions has none of
+the ROM's data in it: when it starts, it reads it from your own copy of the game.
+
+**Status:** playable, full speed on New 3DS; Old 3DS models run the game at full
+speed but skip drawing some frames. Saves don't work yet. See
+[docs/PLAN.md](docs/PLAN.md).
+
+## Playing
+
+You need:
+
+- A 3DS with custom firmware and the Homebrew Launcher (or the Azahar emulator).
+- Your own ROM of *Sonic Advance 3* (**Europe**), SHA-1
+  `685af3a2dc0f1b3f8922e73ec42c1dc92e210e39`, named **`sa3.gba`**.
+- For sound on a 3DS, `SD:/3ds/dspfirm.cdc` (most custom firmware setups already
+  have it).
+
+1. Download `sa3-3ds.3dsx`: the latest release, or the newest run under
+   Actions > Build (its `sa3-3ds` artifact).
+2. Copy it to `SD:/3ds/sa3-3ds/` (or anywhere in `SD:/3ds/`).
+3. Put `sa3.gba` in the same folder as the `.3dsx`, or in `SD:/3ds/sa3-3ds/`.
+4. Start it from the Homebrew Launcher.
+
+If the ROM is missing, or isn't the Europe release, the port says so and stops.
+Other releases, hacks and trimmed ROMs won't work.
+
+Controls and options: [docs/BUILDING.md](docs/BUILDING.md#running-it).
 
 ## Goals
 
-1. Boot and be playable from start to finish, with the original 240 × 160 game on the
-   top screen (1:1 or 1.5x).
-2. Full speed on Old 3DS (the software renderer will need work: docs/PLAN.md).
-3. Later: a 400 × 240 widescreen build (`WIDE=1`, using sa3's widescreen support),
-   saves, and use of the bottom screen.
-4. Later, a shareable setup: a builder that makes the game data from each player's
-   own ROM, so no game data is ever distributed.
+1. Playable from start to finish, with the original 240 × 160 game on the top
+   screen (1:1 or 1.5x).
+2. Full speed on Old 3DS with as little frame skipping as possible.
+3. Later: saves, a 400 × 240 widescreen build (`WIDE=1`, using sa3's widescreen
+   support), and use of the bottom screen.
 
-## Requirements
+## Building it yourself
 
-- Your own *Sonic Advance 3* (Europe) ROM, SHA-1
-  `685af3a2dc0f1b3f8922e73ec42c1dc92e210e39`. No ROM or game data is included in this
-  repository, and none ever will be.
-- [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the 3DS Development
-  component.
+See [docs/BUILDING.md](docs/BUILDING.md). A build of your own needs your ROM and
+contains its data: keep it to yourself.
 
 ## Credits
 

@@ -22,7 +22,7 @@
 #include <sys/stat.h>
 #include "../../port/core/port.h"
 
-const int Backend_Version5_UpdateRepoIfMissing = 1;
+const int Backend_Version6_UpdateRepoIfMissing = 1;
 
 enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE };
 
@@ -217,6 +217,37 @@ void Backend_Fatal(const char *msg)
 {
     fprintf(stderr, "FATAL: %s\n", msg);
     exit(2);
+}
+
+// Files: the ROM for a shared build (romdata.c), from SA3HOST_ROMDIR or here
+const char *Backend_AppDir(void)
+{
+    return getenv("SA3HOST_ROMDIR");
+}
+
+void *Backend_FileOpen(const char *name)
+{
+    return fopen(name, "rb");
+}
+
+uint32_t Backend_FileSize(void *file)
+{
+    FILE *f = file;
+    if (f == NULL || fseek(f, 0, SEEK_END) != 0)
+        return 0;
+    return (uint32_t)ftell(f);
+}
+
+bool Backend_FileRead(void *file, uint32_t offset, void *dest, uint32_t size)
+{
+    FILE *f = file;
+    return f && fseek(f, (long)offset, SEEK_SET) == 0 && fread(dest, 1, size, f) == size;
+}
+
+void Backend_FileClose(void *file)
+{
+    if (file)
+        fclose(file);
 }
 
 int main(int argc, char **argv)

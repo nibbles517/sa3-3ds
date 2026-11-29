@@ -11,6 +11,9 @@ The build has two halves, as pmd-red-3ds's does:
    (`port/3ds/main.c`) and links it with `sa3-game.o` into
    `build/sa3-3ds.3dsx`.
 
+The shareable build (what GitHub Actions makes) is the same without the
+ROM's data: see [The shared build](#the-shared-build-github-actions) below.
+
 ## Game half (Linux or WSL)
 
 Needs an `arm-none-eabi` GCC (the one you use for pmd-red-3ds's `make prelink`
@@ -24,8 +27,8 @@ cp /path/to/your-rom.gba build/upstream/baserom_sa3.gba
 make prelink                                        # -> build/sa3-game.o
 ```
 
-After `git pull`, just `make prelink` again: if `patches/sa3.patch` changed,
-it applies it to `build/upstream` again by itself (and builds the game half
+After `git pull`, just `make prelink` again: if `patches/sa3.patch` or the
+pinned sa3 commit changed, it sets up `build/upstream` again by itself (and builds the game half
 from clean, a few minutes). Your ROM stays where it is.
 
 `make prelink WIDE=1` builds the 400x240 widescreen picture instead (sa3's
@@ -123,3 +126,34 @@ with a backend that runs without a screen, driven by a script:
 (a frame dump as above). `press KEYS [n]` holds keys (e.g. `A+RIGHT`) for n
 frames. `spstage N` jumps to zone N's (0-6) Special Stage, as entering one
 from a level does. This reproduces most bugs without a 3DS.
+
+## The shared build (GitHub Actions)
+
+`.github/workflows/build.yml` builds a `.3dsx` anyone can have: every push
+to `main` makes one (Actions > Build > the run > `sa3-3ds`), and running the
+workflow by hand with a version, or pushing a tag `v1.2.3`, makes a release
+(notes from `docs/releases/<version>.md` if there is one).
+
+It builds sa3 from a ROM of zeros, then `make prelink-shared` zeroes every
+stretch of the game's objects that is the ROM's own bytes, as
+`port/romdata.list.xz` lists them (where each is, and where it is in the ROM:
+no data). The `.3dsx` copies them back from the player's `sa3.gba` at start
+(`port/core/romdata.c`), and checks they are what they should be.
+
+The list fits only objects built exactly as when it was made: sa3's pinned
+commit with the patch, `WIDE=0`, and xPack's arm-none-eabi-gcc 14.2.1. Each
+section's size and other bytes are checked, so a stale list stops the build
+with "remake it". After updating sa3 or changing the patch (not needed for
+changes to `port/`), remake it with the ROM in place and xPack's compiler
+first on the PATH:
+
+```sh
+make romdata-list      # -> port/romdata.list.xz; commit it
+```
+
+To try the shared build locally, the same with a ROM of zeros (or yours):
+
+```sh
+make prelink-shared                                  # -> build/sa3-game-shared.o
+make 3ds PRELINK=build/sa3-game-shared.o
+```
