@@ -116,7 +116,8 @@ void Platform_StoreSaveFile(void) { Backend_StoreSave(FLASH_BASE, SAVE_SIZE); }
 // --- Sound --------------------------------------------------------------------
 //
 // sa3's portable m4a mixer hands over each frame as 32-bit float stereo at
-// 48 kHz (800 samples a frame); the 3DS's DSP takes 16-bit.
+// 48 kHz (800 samples a frame); the 3DS's DSP takes 16-bit. (patches/sa3.patch
+// makes it mix as the GBA does: m4a_sound_mixer.c.)
 
 #define AUDIO_RATE 48000
 static int16_t sPcm[2 * 1024];

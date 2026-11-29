@@ -223,7 +223,43 @@ void Backend_SaveDump(const void *data, uint32_t size)
     }
 }
 
-void Backend_QueueAudio(const int16_t *stereo, int count, int rate) { (void)stereo; (void)count; (void)rate; }
+// The sound, to a WAV file when SA3HOST_WAV names one (for checking the mixer)
+static FILE *sWav;
+static uint32_t sWavFrames, sWavRate;
+
+static void WavFinish(void)
+{
+    if (sWav == NULL)
+        return;
+    uint32_t data = sWavFrames * 4, v;
+    fseek(sWav, 0, SEEK_SET);
+    fwrite("RIFF", 1, 4, sWav);
+    v = 36 + data; fwrite(&v, 4, 1, sWav);
+    fwrite("WAVEfmt ", 1, 8, sWav);
+    v = 16; fwrite(&v, 4, 1, sWav);
+    uint16_t fmt[2] = {1, 2}; fwrite(fmt, 2, 2, sWav);
+    fwrite(&sWavRate, 4, 1, sWav);
+    v = sWavRate * 4; fwrite(&v, 4, 1, sWav);
+    uint16_t align[2] = {4, 16}; fwrite(align, 2, 2, sWav);
+    fwrite("data", 1, 4, sWav);
+    fwrite(&data, 4, 1, sWav);
+    fclose(sWav);
+    sWav = NULL;
+}
+
+void Backend_QueueAudio(const int16_t *stereo, int count, int rate)
+{
+    if (sWav == NULL) {
+        const char *path = getenv("SA3HOST_WAV");
+        if (path == NULL || (sWav = fopen(path, "wb")) == NULL)
+            return;
+        fseek(sWav, 44, SEEK_SET);
+        atexit(WavFinish);
+    }
+    sWavRate = (uint32_t)rate;
+    fwrite(stereo, 4, (size_t)count, sWav);
+    sWavFrames += (uint32_t)count;
+}
 bool Backend_LoadSave(uint8_t *data, uint32_t size) { (void)data; (void)size; return false; }
 void Backend_StoreSave(const uint8_t *data, uint32_t size) { (void)data; (void)size; }
 

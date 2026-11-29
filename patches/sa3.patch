@@ -444,7 +444,7 @@ index be31742..895d7c1 100644
  #endif
          temp_r3_2 = (s32)(v) >> 0x10;
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
-index db16125..8f5bbe7 100644
+index db16125..493eb05 100644
 --- a/src/lib/m4a/m4a.c
 +++ b/src/lib/m4a/m4a.c
 @@ -101,7 +101,14 @@ void m4aSoundInit(void)
@@ -462,11 +462,89 @@ index db16125..8f5bbe7 100644
  
  void m4aSongNumStart(u16 n)
  {
+@@ -344,7 +351,7 @@ void SoundInit(struct SoundMixerState *soundInfo)
+ 
+     soundInfo->MPlayJumpTable = gMPlayJumpTable;
+ 
+-#if PLATFORM_GBA
++#if PLATFORM_GBA || PLATFORM_3DS
+     SampleFreqSet(SOUND_MODE_FREQ_13379);
+ #else
+     SampleFreqSet(SOUND_MODE_FREQ_42048);
+@@ -369,6 +376,16 @@ void SampleFreqSet(u32 freq)
+ 
+     // CPU freq 16.78Mhz
+     soundInfo->sampleRateReciprocal = (0x1000000 / soundInfo->sampleRate + 1) >> 1;
++#elif PLATFORM_3DS
++    // sa3-3ds: mixed at the GBA's own rate, as many samples a frame as there
++    // (m4a_sound_mixer.c plays them out at 48 kHz as the GBA's DAC would);
++    // the rate counts 60 frames a second, as the port's sound output does.
++    // framesPerDmaCycle as with the GBA's 1584-sample buffer: the reverb echoes
++    // the sound one cycle back.
++    soundInfo->samplesPerFrame = gPcmSamplesPerVBlankTable[freq - 1];
++    soundInfo->framesPerDmaCycle = 1584 / soundInfo->samplesPerFrame;
++    soundInfo->sampleRate = 60.0f * soundInfo->samplesPerFrame;
++    soundInfo->sampleRateReciprocal = 1.0f / soundInfo->sampleRate;
+ #else
+     soundInfo->samplesPerFrame = 800;
+     soundInfo->framesPerDmaCycle = PCM_DMA_BUF_SIZE / (soundInfo->samplesPerFrame);
 diff --git a/src/platform/shared/audio/m4a_sound_mixer.c b/src/platform/shared/audio/m4a_sound_mixer.c
-index 192e07d..ff367d0 100644
+index 192e07d..8515f78 100644
 --- a/src/platform/shared/audio/m4a_sound_mixer.c
 +++ b/src/platform/shared/audio/m4a_sound_mixer.c
-@@ -372,6 +372,13 @@ void MP2K_event_fine(struct MP2KPlayerState *unused, struct MP2KTrack *track)
+@@ -26,6 +26,14 @@ static void ChnVolSetAsm(struct MixerSource *chan, struct MP2KTrack *track);
+ #endif
+ 
+ static float audioBuffer[PCM_DMA_BUF_SIZE];
++
++#if PLATFORM_3DS
++// sa3-3ds: Direct Sound is mixed at the GBA's rate (m4a.c, SampleFreqSet)
++// without interpolation, as the GBA's driver does, and each frame's samples
++// are held out over 800 samples at 48 kHz, as the GBA's DAC holds them: the
++// interpolated 48 kHz mix of the PC build sounds duller than the GBA.
++#define PORT_OUTPUT_SAMPLES 800
++#endif
+ static struct SoundMixerState sSoundInfo = { 0 };
+ struct SoundMixerState *SOUND_INFO_PTR = &sSoundInfo;
+ 
+@@ -62,7 +70,11 @@ void SoundMain(void)
+     }
+ 
+     SampleMixer(mixer, maxScanlines, samplesPerFrame, pcmBuffer, dmaCounter, PCM_DMA_BUF_SIZE);
++#if PLATFORM_3DS
++    cgb_audio_generate(PORT_OUTPUT_SAMPLES); // (the Game Boy channels at the output's 48 kHz)
++#else
+     cgb_audio_generate(samplesPerFrame);
++#endif
+ }
+ 
+ static void SampleMixer(struct SoundMixerState *mixer, u32 scanlineLimit, u16 samplesPerFrame, float *pcmBuffer, u8 dmaCounter,
+@@ -265,6 +277,11 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
+     } else {
+         float finePos = chan->data.sound.fw;
+         float romSamplesPerOutputSample = chan->data.sound.freq * sampleRateReciprocal;
++#if PLATFORM_3DS
++        if (chan->type & TONEDATA_TYPE_FIX) {
++            romSamplesPerOutputSample = 1.0f; // (fixed-rate samples: one per mixed sample, as on the GBA)
++        }
++#endif
+ 
+         s16 b = current[0];
+         s16 m = current[1] - b;
+@@ -273,7 +290,12 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
+         for (u16 i = 0; i < samplesPerFrame; i++, pcmBuffer += 2) {
+             // Use linear interpolation to calculate a value between the current sample in the wav
+             // and the next sample. Also cancel out the 9.23 stuff
++#if PLATFORM_3DS
++            float sample = b; // (no interpolation, as the GBA's driver)
++            (void)m;
++#else
+             float sample = (finePos * m) + b;
++#endif
+ 
+             pcmBuffer[1] += (sample * envR) / 32768.0f;
+             pcmBuffer[0] += (sample * envL) / 32768.0f;
+@@ -372,6 +394,13 @@ void MP2K_event_fine(struct MP2KPlayerState *unused, struct MP2KTrack *track)
  void MP2K_event_goto(struct MP2KPlayerState *unused, struct MP2KTrack *track)
  {
      u8 *cmdPtr = track->cmdPtr;
@@ -480,7 +558,7 @@ index 192e07d..ff367d0 100644
      uintptr_t addr = 0;
      for (size_t i = sizeof(uintptr_t) - 1; i > 0; i--) {
          addr |= cmdPtr[i];
-@@ -386,7 +393,12 @@ void MP2K_event_patt(struct MP2KPlayerState *unused, struct MP2KTrack *track)
+@@ -386,7 +415,12 @@ void MP2K_event_patt(struct MP2KPlayerState *unused, struct MP2KTrack *track)
  {
      u8 level = track->patternLevel;
      if (level < 3) {
@@ -493,6 +571,47 @@ index 192e07d..ff367d0 100644
          track->patternLevel++;
          MP2K_event_goto(unused, track);
      } else {
+@@ -916,6 +950,32 @@ void m4aSoundVSync(void)
+             m4aBuffer += samplesPerFrame * (mixer->framesPerDmaCycle - (dmaCounter - 1));
+         }
+ 
++#if PLATFORM_3DS
++        // Each Direct Sound sample held for as long as the GBA plays it, the
++        // Game Boy channels added, at the GBA's full volume (clipped, as the
++        // GBA's DAC clips)
++        {
++            u32 n = samplesPerFrame / 2;
++            for (u32 i = 0; i < PORT_OUTPUT_SAMPLES; i++) {
++                u32 j = (i * n / PORT_OUTPUT_SAMPLES) * 2;
++                for (u32 c = 0; c < 2; c++) {
++                    float v = m4aBuffer[j + c] + cgbBuffer[i * 2 + c];
++                    if (v > 1.0f) {
++                        v = 1.0f;
++                    } else if (v < -1.0f) {
++                        v = -1.0f;
++                    }
++                    audioBuffer[i * 2 + c] = v;
++                    if (v != 0) {
++                        shouldQueue = TRUE;
++                    }
++                }
++            }
++            if (shouldQueue) {
++                Platform_QueueAudio(audioBuffer, PORT_OUTPUT_SAMPLES * 2 * sizeof(float));
++            }
++        }
++#else
+         for (u32 i = 0; i < samplesPerFrame; i++) {
+             audioBuffer[i] = (m4aBuffer[i] + cgbBuffer[i]) * MASTER_VOLUME_REDUCE;
+             if (audioBuffer[i] != 0) {
+@@ -927,6 +987,7 @@ void m4aSoundVSync(void)
+ 
+             Platform_QueueAudio(audioBuffer, samplesPerFrame * 4);
+         }
++#endif
+         if ((s8)(--mixer->dmaCounter) <= 0)
+             mixer->dmaCounter = mixer->framesPerDmaCycle;
+     }
 diff --git a/src/platform/shared/dma.c b/src/platform/shared/dma.c
 index 8177621..335a793 100644
 --- a/src/platform/shared/dma.c
