@@ -261,7 +261,7 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..e805ea2 100644
+index 8e7aa2c..b0baccb 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -35,6 +35,22 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -296,6 +296,344 @@ index 8e7aa2c..e805ea2 100644
              if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
                  if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
                      sp0C = 64;
+@@ -936,6 +952,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+     return 1;
+ }
+ 
++#if PLATFORM_3DS
++// Working versions of the two unfinished BG-sprite functions, written from
++// asm/non_matching/engine/background__sub_80BE46C.inc and
++// asm/non_matching/engine/sa2__sub_80039E4.inc. A BG sprite (like the Zone 2
++// boss body) is drawn by copying its frame tiles into BG VRAM and writing its
++// subframes into the BG tilemap, instead of using OAM.
++static const SpriteOffset *Port_BgSpriteDims(Sprite *s)
++{
++    u32 frameNum = s->frameNum;
++    const u8 *base = (const u8 *)gRefSpriteTables->dimensions[s->anim];
++
++    if ((frameNum >> 28) == 0) {
++        return (const SpriteOffset *)(base + frameNum * 12);
++    }
++    return (const SpriteOffset *)(base + (u32)(frameNum << 4));
++}
++
++void sub_80BE46C(Sprite *s)
++{
++    const SpriteOffset *dims;
++    u32 bgId;
++
++    gBgSprites[gBgSpritesCount] = s;
++    gBgSpritesCount++;
++
++    if (s->frameNum == (u32)-1) {
++        return;
++    }
++
++    dims = Port_BgSpriteDims(s);
++    bgId = (s->frameFlags & 0x18000) >> 15;
++
++    if (!((bgId > 1) && ((gDispCnt & 3) == 1))) {
++        gBgScrollRegs[bgId][0] = Mod(dims->offsetX - s->x, 16);
++        gBgScrollRegs[bgId][1] = Mod(dims->offsetY - s->y, 8);
++    }
++
++    gBgCntRegs[bgId] = (gBgCntRegs[bgId] & 0xFFFC) | ((s->frameFlags & 0x3000) >> 12);
++
++    if (((s->frameNum >> 28) == 1) && (s->frameFlags & 0x4000000)) {
++        u32 w = *(const u32 *)((const u8 *)dims + 0xC);
++        u32 count = w >> 24;
++        const s32 *list = (const s32 *)gRefSpriteTables->unk18 + (w & 0xFFFFFF);
++        const u8 *base;
++        const u8 *src;
++        u8 *dst = s->tiles;
++        u32 tileSize, size, i;
++
++        s->frameFlags &= ~0x4000000;
++
++        if (list[0] >= 0) {
++            tileSize = 32;
++            base = gRefSpriteTables->tiles_4bpp;
++        } else {
++            tileSize = 64;
++            base = gRefSpriteTables->tiles_8bpp;
++        }
++
++        src = base + (u32)list[0] * tileSize;
++        list++;
++        size = tileSize;
++
++        for (i = 1; i < count; i++) {
++            const u8 *next = base + (u32)(*list++) * tileSize;
++
++            if (src + size == next) {
++                size += tileSize;
++            } else {
++                struct GraphicsData *g = &gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex];
++                g->src = src;
++                g->dest = dst;
++                g->size = size;
++                gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
++                dst += size;
++                size = tileSize;
++                src = next;
++            }
++        }
++
++        {
++            struct GraphicsData *g = &gVramGraphicsCopyQueue[gVramGraphicsCopyQueueIndex];
++            g->src = src;
++            g->dest = dst;
++            g->size = size;
++            gVramGraphicsCopyQueueIndex = (gVramGraphicsCopyQueueIndex + 1) & 31;
++        }
++    }
++}
++
++// Tilemap writes stay inside BG VRAM; the GBA's halfword stores ignore bit 0.
++static inline void Port_BgSprPut16(uintptr_t addr, u16 value)
++{
++    uintptr_t lo = (uintptr_t)BG_VRAM;
++
++    addr &= ~(uintptr_t)1;
++    if (addr >= lo && addr + 2 <= lo + BG_VRAM_SIZE) {
++        *(u16 *)addr = value;
++    }
++}
++
++bool32 sa2__sub_80039E4(void)
++{
++    s32 i;
++    u32 sp24 = 0;
++
++    for (i = 0; i < gBgSpritesCount; i++) {
++        Sprite *s = gBgSprites[i];
++        const SpriteOffset *dims;
++        const u16 *oamPtr;
++        u32 bgId, cnt, shift, sub;
++        uintptr_t bgVram, bgBase;
++
++        if (s->frameNum == (u32)-1) {
++            continue;
++        }
++
++        dims = Port_BgSpriteDims(s);
++        bgId = (s->frameFlags & 0x18000) >> 15;
++        cnt = gBgCntRegs[bgId];
++        bgVram = (uintptr_t)BG_VRAM + ((cnt & 0xC) << 12);
++        shift = (cnt & 0x80) ? 6 : 5;
++        oamPtr = (const u16 *)gRefSpriteTables->oamData[s->anim] + (dims->oamIndex & 0x3FFF) * 3;
++
++        if ((bgId > 1) && ((gDispCnt & 3) != 0)) {
++            // Affine BG: one byte per map entry.
++            u32 rowBytes = (0x100000u << (cnt >> 14)) >> 16;
++            s32 rowStep = (s8)(u8)rowBytes;
++
++            bgBase = (uintptr_t)BG_VRAM + ((cnt & 0x1F00) << 3);
++
++            for (sub = 0; sub < dims->numSubframes; sub++, oamPtr += 3) {
++                u16 a0 = oamPtr[0], a1 = oamPtr[1], a2 = oamPtr[2];
++                u32 shapeSize = ((a0 & 0xC000) >> 12) | ((a1 & 0xC000) >> 14);
++                u32 tilesX = gOamShapesSizes[shapeSize][0] >> 3;
++                u32 tilesY = gOamShapesSizes[shapeSize][1] >> 3;
++                s32 yPos = s->y - dims->offsetY;
++                s32 xPos = (s->x - dims->offsetX) & ~0xF;
++                uintptr_t row = bgBase + ((yPos + (a0 & 0xFF)) >> 3) * (s32)rowBytes;
++                u32 tile = ((((uintptr_t)s->tiles - bgVram) >> shift) + (a2 & 0x3FF)) & 0xFF;
++
++                while (tilesY-- != 0) {
++                    uintptr_t p = row + (((s32)(a1 & 0x1FF) + xPos) >> 3);
++                    u32 x;
++
++                    for (x = 0; x < tilesX; x++, p++) {
++                        if ((p & 1) == 0) {
++                            sp24 = tile;
++                        } else {
++                            sp24 = (u16)(sp24 | (tile << 8));
++                            Port_BgSprPut16(p, sp24);
++                        }
++                        tile = (tile + 1) & 0xFFFF;
++                    }
++                    if (p & 1) {
++                        Port_BgSprPut16(p, (u16)sp24);
++                    }
++                    row += rowStep;
++                }
++            }
++        } else {
++            // Text BG: one halfword per map entry.
++            u32 rowEntries = 0x20;
++            s32 xStep, rowStep;
++
++            if ((u8)((cnt >> 14) - 2) <= 1) {
++                rowEntries = 0x40;
++            }
++            bgBase = (uintptr_t)BG_VRAM + ((cnt & BGCNT_SCREENBASE_MASK) << 3);
++
++            for (sub = 0; sub < dims->numSubframes; sub++, oamPtr += 3) {
++                u16 a0 = oamPtr[0], a1 = oamPtr[1], a2 = oamPtr[2];
++                u32 shapeSize = ((a0 & 0xC000) >> 12) | ((a1 & 0xC000) >> 14);
++                u32 tilesX = gOamShapesSizes[shapeSize][0] >> 3;
++                u32 tilesY = gOamShapesSizes[shapeSize][1] >> 3;
++                u16 ox = a1 & 0x1FF;
++                u16 oy = a0 & 0xFF;
++                s32 yPos, xPos;
++                uintptr_t row;
++                u16 entry;
++
++                a2 = (u16)(a2 + (s->palId << 12));
++
++                if (((s->frameFlags >> 11) & 1) != (u32)(dims->oamIndex >> 15)) {
++                    a1 ^= 0x2000;
++                    if (dims->oamIndex & 0x4000) {
++                        yPos = s->y + dims->offsetY;
++                    } else {
++                        yPos = s->y + (dims->height - dims->offsetY);
++                    }
++                    yPos -= 8;
++                    oy = -oy;
++                } else {
++                    yPos = s->y - dims->offsetY;
++                }
++
++                if (((s->frameFlags >> 10) ^ (dims->oamIndex >> 14)) & 1) {
++                    a1 ^= 0x1000;
++                    if (dims->oamIndex & 0x4000) {
++                        xPos = s->x + dims->offsetX;
++                    } else {
++                        xPos = s->x + (dims->width - dims->offsetX);
++                    }
++                    xPos -= 8;
++                    ox = -ox;
++                } else {
++                    xPos = s->x - dims->offsetX;
++                }
++
++                xPos &= ~0xF;
++                yPos &= ~0x7;
++                xStep = (a1 & 0x1000) ? -2 : 2;
++                rowStep = (a1 & 0x2000) ? (s8)(u8)(-(s32)(rowEntries << 1)) : (s8)(u8)(rowEntries << 1);
++
++                row = bgBase + ((yPos + (s16)oy) >> 2) * (s32)rowEntries;
++                entry = (u16)((((uintptr_t)s->tiles - bgVram) >> shift) + (a2 & 0xF3FF) + ((a1 & 0x3000) >> 2));
++
++                while (tilesY-- != 0) {
++                    uintptr_t p = row + (((s16)ox + xPos) >> 2);
++                    u32 x;
++
++                    for (x = 0; x < tilesX; x++) {
++                        Port_BgSprPut16(p, entry++);
++                        p += xStep;
++                    }
++                    row += rowStep;
++                }
++            }
++        }
++    }
++
++    gBgSpritesCount = 0;
++    return TRUE;
++}
++#else
+ // void sa2__sub_8003914(Sprite *s) ???
+ //
+ //  VERY UNFINISHED!
+@@ -1156,6 +1406,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+ }
+ 
+ END_NONMATCH
++#endif // PLATFORM_3DS
+ 
+ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
+ {
+@@ -1186,6 +1437,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+ NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
+ END_NONMATCH
+ 
++#if PLATFORM_3DS
++// Working version of the unfinished BG-sprite area clear, written from
++// asm/non_matching/engine/sa2__sub_8004010.inc: each VBlank it fills the
++// tilemap rectangle gBgSprites_Unknown2[bg] = {x0, y0, x1, y1} with
++// gBgSprites_Unknown1[bg] (0xFF in x1 or y1 means "to the end of the map"),
++// then marks it done. Bosses set it up so a BG layer starts out empty.
++static void Port_BgFill16(uintptr_t dst, u16 value, u32 count)
++{
++    uintptr_t lo = (uintptr_t)BG_VRAM, hi = lo + BG_VRAM_SIZE;
++
++    count &= 0xFFFF; // the DMA count register; 0 would be 0x10000 on the GBA
++    dst &= ~(uintptr_t)1;
++    while (count-- != 0 && dst + 2 <= hi) {
++        if (dst >= lo) {
++            *(u16 *)dst = value;
++        }
++        dst += 2;
++    }
++}
++
++u32 sa2__sub_8004010(void)
++{
++    u32 bg;
++
++    for (bg = 0; bg < 4; bg++) {
++        u8 *r = gBgSprites_Unknown2[bg];
++        u32 cnt, y, rowSize;
++        uintptr_t base;
++
++        if (r[1] == r[3] && r[0] == r[2]) {
++            continue;
++        }
++
++        cnt = gBgCntRegs[bg];
++        y = r[1];
++
++        if ((bg > 1) && ((gDispCnt & 3) != 0)) {
++            // Affine BG: one byte per entry.
++            u16 v = gBgSprites_Unknown1[bg] | (gBgSprites_Unknown1[bg] << 8);
++
++            base = (uintptr_t)BG_VRAM + ((cnt & 0x1F00) << 3) + r[0];
++            rowSize = (0x100000u << (cnt >> 14)) >> 16;
++
++            if (r[3] == 0xFF) {
++                s32 n = (s32)(r[3] - y) * (s32)rowSize;
++                Port_BgFill16(base + y * rowSize, v, (u32)(n / 2));
++            } else {
++                for (; y <= r[3]; y = (u8)(y + 1)) {
++                    s32 n = (s32)(r[2] - r[0]) + 1;
++                    Port_BgFill16(base + y * rowSize, v, (u32)((n >> 1) / 2));
++                }
++            }
++        } else {
++            // Text BG: one halfword per entry.
++            u16 v = gBgSprites_Unknown1[bg];
++
++            base = (uintptr_t)BG_VRAM + ((cnt & BGCNT_SCREENBASE_MASK) << 3) + r[0] * 2;
++            rowSize = ((u8)((cnt >> 14) - 2) <= 1) ? 0x40 : 0x20;
++
++            if (r[2] == 0xFF) {
++                Port_BgFill16(base + y * rowSize * 2, v, (u32)((s32)(r[3] - y) * (s32)rowSize));
++            } else {
++                for (; y <= r[3]; y = (u8)(y + 1)) {
++                    Port_BgFill16(base + y * rowSize * 2, v, (u32)(r[2] - r[0] + 1));
++                }
++            }
++        }
++
++        r[0] = r[1] = r[2] = r[3] = 0;
++    }
++
++    return 1;
++}
++#else
+ // (54.19%) https://decomp.me/scratch/6n5R5
+ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
+ {
+@@ -1272,6 +1597,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+     return 1;
+ }
+ END_NONMATCH
++#endif // PLATFORM_3DS
+ 
+ // Copies the font to VRAM and displays the input text by using it as tileset.
+ s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/core.c b/src/core.c
 index 32caf61..c96b75a 100644
 --- a/src/core.c
@@ -748,10 +1086,53 @@ index be31742..f586792 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..714d7ab 100644
+index ebcd6e1..047d1f1 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
-@@ -810,6 +810,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -629,6 +629,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+                 gStageBackgroundsRam[1].flags = 0x61;
+                 gStageBackgroundsRam[2].flags = 0x16;
+                 gStageBackgroundsRam[0].tilemapId = TM_LEVEL_BG0(level);
++#if PLATFORM_3DS
++                // sa3-3ds: the wide view shows more than the 160 lines this
++                // picture is made for; draw only those, and fill the rest
++                // with its top row (below)
++                if (gPortWideView) {
++                    gStageBackgroundsRam[0].targetTilesY = 160 / TILE_WIDTH;
++                }
++#endif
+                 DrawBackground(&gStageBackgroundsRam[0]);
+                 gStageBackgroundsRam[1].tilemapId = TM_LEVEL_METATILES_1(level);
+                 DrawBackground(&gStageBackgroundsRam[1]);
+@@ -636,6 +644,27 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+                 cam->task50 = NULL;
+                 gBgScrollRegs[0][0] = 0;
+                 gBgScrollRegs[0][1] = 0;
++#if PLATFORM_3DS
++                // The wide camera sees the extra lines above the GBA's view
++                // (the arena floor stays at the bottom), so the picture moves
++                // down by as much and the sky's top row fills in above it
++                if (gPortWideView && gStageBackgroundsRam[0].layout != NULL) {
++                    Background *back = &gStageBackgroundsRam[0];
++                    u16 *map = (u16 *)back->layoutVram;
++                    s32 row, col, w = back->xTiles ? back->xTiles : 32;
++
++                    for (row = 160 / TILE_WIDTH; row < 32; row++) {
++                        for (col = 0; col < 32; col++) {
++                            map[row * 32 + col] = back->layout[col % w];
++                        }
++                    }
++                    gBgScrollRegs[0][1] = (u16)(-(DISPLAY_HEIGHT - 160)) & 0xFF;
++                    // (and the whole map is drawn, so it isn't cleared first:
++                    // sa2__sub_8004010 would empty the filled rows again)
++                    gBgSprites_Unknown2[0][2] = 0;
++                    gBgSprites_Unknown2[0][3] = 0;
++                }
++#endif
+             } break;
+ 
+             case ZONE_5: {
+@@ -810,6 +839,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
