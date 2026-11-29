@@ -10,6 +10,7 @@
 //                                              LEFT RIGHT L R, joined with +
 //   <frame> shot <name>        that frame's picture -> <folder>/<name>.ppm
 //   <frame> dump <name>        a frame dump of the next frame -> <name>.bin
+//   <frame> spstage <zone>     jump to zone 0-6's Special Stage
 //   <frame> quit
 
 #include <stdarg.h>
@@ -23,7 +24,9 @@
 
 const int Backend_Version5_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE };
+
+void HostDebug_StartSpecialStage(int zone); // host_debug.c
 struct Cmd {
     uint32_t frame;
     int type;
@@ -92,6 +95,9 @@ static void LoadScript(const char *path)
             snprintf(c->name, sizeof(c->name), "%s", arg);
         } else if (strcmp(what, "quit") == 0) {
             c->type = CMD_QUIT;
+        } else if (strcmp(what, "spstage") == 0) {
+            c->type = CMD_SPSTAGE;
+            c->frames = (uint32_t)atoi(arg);
         } else {
             fprintf(stderr, "script: unknown command %s\n", what);
             exit(1);
@@ -167,6 +173,10 @@ void Backend_EndFrame(void)
         case CMD_DUMP:
             snprintf(sDumpName, sizeof(sDumpName), "%s", c->name);
             Port_RequestDump();
+            break;
+        case CMD_SPSTAGE:
+            printf("frame %u: special stage %u\n", f, c->frames);
+            HostDebug_StartSpecialStage((int)c->frames);
             break;
         case CMD_QUIT:
             printf("frame %u: quit\n", f);

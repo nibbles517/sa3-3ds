@@ -145,6 +145,19 @@ index 25cbe5b..cc8ac44 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
+diff --git a/include/sprite.h b/include/sprite.h
+index f204c8a..2af4687 100644
+--- a/include/sprite.h
++++ b/include/sprite.h
+@@ -310,6 +310,8 @@ typedef struct {
+     /* 0x00 */ AnimId anim;
+     /* 0x02 */ u8 variant;
+     /* 0x04 */ u16 numTiles;
++    // agbcc pads structs to 4 bytes; the ROM's tables (data_x.s) have 8-byte entries.
++    /* 0x06 */ u16 pad6;
+ } TileInfo3;
+ 
+ extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/game/sa3/cutscenes/new_game_opening.c b/src/game/sa3/cutscenes/new_game_opening.c
 index 157ba26..9d6829d 100644
 --- a/src/game/sa3/cutscenes/new_game_opening.c
@@ -158,6 +171,18 @@ index 157ba26..9d6829d 100644
  {
      Sprite *temp_r6 = (Sprite *)&strc9C->sprC;
      Sprite *var_r5;
+diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
+index be31742..895d7c1 100644
+--- a/src/game/sa3/special_stage.c
++++ b/src/game/sa3/special_stage.c
+@@ -1199,6 +1199,7 @@ void Task_80B3080(void)
+             /* bg2pb */ *ioDataS16++ = (s16)((s32)(sp10 * temp_r2_2) >> 0x10);
+             /* bg2pc */ *ioDataS16++ = (s16)((s32)(temp_r2_2 * temp_r3) >> 0x10);
+             /* bg2pd */ *ioDataS16++ = (s16)temp_r1_4;
++            ioData = ioDataS16;
+         }
+ #endif
+         temp_r3_2 = (s32)(v) >> 0x10;
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
 index db16125..8f5bbe7 100644
 --- a/src/lib/m4a/m4a.c

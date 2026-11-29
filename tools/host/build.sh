@@ -9,7 +9,7 @@
 #   build/sa3host s.txt          # writes host-out/menu.ppm
 #
 # Script lines: <frame> press <KEYS+> [n] | <frame> shot <name> |
-#               <frame> dump <name> | <frame> quit
+#               <frame> dump <name> | <frame> spstage <zone> | <frame> quit
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SRC=$ROOT/build/upstream
@@ -27,5 +27,9 @@ cd "$DST"
 make PLATFORM=3ds PREFIX= PORT_TOOLS="$ROOT/tools" ASFLAGS= \
   CC1FLAGS="-Wimplicit -Werror -Wstrict-overflow=1 -ffunction-sections -fdata-sections -fno-strict-aliasing -fwrapv -fno-common -fsigned-char -fno-pie -Wno-parentheses -Wno-unused-value -Wno-stringop-overflow -Wno-format-security -x c -S -O2 -g" \
   -j"$(nproc)" "$@"
-gcc -O2 -g -fno-pie -no-pie -o "$ROOT/build/sa3host" "$ROOT/tools/host/host_main.c" "$DST/sa3-game.o" -lm
+gcc -O2 -g -fno-pie -no-pie -fsigned-char -fno-strict-aliasing -fwrapv -iquote "$DST/include" \
+  -D EUROPE -D PLATFORM_GBA=0 -D PLATFORM_SDL=0 -D PLATFORM_WIN32=0 -D PLATFORM_3DS=1 -D SA3_3DS_WIDE=0 \
+  -D CPU_ARCH_X86=0 -D CPU_ARCH_ARM=0 -D DEBUG=0 -D PORTABLE=1 -D TAS_TESTING=0 -D ENABLE_DECOMP_CREDITS=1 \
+  -c -o "$DST/host_debug.o" "$ROOT/tools/host/host_debug.c"
+gcc -O2 -g -fno-pie -no-pie -o "$ROOT/build/sa3host" "$ROOT/tools/host/host_main.c" "$DST/host_debug.o" "$DST/sa3-game.o" -lm
 echo "built $ROOT/build/sa3host"

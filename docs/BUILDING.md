@@ -121,4 +121,5 @@ with a backend that runs without a screen, driven by a script:
 
 `build/sa3host script.txt` writes `host-out/menu.ppm` and `host-out/menu.bin`
 (a frame dump as above). `press KEYS [n]` holds keys (e.g. `A+RIGHT`) for n
-frames. This reproduces most bugs without a 3DS.
+frames. `spstage N` jumps to zone N's (0-6) Special Stage, as entering one
+from a level does. This reproduces most bugs without a 3DS.
