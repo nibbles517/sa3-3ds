@@ -443,6 +443,26 @@ index be31742..895d7c1 100644
          }
  #endif
          temp_r3_2 = (s32)(v) >> 0x10;
+diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
+index 314b5e5..a1cdd9d 100644
+--- a/src/game/sa3/stage/player.c
++++ b/src/game/sa3/stage/player.c
+@@ -12895,6 +12895,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
+     if (!(p->charFlags.character == CREAM || p->charFlags.character == TAILS)) {
+         return;
+     }
++#if PLATFORM_3DS
++    // sa3-3ds: the Final Boss's ending makes the partner Tails (boss_final.c),
++    // who has no second sprite if the stage began with someone else. The GBA
++    // writes through the NULL pointer into its BIOS, which ignores it; here
++    // that crashes. Drawn nothing, as the GBA effectively does.
++    if (p->spriteInfoLimbs == NULL) {
++        return;
++    }
++#endif
+     if (p->moveState & MOVESTATE_1000000) {
+         return;
+     }
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
 index db16125..493eb05 100644
 --- a/src/lib/m4a/m4a.c
