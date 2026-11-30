@@ -767,6 +767,22 @@ index 3b87c25..137e7d5 100644
  
      if (sd->gameMode == 6) {
          sd->rings = 1;
+diff --git a/src/game/sa3/interactables/maze.c b/src/game/sa3/interactables/maze.c
+index 3364adf..47dc251 100644
+--- a/src/game/sa3/interactables/maze.c
++++ b/src/game/sa3/interactables/maze.c
+@@ -90,7 +90,10 @@ NONMATCH("asm/non_matching/game/interactables/maze__CreateEntity_MazeCorner.inc"
+ 
+     maze->unk3C = i;
+ 
+-    i = GetFirstSetBitIndex(me->d.uData[4], 4);
++    // sa3-3ds: the second direction is in the high four bits (the asm tests
++    // bit i + 4); the C read the low bits again, so both directions were
++    // the same and the player bounced between them
++    i = GetFirstSetBitIndex(me->d.uData[4] >> 4, 4);
+ 
+     maze->unk3D = i;
+     maze->unk3E = 0;
 diff --git a/src/game/sa3/interactables/windup_block.c b/src/game/sa3/interactables/windup_block.c
 index e362b62..2e9808c 100644
 --- a/src/game/sa3/interactables/windup_block.c
