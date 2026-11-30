@@ -60,7 +60,7 @@ Controls are the GBA's: A jump, B, L, R (or ZL/ZR), START, SELECT, D-pad
 or Circle Pad. **Y** switches the picture between 1:1 and 1.5x. **X** switches
 the wide view on or off (on at first), from the next area on: the whole
 400x240 top screen in each zone's hub, all acts, the hub with the zone warps,
-the enemies bonus game and Zone 2's boss (elsewhere the GBA's 240x160). It
+the enemies bonus game and the bosses of Zones 2-5 (elsewhere the GBA's 240x160). It
 takes about 2.5x the drawing time of the GBA's size. **Touching the
 bottom screen** switches frame skip on or off (on at first), except its
 bottom-right corner, which saves a frame dump (below). **HOME** to quit.

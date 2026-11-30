@@ -9,7 +9,7 @@
 // sub_80026BC), before it creates anything that places itself by the size.
 //
 // The wide view: in each zone's hub, all acts, the hub with the zone warps,
-// the enemies bonus game and Zone 2's boss (other bosses, the capsule bonus
+// the enemies bonus game and the bosses of Zones 2-5 (other bosses, the capsule bonus
 // game, Special Stages, menus and cutscenes stay at the GBA's size).
 // Toggled with X (port/3ds/main.c): from the next area on.
 
@@ -51,7 +51,7 @@ static bool8 WideArea(int zone, int act, int gameMode)
         case ACT_BONUS_ENEMIES:
             return TRUE;
         case ACT_BOSS:
-            return zone == ZONE_2;
+            return zone == ZONE_2 || zone == ZONE_3 || zone == ZONE_4 || zone == ZONE_5;
         default:
             return FALSE;
     }
