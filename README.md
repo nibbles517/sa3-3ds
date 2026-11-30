@@ -36,6 +36,11 @@ Other releases, hacks and trimmed ROMs won't work.
 
 Controls and options: [docs/BUILDING.md](docs/BUILDING.md#running-it).
 
+If the game crashes, it saves `crash_NNN.txt` (the crash details) and
+`crash_NNN.bmp` (the last picture shown) in `SD:/3ds/sa3-3ds/` and says so on
+the bottom screen; press START to quit. Those two files are what to send with
+a bug report.
+
 ## Goals
 
 1. Playable from start to finish, with the original 240 × 160 game on the top

@@ -252,8 +252,12 @@ static Thread sWorker;
 static LightEvent sWorkStart, sWorkDone;
 static void (*volatile sWorkFn)(void *);
 static void *volatile sWorkArg;
+static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs);
+static u8 sWorkerCrashStack[0x4000] __attribute__((aligned(8)));
 static void WorkerMain(void *unused)
 {
+    // (the drawing helper thread gets the crash handler too)
+    threadOnException(CrashHandler, sWorkerCrashStack + sizeof(sWorkerCrashStack), WRITE_DATA_TO_HANDLER_STACK);
     for (;;) {
         LightEvent_Wait(&sWorkStart);
         u64 t0 = svcGetSystemTick();
@@ -503,9 +507,16 @@ void Backend_DrawStart(void)
     sDrawStartTick = sMarkTick;
 }
 
+// The last picture shown, for the crash handler's screenshot
+static const uint16_t *sShotFrame;
+static int sShotW, sShotH;
+
 void Backend_Present(const uint16_t *frame, int width, int height)
 {
     static int lastW, lastH;
+    sShotFrame = frame;
+    sShotW = width;
+    sShotH = height;
     Part(T_DRAW);
     sMeterDrawn++;
     if (width != lastW || height != lastH) {
@@ -952,6 +963,148 @@ void Backend_Fatal(const char *msg)
 
 // --- Files (romdata.c reads the player's ROM with these) ----------------------
 
+
+// --- Crash handler -------------------------------------------------------------
+// When the game thread crashes, this runs instead of Luma3DS's error screen:
+// it saves the last picture shown (crash_N.bmp) and the same details Luma's
+// crash dump has (crash_N.txt: registers, the stack, what the game was doing)
+// in sdmc:/3ds/sa3-3ds/. It uses the FS service directly and no malloc, since
+// the heap may be what is broken.
+static u8 sCrashStack[0x4000] __attribute__((aligned(8)));
+static char sCrashText[4096];
+static u8 sCrashRow[400 * 3];
+
+static Handle CrashCreate(const char *path)
+{
+    Handle h = 0;
+    FS_Path empty = fsMakePath(PATH_EMPTY, "");
+    if (R_FAILED(FSUSER_OpenFileDirectly(&h, ARCHIVE_SDMC, empty, fsMakePath(PATH_ASCII, path),
+                                         FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+        return 0;
+    FSFILE_SetSize(h, 0);
+    return h;
+}
+
+static int CrashExists(const char *path)
+{
+    Handle h = 0;
+    FS_Path empty = fsMakePath(PATH_EMPTY, "");
+    if (R_FAILED(FSUSER_OpenFileDirectly(&h, ARCHIVE_SDMC, empty, fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
+        return 0;
+    FSFILE_Close(h);
+    return 1;
+}
+
+static void Put32(u8 *p, u32 v)
+{
+    p[0] = v;
+    p[1] = v >> 8;
+    p[2] = v >> 16;
+    p[3] = v >> 24;
+}
+
+static int CrashSaveShot(const char *path)
+{
+    const uint16_t *f = sShotFrame;
+    int w = sShotW, h = sShotH;
+    if (f == NULL || w <= 0 || h <= 0 || w > 400 || h > 240)
+        return 0;
+    Handle fh = CrashCreate(path);
+    if (!fh)
+        return 0;
+    u32 rowBytes = (u32)w * 3, pos = 0, done;
+    u8 hdr[54] = { 'B', 'M' };
+    Put32(hdr + 2, 54 + rowBytes * h);
+    Put32(hdr + 10, 54);
+    Put32(hdr + 14, 40);
+    Put32(hdr + 18, w);
+    Put32(hdr + 22, h);
+    hdr[26] = 1;
+    hdr[28] = 24;
+    Put32(hdr + 34, rowBytes * h);
+    FSFILE_Write(fh, &done, pos, hdr, sizeof(hdr), 0);
+    pos += sizeof(hdr);
+    for (int y = h - 1; y >= 0; y--) { // (BMP rows go bottom to top)
+        const uint16_t *src = f + y * w;
+        for (int x = 0; x < w; x++) {
+            uint16_t c = src[x]; // BGR555
+            sCrashRow[x * 3 + 0] = ((c >> 10) & 31) << 3; // blue
+            sCrashRow[x * 3 + 1] = ((c >> 5) & 31) << 3;
+            sCrashRow[x * 3 + 2] = (c & 31) << 3;
+        }
+        FSFILE_Write(fh, &done, pos, sCrashRow, rowBytes, 0);
+        pos += rowBytes;
+    }
+    FSFILE_Close(fh);
+    return 1;
+}
+
+static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs)
+{
+    static const char *const kinds[] = { "prefetch abort", "data abort", "undefined instruction", "VFP" };
+    char shot[64], text[64];
+    int n = 0, num;
+
+    sWatchdogRun = 0;
+    for (num = 1; num < 1000; num++) {
+        snprintf(text, sizeof(text), "/3ds/sa3-3ds/crash_%03d.txt", num);
+        if (!CrashExists(text))
+            break;
+    }
+    snprintf(shot, sizeof(shot), "/3ds/sa3-3ds/crash_%03d.bmp", num);
+    int shotOk = CrashSaveShot(shot);
+
+#define CRASH_PRINT(...) \
+    if (n < (int)sizeof(sCrashText)) \
+        n += snprintf(sCrashText + n, sizeof(sCrashText) - n, __VA_ARGS__)
+    CRASH_PRINT("sa3-3ds crash\n");
+    CRASH_PRINT("%s\n", (unsigned)excep->type < 4 ? kinds[excep->type] : "exception");
+    CRASH_PRINT("pc   %08lx  lr   %08lx  sp   %08lx  cpsr %08lx\n", (unsigned long)regs->pc, (unsigned long)regs->lr,
+                (unsigned long)regs->sp, (unsigned long)regs->cpsr);
+    CRASH_PRINT("far  %08lx  fsr  %08lx\n", (unsigned long)excep->far, (unsigned long)excep->fsr);
+    for (int i = 0; i < 13; i++) {
+        CRASH_PRINT("r%-2d  %08lx%s", i, (unsigned long)regs->r[i], (i % 4 == 3) ? "\n" : "  ");
+    }
+    CRASH_PRINT("\n");
+    {
+        char line[160];
+        Port_Describe(line, sizeof(line));
+        CRASH_PRINT("%s\n", line);
+    }
+    CRASH_PRINT("stack:\n");
+    u32 sp = regs->sp & ~3u;
+    if (sp >= 0x08000000 && sp < 0x10000000) {
+        for (int i = 0; i < 64; i++) {
+            CRASH_PRINT("%08lx%s", (unsigned long)((const u32 *)sp)[i], (i % 8 == 7) ? "\n" : " ");
+        }
+    }
+#undef CRASH_PRINT
+
+    Handle fh = CrashCreate(text);
+    if (fh) {
+        u32 done;
+        FSFILE_Write(fh, &done, 0, sCrashText, (u32)strlen(sCrashText), 0);
+        FSFILE_Close(fh);
+    }
+
+    consoleSelect(&sConsole);
+    consoleClear();
+    printf("\x1b[31mThe game crashed\x1b[0m (%s)\n\n", (unsigned)excep->type < 4 ? kinds[excep->type] : "exception");
+    printf("pc %08lx  lr %08lx\nfar %08lx\n\n", (unsigned long)regs->pc, (unsigned long)regs->lr,
+           (unsigned long)excep->far);
+    printf("Saved in sdmc:\n%s\n%s\n\n", fh ? text : "(could not save the details)",
+           shotOk ? shot : "(no screenshot)");
+    printf("Please send those files.\n\nPress START to quit.\n");
+    FlushScreen(GFX_BOTTOM);
+    for (;;) {
+        hidScanInput();
+        if (hidKeysDown() & KEY_START)
+            break;
+        gspWaitForVBlank();
+    }
+    svcExitProcess();
+}
+
 static char sAppDir[256];
 const char *Backend_AppDir(void)
 {
@@ -1055,6 +1208,7 @@ int main(int argc, char **argv)
         if (!threadCreate(LogWriter, NULL, 16 * 1024, 0x3F, -2, true))
             sLogWriterRun = 0;
     }
+    threadOnException(CrashHandler, sCrashStack + sizeof(sCrashStack), WRITE_DATA_TO_HANDLER_STACK);
     GpuInit();
     WorkerInit();
     BuildScaleMaps();
