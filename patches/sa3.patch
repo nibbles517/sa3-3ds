@@ -783,6 +783,46 @@ index 3364adf..47dc251 100644
  
      maze->unk3D = i;
      maze->unk3E = 0;
+diff --git a/src/game/sa3/interactables/minecart.c b/src/game/sa3/interactables/minecart.c
+index b7ead1f..e5dd422 100644
+--- a/src/game/sa3/interactables/minecart.c
++++ b/src/game/sa3/interactables/minecart.c
+@@ -289,7 +289,7 @@ NONMATCH("asm/non_matching/game/interactables/minecart__sub_8048044.inc", void s
+                 goto lbl;
+ #else
+                 if (!(sp08 & 0x1)) {
+-                    *protation = 0;
++                    *protation = sp08; // sa3-3ds: the new angle, as in the asm (was 0)
+                 }
+ #endif
+             }
+@@ -302,7 +302,7 @@ NONMATCH("asm/non_matching/game/interactables/minecart__sub_8048044.inc", void s
+                 cart->qWorldX -= Q(res);
+ 
+                 if (!(sp08 & 0x1)) {
+-                    *protation = 0;
++                    *protation = sp08; // sa3-3ds: the new angle, as in the asm (was 0)
+                 }
+             }
+         } break;
+@@ -314,7 +314,7 @@ NONMATCH("asm/non_matching/game/interactables/minecart__sub_8048044.inc", void s
+                 cart->qWorldY -= Q(res);
+ 
+                 if (!(sp08 & 0x1)) {
+-                    *protation = 0;
++                    *protation = sp08; // sa3-3ds: the new angle, as in the asm (was 0)
+                 }
+             }
+         } break;
+@@ -327,7 +327,7 @@ NONMATCH("asm/non_matching/game/interactables/minecart__sub_8048044.inc", void s
+ 
+             lbl:
+                 if (!(sp08 & 0x1)) {
+-                    *protation = 0;
++                    *protation = sp08; // sa3-3ds: the new angle, as in the asm (was 0)
+                 }
+             }
+         } break;
 diff --git a/src/game/sa3/interactables/windup_block.c b/src/game/sa3/interactables/windup_block.c
 index e362b62..2e9808c 100644
 --- a/src/game/sa3/interactables/windup_block.c
