@@ -706,6 +706,19 @@ index 157ba26..9d6829d 100644
  {
      Sprite *temp_r6 = (Sprite *)&strc9C->sprC;
      Sprite *var_r5;
+diff --git a/src/game/sa3/cutscenes/opening.c b/src/game/sa3/cutscenes/opening.c
+index 16ef24f..a2a0707 100644
+--- a/src/game/sa3/cutscenes/opening.c
++++ b/src/game/sa3/cutscenes/opening.c
+@@ -1309,7 +1309,7 @@ void CreateOpeningStrc94_A(u8 param0)
+     s32 sp4;
+ 
+     gDispCnt = 0x1040;
+-    strc94_A = TASK_DATA(TaskCreate(Task_94_A_80A39FC, 0x94U, 0x100U, 0U, TaskDestructor_94_A_80A3F10));
++    strc94_A = TASK_DATA(TaskCreate(Task_94_A_80A39FC, sizeof(Opening94_A), 0x100U, 0U, TaskDestructor_94_A_80A3F10));
+     strc94_A->unk0 = param0;
+     strc94_A->unk10 = 0x3000;
+     strc94_A->unk8 = 0x4000;
 diff --git a/src/game/sa3/game_over.c b/src/game/sa3/game_over.c
 index 3b87c25..137e7d5 100644
 --- a/src/game/sa3/game_over.c
@@ -1359,6 +1372,61 @@ index db16125..493eb05 100644
  #else
      soundInfo->samplesPerFrame = 800;
      soundInfo->framesPerDmaCycle = PCM_DMA_BUF_SIZE / (soundInfo->samplesPerFrame);
+diff --git a/src/malloc_ewram.c b/src/malloc_ewram.c
+index 739c46c..e568cd0 100644
+--- a/src/malloc_ewram.c
++++ b/src/malloc_ewram.c
+@@ -8,6 +8,39 @@
+ #define EWRAM_HEAP_SIZE 0x20080
+ EWRAM_DATA u8 gEwramHeap[EWRAM_HEAP_SIZE] = { 0 };
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the GBA's EwramFree/IwramFree only mark a block free, so code
++// that still touches it for a frame or two (entities running once more
++// after the stage's entity data was freed, tasks reading a destroyed
++// task) does no harm there. With the C library's free that memory holds
++// the heap's own bookkeeping straight away, and those writes corrupted it
++// (crashes much later, in malloc). So blocks are kept for a few frames
++// before they are really freed.
++#define PORT_FREE_DELAY 8
++#define PORT_FREE_MAX   1024
++static struct {
++    void *p;
++    u32 frame;
++} sPortFrees[PORT_FREE_MAX];
++static u32 sPortFreeHead, sPortFreeCount;
++
++void Port_DeferFree(void *p)
++{
++    while (sPortFreeCount != 0
++           && (sPortFreeCount == PORT_FREE_MAX || (u32)(gFrameCount - sPortFrees[sPortFreeHead].frame) >= PORT_FREE_DELAY)) {
++        free(sPortFrees[sPortFreeHead].p);
++        sPortFreeHead = (sPortFreeHead + 1) % PORT_FREE_MAX;
++        sPortFreeCount--;
++    }
++    if (p != NULL) {
++        u32 i = (sPortFreeHead + sPortFreeCount) % PORT_FREE_MAX;
++        sPortFrees[i].p = p;
++        sPortFrees[i].frame = gFrameCount;
++        sPortFreeCount++;
++    }
++}
++#endif
++
+ /* At the very beginning, there's only one node. */
+ void EwramInitHeap(void)
+ {
+@@ -77,7 +110,9 @@ void *EwramMalloc(u32 req)
+ 
+ void EwramFree(void *p)
+ {
+-#if PORTABLE
++#if PLATFORM_3DS
++    Port_DeferFree(p);
++#elif PORTABLE
+     if (p != NULL) {
+         free(p);
+     }
 diff --git a/src/platform/shared/audio/m4a_sound_mixer.c b/src/platform/shared/audio/m4a_sound_mixer.c
 index 192e07d..8515f78 100644
 --- a/src/platform/shared/audio/m4a_sound_mixer.c
@@ -1496,6 +1564,16 @@ index 8177621..335a793 100644
  {
      for (int dmaNum = 0; dmaNum < DMA_COUNT; dmaNum++) {
          struct DMATransfer *dma = &DMAList[dmaNum];
+diff --git a/src/platform/shared/stub.c b/src/platform/shared/stub.c
+index 5828436..cbcb734 100644
+--- a/src/platform/shared/stub.c
++++ b/src/platform/shared/stub.c
+@@ -140,4 +140,4 @@ typedef struct Strc_03001BF0 {
+ Strc_03001BF0 gUnknown_03001BF0 = {};
+ PlayerSpriteInfo gUnknown_030010D0 = {};
+ PlayerSpriteInfo gUnknown_0300110C = {};
+-PlayerSpriteInfo gUnknown_03001B00 = {};
++PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
 index 01961e2..1bb15cd 100644
 --- a/src/sprite.c
@@ -1563,10 +1641,24 @@ index 01961e2..1bb15cd 100644
          };
      }
 diff --git a/src/task.c b/src/task.c
-index 4a3d8b9..a0032da 100644
+index 4a3d8b9..4afde20 100644
 --- a/src/task.c
 +++ b/src/task.c
-@@ -446,6 +446,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
+@@ -309,7 +309,13 @@ void IwramFree(void *p)
+ #if ENABLE_TASK_LOGGING
+         printf("IwramFree: %p\n", p);
+ #endif
++#if PLATFORM_3DS
++        // sa3-3ds: kept a few frames first, see malloc_ewram.c
++        extern void Port_DeferFree(void *p);
++        Port_DeferFree(p);
++#else
+         free(p);
++#endif
+     }
+ #else
+     struct IwramNode *node = p, *fast;
+@@ -446,6 +452,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
  {
      struct Task *cur = gTaskPtrs[0];
      TaskPtr curOffset = (TaskPtr)(TaskPtr32)cur;
