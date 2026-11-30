@@ -979,6 +979,51 @@ index e362b62..2e9808c 100644
  NONMATCH("asm/non_matching/game/interactables/windup_block__Task_WindupBlock.inc", void Task_WindupBlock(void))
  {
      // Unfinished (see #else block)
+diff --git a/src/game/sa3/options/name_entry_screen.c b/src/game/sa3/options/name_entry_screen.c
+index b4d12b2..81de1f1 100644
+--- a/src/game/sa3/options/name_entry_screen.c
++++ b/src/game/sa3/options/name_entry_screen.c
+@@ -1465,7 +1465,7 @@ NONMATCH("asm/non_matching/game/sa3/options/nes__sub_80933B0.inc", void sub_8093
+ 
+     temp_r5 = (u8)((s32)nes->unk30 >> 8);
+     temp_r2 = temp_r5 + ((u16)nes->unkC >> 8);
+-    sp0 = (temp_r2 + 0xE8);
++    sp0 = (u8)(temp_r2 + 0xE8); // sa3-3ds: (u8), as in the asm (it was read far out of bounds)
+     temp_r2_2 = (u32)(nes->unk2C << 8) >> 0x10;
+     gHBlankCopyTarget = (void *)&REG_WIN0H;
+     gHBlankCopySize = sizeof(winreg_t);
+diff --git a/src/game/sa3/options/options_menu.c b/src/game/sa3/options/options_menu.c
+index 86fd92c..9e2f798 100644
+--- a/src/game/sa3/options/options_menu.c
++++ b/src/game/sa3/options/options_menu.c
+@@ -872,7 +872,11 @@ void sub_808BEEC(OptionsMenu *options)
+             options->unk12 += 1;
+             var_r5 += 1;
+         } else {
+-#ifdef BUG_FIX
++#if PLATFORM_3DS
++            // sa3-3ds: the value the GBA ends up with (the low half of the
++            // table's ROM address), so these lines blend as on the GBA
++            *offsets = 0x6E54;
++#elif defined(BUG_FIX)
+             *offsets = gUnknown_080D6E54[0][0];
+ #else
+             // BUG: Pointer gets downcast to s16!
+@@ -881,6 +885,14 @@ void sub_808BEEC(OptionsMenu *options)
+             offsets += 1;
+         }
+     }
++#if PLATFORM_3DS
++    // sa3-3ds: each 16-line block also skips a line, so the loop leaves the
++    // last few lines' values from whatever screen used this buffer before
++    // (the name entry's window shapes), and they show as stray blending
++    while (offsets < (u16 *)gBgOffsetsHBlankPrimary + DISPLAY_HEIGHT) {
++        *offsets++ = 0x6E54;
++    }
++#endif
+ }
+ 
+ u32 sub_808BFA0(OptionsMenu *options)
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
 index be31742..f586792 100644
 --- a/src/game/sa3/special_stage.c
