@@ -1696,6 +1696,26 @@ index 739c46c..62cdac7 100644
      if (p != NULL) {
          free(p);
      }
+diff --git a/src/malloc_vram.c b/src/malloc_vram.c
+index 51e181e..b58c660 100644
+--- a/src/malloc_vram.c
++++ b/src/malloc_vram.c
+@@ -38,6 +38,15 @@ void VramFree(void *addr)
+ 
+     if (ewram_end != addr) {
+         segmentId = (u32)(addr - gVramHeapStartAddr) / VRAM_HEAP_SEGMENT_SIZE;
++#if PLATFORM_3DS
++        // sa3-3ds: a block from before the VRAM heap was set up again (the
++        // character select frees its sprite after the stage has moved
++        // gVramHeapStartAddr) gives an index far past the table; the write
++        // landed up to 128 KB away in memory (crash leaving character select)
++        if ((uintptr_t)addr < (uintptr_t)gVramHeapStartAddr || segmentId >= ARRAY_COUNT(gVramHeapState)) {
++            return;
++        }
++#endif
+         gVramHeapState[segmentId] = 0;
+     }
+ }
 diff --git a/src/platform/shared/audio/m4a_sound_mixer.c b/src/platform/shared/audio/m4a_sound_mixer.c
 index 192e07d..8515f78 100644
 --- a/src/platform/shared/audio/m4a_sound_mixer.c
