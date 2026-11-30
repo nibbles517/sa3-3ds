@@ -1341,7 +1341,7 @@ index b47e73d..c441ff3 100644
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
      gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5..a1cdd9d 100644
+index 314b5e5..b807b77 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -12895,6 +12895,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
@@ -1359,6 +1359,81 @@ index 314b5e5..a1cdd9d 100644
 +#endif
      if (p->moveState & MOVESTATE_1000000) {
          return;
+     }
+@@ -22411,12 +22420,22 @@ void Task_801FCD8()
+         cheese->player->unk54--;
+     }
+ 
+-    if (cheese->unk54->unk54 != 0) {
++#if PLATFORM_3DS
++    // sa3-3ds: unk54 can be NULL here (Cheese handed back to Cream, e.g.
++    // while dying); the GBA reads and "writes" the BIOS at 0x54 harmlessly
++    if (cheese->unk54 != NULL && cheese->unk54->unk54 != 0)
++#else
++    if (cheese->unk54->unk54 != 0)
++#endif
++    {
+         cheese->unk54->unk54--;
+     }
+ 
+     if (cheese->player->unk54 == 0) {
+-        cheese->unk54->unk54 = 0;
++#if PLATFORM_3DS
++        if (cheese->unk54 != NULL)
++#endif
++            cheese->unk54->unk54 = 0;
+         cheese->moveState &= 0xFFFB;
+         sub_801ECAC(cheese->unk54);
+     }
+@@ -22497,12 +22516,22 @@ void Task_801FED0()
+         cheese->player->unk54--;
+     }
+ 
+-    if (cheese->unk54->unk54 != 0) {
++#if PLATFORM_3DS
++    // sa3-3ds: unk54 can be NULL here (Cheese handed back to Cream, e.g.
++    // while dying); the GBA reads and "writes" the BIOS at 0x54 harmlessly
++    if (cheese->unk54 != NULL && cheese->unk54->unk54 != 0)
++#else
++    if (cheese->unk54->unk54 != 0)
++#endif
++    {
+         cheese->unk54->unk54--;
+     }
+ 
+     if (cheese->player->unk54 == 0) {
+-        cheese->unk54->unk54 = 0;
++#if PLATFORM_3DS
++        if (cheese->unk54 != NULL)
++#endif
++            cheese->unk54->unk54 = 0;
+         cheese->moveState &= 0xFFF9;
+         sub_801ECAC(cheese->unk54);
+     }
+@@ -22569,12 +22598,22 @@ void Task_8020038(void)
+         cheese->player->unk54--;
+     }
+ 
+-    if (cheese->unk54->unk54 != 0) {
++#if PLATFORM_3DS
++    // sa3-3ds: unk54 can be NULL here (Cheese handed back to Cream, e.g.
++    // while dying); the GBA reads and "writes" the BIOS at 0x54 harmlessly
++    if (cheese->unk54 != NULL && cheese->unk54->unk54 != 0)
++#else
++    if (cheese->unk54->unk54 != 0)
++#endif
++    {
+         cheese->unk54->unk54--;
+     }
+ 
+     if (cheese->player->unk54 == 0) {
+-        cheese->unk54->unk54 = 0;
++#if PLATFORM_3DS
++        if (cheese->unk54 != NULL)
++#endif
++            cheese->unk54->unk54 = 0;
+         cheese->moveState &= 0xFFFB;
+         sub_801ECAC(cheese->unk54);
      }
 diff --git a/src/game/shared/stage/water_effects.c b/src/game/shared/stage/water_effects.c
 index a7179b0..e00f822 100644
