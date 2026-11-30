@@ -696,6 +696,26 @@ index 32caf61..f12a98e 100644
          if (graphics->size != 0) {
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
+diff --git a/src/game/gTask_03001CFC.c b/src/game/gTask_03001CFC.c
+index af6a7c8..04a2ff9 100644
+--- a/src/game/gTask_03001CFC.c
++++ b/src/game/gTask_03001CFC.c
+@@ -230,7 +230,15 @@ void sub_802B0A4(Strc_3001CFC *arg0, Strc_3001CFC_sub *sub, s32 arg2, s32 arg3)
+ 
+ void sub_802B160(Strc_3001CFC *arg0, Strc_3001CFC_sub *sub, s32 arg2, s32 arg3)
+ {
++#if PLATFORM_3DS
++    // sa3-3ds: on screen means the screen's size (255 = 240 + 15, 0xA8 =
++    // 160 + 8); with the GBA's numbers, lost rings in the wide view's
++    // extra area weren't drawn, though they could still be collected
++    if (((u32)(arg2 + 7) < DISPLAY_WIDTH + 15) && (arg3 > -8) && (arg3 < DISPLAY_HEIGHT + 8)
++        && (((u32)sub->unkC > 0x1FU) || !(gStageData.timer & 2))) {
++#else
+     if (((u32)(arg2 + 7) < 255) && (arg3 > -8) && (arg3 < 0xA8) && (((u32)sub->unkC > 0x1FU) || !(gStageData.timer & 2))) {
++#endif
+         arg0->s.oamBaseIndex = 0xFF;
+         arg0->s.x = arg2;
+         arg0->s.y = (s16)arg3;
 diff --git a/src/game/sa3/bosses/boss_extra.c b/src/game/sa3/bosses/boss_extra.c
 index ba3910e..079d75f 100644
 --- a/src/game/sa3/bosses/boss_extra.c
@@ -1491,6 +1511,56 @@ index 314b5e5..b807b77 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
+diff --git a/src/game/shared/rings_manager.c b/src/game/shared/rings_manager.c
+index e48ea24..6fbbe45 100644
+--- a/src/game/shared/rings_manager.c
++++ b/src/game/shared/rings_manager.c
+@@ -21,6 +21,9 @@ void Task_RingsMgrStage();
+ void sub_802AB10(s16 arg0, s16 arg1, Player *p);
+ void Task_802AB8C();
+ void Task_802ACF0();
++#if PLATFORM_3DS
++void Port_SetOamWholeY(OamData *oam, s16 y); // sprite.c
++#endif
+ extern const u8 *const gSpritePosData_rings[];
+ extern struct MP2KSongHeader song117;
+ 
+@@ -427,6 +430,11 @@ NONMATCH("asm/non_matching/game/shared/rm__Task_RingsMgrStage.inc", void Task_Ri
+                                                 oamAllocated->all.attr0 &= 0xFF00;
+                                                 oamAllocated->all.attr0 += ((ry - gCamera.y) - dimensions->offsetY) & 0xFF;
+                                                 oamAllocated->all.attr1 += ((rx - gCamera.x) - dimensions->offsetX) & 0x1FF;
++#if PLATFORM_3DS
++                                                // sa3-3ds: the whole y too (the wide view: see sprite.c); with only the
++                                                // 8 bits, rings in the screen's bottom 80 lines counted as above it
++                                                Port_SetOamWholeY(oamAllocated, (ry - gCamera.y) - dimensions->offsetY);
++#endif
+ #else
+                                                 oamAllocated->split.x = ((rx - gCamera.x) - dimensions->offsetX);
+                                                 oamAllocated->split.y = ((ry - gCamera.y) - dimensions->offsetY);
+@@ -545,6 +553,11 @@ NONMATCH("asm/non_matching/game/shared/rm__Task_RingsMgrStage.inc", void Task_Ri
+                             oamAllocated->all.attr0 &= 0xFF00;
+                             oamAllocated->all.attr0 += ((ry - gCamera.y) - dimensions->offsetY) & 0xFF;
+                             oamAllocated->all.attr1 += ((rx - gCamera.x) - dimensions->offsetX) & 0x1FF;
++#if PLATFORM_3DS
++                            // sa3-3ds: the whole y too (the wide view: see sprite.c); with only the
++                            // 8 bits, rings in the screen's bottom 80 lines counted as above it
++                            Port_SetOamWholeY(oamAllocated, (ry - gCamera.y) - dimensions->offsetY);
++#endif
+ #else
+                             oamAllocated->split.x = ((rx - gCamera.x) - dimensions->offsetX);
+                             oamAllocated->split.y = ((ry - gCamera.y) - dimensions->offsetY);
+@@ -735,6 +748,11 @@ void Task_RingsMgrExtraZone(void)
+                             oamAllocated->all.attr0 &= 0xFF00;
+                             oamAllocated->all.attr0 += ((ry - gCamera.y) - dimensions->offsetY) & 0xFF;
+                             oamAllocated->all.attr1 += ((rx - gCamera.x) - dimensions->offsetX) & 0x1FF;
++#if PLATFORM_3DS
++                            // sa3-3ds: the whole y too (the wide view: see sprite.c); with only the
++                            // 8 bits, rings in the screen's bottom 80 lines counted as above it
++                            Port_SetOamWholeY(oamAllocated, (ry - gCamera.y) - dimensions->offsetY);
++#endif
+ #else
+                             oamAllocated->split.x = ((rx - gCamera.x) - dimensions->offsetX);
+                             oamAllocated->split.y = ((ry - gCamera.y) - dimensions->offsetY);
 diff --git a/src/game/shared/stage/water_effects.c b/src/game/shared/stage/water_effects.c
 index a7179b0..e00f822 100644
 --- a/src/game/shared/stage/water_effects.c
@@ -1920,10 +1990,10 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..1bb15cd 100644
+index 01961e2..79c4709 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
-@@ -11,6 +11,17 @@
+@@ -11,6 +11,28 @@
  #include "constants/anim_commands.h"
  #include "constants/move_states.h"
  
@@ -1936,12 +2006,23 @@ index 01961e2..1bb15cd 100644
 +static s16 sPortMallocY[OAM_ENTRY_COUNT];
 +static u8 sPortMallocYValid[OAM_ENTRY_COUNT];
 +s16 gPortOamBufferY[OAM_ENTRY_COUNT];
++
++// For code that fills in an OamMalloc entry itself (the rings manager)
++void Port_SetOamWholeY(OamData *oam, s16 y)
++{
++    s32 i = oam - gOamMallocBuffer;
++
++    if (i >= 0 && i < OAM_ENTRY_COUNT) {
++        sPortMallocY[i] = y;
++        sPortMallocYValid[i] = 1;
++    }
++}
 +#endif
 +
  extern const AnimationCommandFunc animCmdTable[];
  
  #define ReadInstruction(script, cursor) ((void *)(script) + (cursor * sizeof(s32)))
-@@ -895,7 +906,14 @@ void DisplaySprite(Sprite *s)
+@@ -895,7 +917,14 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -1956,7 +2037,7 @@ index 01961e2..1bb15cd 100644
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -1077,6 +1095,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -1077,6 +1106,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -1964,7 +2045,7 @@ index 01961e2..1bb15cd 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1119,9 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1130,9 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -1974,7 +2055,7 @@ index 01961e2..1bb15cd 100644
      }
  
      return result;
-@@ -1123,6 +1145,10 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1156,10 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;
