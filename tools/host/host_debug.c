@@ -17,6 +17,19 @@ extern void sub_8003D2C(void);
 extern void sub_80B1AF4(s16 character, s16 zone, u8 collectedEmeralds);
 #include "game/shared/stage/intro.h"
 
+// What code_1_3.c does after the final boss: the cutscene before the credits
+// (which 1: the true ending, after the Extra Boss)
+extern void CreatePreCreditsCutscene(u8);
+void HostDebug_StartEnding(int which)
+{
+    sub_8003D2C();
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    CreatePreCreditsCutscene((u8)which);
+}
+
 // What the game does on entering a Special Stage (code_1_3.c), for zone 0-6.
 void HostDebug_StartSpecialStage(int zone)
 {

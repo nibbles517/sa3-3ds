@@ -12,6 +12,7 @@
 //   <frame> dump <name>        a frame dump of the next frame -> <name>.bin
 //   <frame> stage <zone> [act] jump to a zone (0-7) and act (default 2: its hub)
 //   <frame> spstage <zone>     jump to zone 0-6's Special Stage
+//   <frame> ending <0|1>       the cutscene before the credits (1: true ending)
 //   <frame> entities <level>   list a level's (zone * 10 + act) interactables
 //   <frame> move <x> <y>       put player 1 at a world position
 //   <frame> oam                print the visible OAM entries
@@ -29,9 +30,10 @@
 
 const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
+void HostDebug_StartEnding(int which);
 void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
 void HostDebug_MovePlayer(int x, int y);
@@ -118,6 +120,9 @@ static void LoadScript(const char *path)
         } else if (strcmp(what, "stage") == 0) {
             c->type = CMD_STAGE;
             c->frames = (uint32_t)atoi(arg) * 16 + (got >= 4 ? n : 2);
+        } else if (strcmp(what, "ending") == 0) {
+            c->type = CMD_ENDING;
+            c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "spstage") == 0) {
             c->type = CMD_SPSTAGE;
             c->frames = (uint32_t)atoi(arg);
@@ -213,6 +218,9 @@ void Backend_EndFrame(void)
         case CMD_STAGE:
             printf("frame %u: stage %u act %u\n", f, c->frames / 16, c->frames % 16);
             HostDebug_StartStage((int)(c->frames / 16), (int)(c->frames % 16));
+            break;
+        case CMD_ENDING:
+            HostDebug_StartEnding((int)c->frames);
             break;
         case CMD_SPSTAGE:
             printf("frame %u: special stage %u\n", f, c->frames);

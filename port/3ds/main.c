@@ -971,7 +971,7 @@ void Backend_Fatal(const char *msg)
 // in sdmc:/3ds/sa3-3ds/. It uses the FS service directly and no malloc, since
 // the heap may be what is broken.
 static u8 sCrashStack[0x4000] __attribute__((aligned(8)));
-static char sCrashText[4096];
+static char sCrashText[16384];
 static u8 sCrashRow[400 * 3];
 
 static Handle CrashCreate(const char *path)
@@ -1039,6 +1039,37 @@ static int CrashSaveShot(const char *path)
     return 1;
 }
 
+// Function names (tools/crash_syms.py, linked in by the Makefile's second
+// link; weak, so the first link and other builds work without them)
+extern const u32 gPortSymCount __attribute__((weak));
+extern const u32 gPortSymAddrs[] __attribute__((weak));
+extern const u32 gPortSymSizes[] __attribute__((weak));
+extern const u32 gPortSymNames[] __attribute__((weak));
+extern const char gPortSymStr[] __attribute__((weak));
+
+static const char *CrashSym(u32 addr, u32 *off)
+{
+    if (&gPortSymCount == NULL || gPortSymCount == 0)
+        return NULL;
+    u32 lo = 0, hi = gPortSymCount;
+    while (hi - lo > 1) { // (the last function starting at or before addr)
+        u32 mid = (lo + hi) / 2;
+        if (gPortSymAddrs[mid] <= addr)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    u32 start = gPortSymAddrs[lo], size = gPortSymSizes[lo];
+    if (addr < start || addr - start >= (size ? size : 0x1000))
+        return NULL;
+    *off = addr - start;
+    return gPortSymStr + gPortSymNames[lo];
+}
+
+#ifndef PORT_BUILD
+#define PORT_BUILD "?"
+#endif
+
 static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs)
 {
     static const char *const kinds[] = { "prefetch abort", "data abort", "undefined instruction", "VFP" };
@@ -1057,7 +1088,7 @@ static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs)
 #define CRASH_PRINT(...) \
     if (n < (int)sizeof(sCrashText)) \
         n += snprintf(sCrashText + n, sizeof(sCrashText) - n, __VA_ARGS__)
-    CRASH_PRINT("sa3-3ds crash\n");
+    CRASH_PRINT("sa3-3ds crash (build %s)\n", PORT_BUILD);
     CRASH_PRINT("%s\n", (unsigned)excep->type < 4 ? kinds[excep->type] : "exception");
     CRASH_PRINT("pc   %08lx  lr   %08lx  sp   %08lx  cpsr %08lx\n", (unsigned long)regs->pc, (unsigned long)regs->lr,
                 (unsigned long)regs->sp, (unsigned long)regs->cpsr);
@@ -1071,11 +1102,37 @@ static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs)
         Port_Describe(line, sizeof(line));
         CRASH_PRINT("%s\n", line);
     }
+    {
+        u32 off;
+        const char *name;
+        if ((name = CrashSym(regs->pc, &off)) != NULL)
+            CRASH_PRINT("pc in %s+0x%lx\n", name, (unsigned long)off);
+        if ((name = CrashSym(regs->lr, &off)) != NULL)
+            CRASH_PRINT("lr in %s+0x%lx\n", name, (unsigned long)off);
+    }
     CRASH_PRINT("stack:\n");
     u32 sp = regs->sp & ~3u;
-    if (sp >= 0x08000000 && sp < 0x10000000) {
-        for (int i = 0; i < 64; i++) {
+    int words = 0; // (only as far as the stack's memory goes)
+    {
+        MemInfo mi;
+        PageInfo pi;
+        if (R_SUCCEEDED(svcQueryMemory(&mi, &pi, sp)) && mi.state != MEMSTATE_FREE && sp >= mi.base_addr) {
+            u32 left = (mi.base_addr + mi.size - sp) / 4;
+            words = left < 256 ? (int)left : 256;
+        }
+    }
+    if (words > 0) {
+        for (int i = 0; i < words && i < 64; i++) {
             CRASH_PRINT("%08lx%s", (unsigned long)((const u32 *)sp)[i], (i % 8 == 7) ? "\n" : " ");
+        }
+        // Words on the stack that point into code: most are return addresses,
+        // i.e. the calls that led here (some are left over from older calls)
+        CRASH_PRINT("code addresses on the stack:\n");
+        for (int i = 0; i < words; i++) {
+            u32 v = ((const u32 *)sp)[i], off;
+            const char *name = CrashSym(v, &off);
+            if (name != NULL)
+                CRASH_PRINT("  sp+%03x %08lx %s+0x%lx\n", i * 4, (unsigned long)v, name, (unsigned long)off);
         }
     }
 #undef CRASH_PRINT
@@ -1090,8 +1147,13 @@ static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs)
     consoleSelect(&sConsole);
     consoleClear();
     printf("\x1b[31mThe game crashed\x1b[0m (%s)\n\n", (unsigned)excep->type < 4 ? kinds[excep->type] : "exception");
-    printf("pc %08lx  lr %08lx\nfar %08lx\n\n", (unsigned long)regs->pc, (unsigned long)regs->lr,
+    printf("pc %08lx  lr %08lx\nfar %08lx\n", (unsigned long)regs->pc, (unsigned long)regs->lr,
            (unsigned long)excep->far);
+    {
+        u32 off;
+        const char *name = CrashSym(regs->pc, &off);
+        printf("%.38s\n\n", name ? name : "");
+    }
     printf("Saved in sdmc:\n%s\n%s\n\n", fh ? text : "(could not save the details)",
            shotOk ? shot : "(no screenshot)");
     printf("Please send those files.\n\nPress START to quit.\n");

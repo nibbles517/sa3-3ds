@@ -1424,23 +1424,154 @@ index db16125..493eb05 100644
      soundInfo->samplesPerFrame = 800;
      soundInfo->framesPerDmaCycle = PCM_DMA_BUF_SIZE / (soundInfo->samplesPerFrame);
 diff --git a/src/malloc_ewram.c b/src/malloc_ewram.c
-index 739c46c..e568cd0 100644
+index 739c46c..62cdac7 100644
 --- a/src/malloc_ewram.c
 +++ b/src/malloc_ewram.c
-@@ -8,6 +8,39 @@
+@@ -8,6 +8,170 @@
  #define EWRAM_HEAP_SIZE 0x20080
  EWRAM_DATA u8 gEwramHeap[EWRAM_HEAP_SIZE] = { 0 };
  
 +#if PLATFORM_3DS
-+// sa3-3ds: the GBA's EwramFree/IwramFree only mark a block free, so code
-+// that still touches it for a frame or two (entities running once more
-+// after the stage's entity data was freed, tasks reading a destroyed
-+// task) does no harm there. With the C library's free that memory holds
-+// the heap's own bookkeeping straight away, and those writes corrupted it
-+// (crashes much later, in malloc). So blocks are kept for a few frames
-+// before they are really freed.
++#include <string.h>
++// sa3-3ds: memory for EwramMalloc and IwramMalloc (tasks).
++//
++// The game keeps writing through pointers to memory it has freed: entities
++// run once more after the stage's entity data was freed, cutscene tasks
++// clear a flag in a parent task destroyed long before, and one enemy
++// writes a few bytes past its own struct. On the GBA that only spoils data
++// nobody uses. With the C library's malloc, a freed block (and the bytes
++// just past a block) hold the heap's own links, and those writes broke the
++// heap: crashes much later, inside malloc.
++//
++// So these blocks come from pools whose bookkeeping is kept outside the
++// blocks: freed blocks go on per-size lists (arrays elsewhere), each block
++// has a small header in front and spare bytes at its end, and pool memory
++// is never given back to malloc. A stray write can then only spoil game
++// data, as on the GBA. Freed blocks are also kept unused for a few frames,
++// so whatever still reads them right after the free sees the old data.
++// (The host runner's AddressSanitizer build uses plain calloc/free, so it
++// can still find these bugs.)
++#if defined(__SANITIZE_ADDRESS__)
++#define PORT_POOLS 0
++#else
++#define PORT_POOLS 1
++#endif
++
 +#define PORT_FREE_DELAY 8
 +#define PORT_FREE_MAX   1024
++
++#if PORT_POOLS
++#define POOL_HEADER     8 // (keeps blocks 8-byte aligned)
++#define POOL_SLACK      16
++#define POOL_SMALL      64 // classes of 16, 32, ... 1024 bytes
++#define POOL_CLASSES    (POOL_SMALL + 12) // then 2 KB, 4 KB, ... 4 MB
++#define POOL_CHUNK      (64 * 1024)
++#define POOL_BIG        0xFFFFFFFFu
++
++typedef struct {
++    void **items;
++    u32 count, cap;
++} PoolFreeList;
++static PoolFreeList sPoolFree[POOL_CLASSES];
++static u8 *sPoolChunk;
++static u32 sPoolChunkLeft;
++
++static u32 PoolClassSize(u32 c) { return (c < POOL_SMALL) ? (c + 1) * 16 : (2048u << (c - POOL_SMALL)); }
++
++static s32 PoolClassOf(u32 n)
++{
++    u32 c;
++    if (n <= POOL_SMALL * 16) {
++        return (s32)((n + 15) / 16) - 1;
++    }
++    for (c = POOL_SMALL; c < POOL_CLASSES; c++) {
++        if (n <= PoolClassSize(c)) {
++            return (s32)c;
++        }
++    }
++    return -1;
++}
++
++static void *Port_PoolAlloc(u32 req)
++{
++    u32 need = req + POOL_SLACK;
++    s32 c = PoolClassOf(need);
++    u8 *blk, *p;
++
++    if (c < 0) { // (more than any pool size: not expected)
++        blk = malloc(POOL_HEADER + need);
++        if (blk == NULL) {
++            return NULL;
++        }
++        ((u32 *)blk)[0] = POOL_BIG;
++        p = blk + POOL_HEADER;
++    } else if (sPoolFree[c].count != 0) {
++        p = sPoolFree[c].items[--sPoolFree[c].count];
++    } else {
++        u32 total = POOL_HEADER + PoolClassSize(c);
++        if (c < POOL_SMALL) {
++            if (sPoolChunkLeft < total) {
++                sPoolChunk = malloc(POOL_CHUNK);
++                if (sPoolChunk == NULL) {
++                    sPoolChunkLeft = 0;
++                    return NULL;
++                }
++                sPoolChunkLeft = POOL_CHUNK;
++            }
++            blk = sPoolChunk;
++            sPoolChunk += total;
++            sPoolChunkLeft -= total;
++        } else {
++            blk = malloc(total);
++            if (blk == NULL) {
++                return NULL;
++            }
++        }
++        ((u32 *)blk)[0] = (u32)c;
++        p = blk + POOL_HEADER;
++    }
++    memset(p, 0, req); // (calloc, as the portable code had)
++    return p;
++}
++
++static void Port_PoolFree(void *p)
++{
++    u32 c = ((u32 *)p)[-(POOL_HEADER / 4)];
++    PoolFreeList *fl;
++
++    if (c == POOL_BIG) {
++        free((u8 *)p - POOL_HEADER);
++        return;
++    }
++    if (c >= POOL_CLASSES) {
++        return; // (header spoilt: leave the block alone rather than guess)
++    }
++    fl = &sPoolFree[c];
++    if (fl->count == fl->cap) {
++        u32 cap = fl->cap ? fl->cap * 2 : 64;
++        void **items = realloc(fl->items, cap * sizeof(void *));
++        if (items == NULL) {
++            return; // (the block is just not reused)
++        }
++        fl->items = items;
++        fl->cap = cap;
++    }
++    fl->items[fl->count++] = p;
++}
++#define PORT_RELEASE(p) Port_PoolFree(p)
++#else
++#define PORT_RELEASE(p) free(p)
++#endif
++
++void *Port_Alloc(u32 req)
++{
++#if PORT_POOLS
++    return Port_PoolAlloc(req);
++#else
++    return calloc(req, 1);
++#endif
++}
++
 +static struct {
 +    void *p;
 +    u32 frame;
@@ -1451,7 +1582,7 @@ index 739c46c..e568cd0 100644
 +{
 +    while (sPortFreeCount != 0
 +           && (sPortFreeCount == PORT_FREE_MAX || (u32)(gFrameCount - sPortFrees[sPortFreeHead].frame) >= PORT_FREE_DELAY)) {
-+        free(sPortFrees[sPortFreeHead].p);
++        PORT_RELEASE(sPortFrees[sPortFreeHead].p);
 +        sPortFreeHead = (sPortFreeHead + 1) % PORT_FREE_MAX;
 +        sPortFreeCount--;
 +    }
@@ -1467,7 +1598,19 @@ index 739c46c..e568cd0 100644
  /* At the very beginning, there's only one node. */
  void EwramInitHeap(void)
  {
-@@ -77,7 +110,9 @@ void *EwramMalloc(u32 req)
+@@ -25,7 +189,11 @@ void *EwramMalloc(u32 req)
+         return NULL;
+     }
+ 
++#if PLATFORM_3DS
++    return Port_Alloc(req);
++#else
+     return calloc(req, 1);
++#endif
+ #else
+     struct EwramNode *node;
+     s32 requestedSpace = req;
+@@ -77,7 +245,9 @@ void *EwramMalloc(u32 req)
  
  void EwramFree(void *p)
  {
@@ -1692,10 +1835,23 @@ index 01961e2..1bb15cd 100644
          };
      }
 diff --git a/src/task.c b/src/task.c
-index 4a3d8b9..4afde20 100644
+index 4a3d8b9..d6c1564 100644
 --- a/src/task.c
 +++ b/src/task.c
-@@ -309,7 +309,13 @@ void IwramFree(void *p)
+@@ -254,7 +254,12 @@ void *IwramMalloc(u16 req)
+         return NULL;
+     }
+ 
++#if PLATFORM_3DS
++    extern void *Port_Alloc(u32 req); // (malloc_ewram.c)
++    void *result = Port_Alloc(req);
++#else
+     void *result = calloc(req, 1);
++#endif
+     assert(result != NULL);
+     return result;
+ #else
+@@ -309,7 +314,13 @@ void IwramFree(void *p)
  #if ENABLE_TASK_LOGGING
          printf("IwramFree: %p\n", p);
  #endif
@@ -1709,7 +1865,7 @@ index 4a3d8b9..4afde20 100644
      }
  #else
      struct IwramNode *node = p, *fast;
-@@ -446,6 +452,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
+@@ -446,6 +457,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
  {
      struct Task *cur = gTaskPtrs[0];
      TaskPtr curOffset = (TaskPtr)(TaskPtr32)cur;
