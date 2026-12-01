@@ -1013,7 +1013,7 @@ index 9944a09..1034e41 100644
      CpuFill16(0, &enemy->sprites[0].hitboxes[1].b, sizeof(enemy->sprites[0].hitboxes[1].b));
      CpuFill16(0, &enemy->sprites[1].hitboxes[1].b, sizeof(enemy->sprites[1].hitboxes[1].b));
 diff --git a/src/game/sa3/game_over.c b/src/game/sa3/game_over.c
-index 3b87c25..137e7d5 100644
+index 3b87c25..6ab8e01 100644
 --- a/src/game/sa3/game_over.c
 +++ b/src/game/sa3/game_over.c
 @@ -297,6 +297,10 @@ void sub_80026BC(void)
@@ -1027,6 +1027,55 @@ index 3b87c25..137e7d5 100644
  
      if (sd->gameMode == 6) {
          sd->rings = 1;
+@@ -864,6 +868,16 @@ static const u16 gUnknown_080CE54C[3][NUM_LANGUAGES][3] = { {
+                                                                 [ITALIAN] = { 16, ANIM_PAUSE_MENU, 1 },
+                                                             } };
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the hubs (and Zone 1's hub with the zone warps) offer the pause
++// menu's quit too, which ends the game as a game over does (Task_800368C)
++static bool32 Port_PausedInHub(void)
++{
++    return GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE) && (gStageData.zone <= ZONE_7)
++        && ((gStageData.act == ACT_HUB) || (gStageData.zone == ZONE_1 && gStageData.act == 1));
++}
++#endif
++
+ void sub_800341C(void)
+ {
+     u8 zone, actType;
+@@ -917,6 +931,11 @@ void sub_800341C(void)
+         var_r7 = 2;
+ #endif
+     }
++#if PLATFORM_3DS
++    if (Port_PausedInHub()) {
++        var_r7 = 0; // (continue / quit)
++    }
++#endif
+ 
+     vram = VramMalloc(gUnknown_080CE54C[var_r7][LOADED_SAVE->language][0]);
+     temp_r6 = gUnknown_080CE54C[var_r7][LOADED_SAVE->language][1];
+@@ -1085,6 +1104,19 @@ void Task_800368C(void)
+     } else if (var_r6 == 2) {
+         gFlags &= ~0x400;
+         m4aSongNumStart(SE_SELECT);
++#if PLATFORM_3DS
++        if (Port_PausedInHub()) {
++            Player *p = &gPlayers[gStageData.playerIndex];
++            Player *partner = &gPlayers[p->charFlags.partnerIndex];
++            gStageData.taskA0 = NULL;
++            m4aSongNumStop(SE_PAUSE);
++            p->moveState |= MOVESTATE_IGNORE_INPUT;
++            partner->moveState |= MOVESTATE_IGNORE_INPUT;
++            sub_8002414(); // the game over (to the title screen once it's shown)
++            TaskDestroy(gCurTask);
++            return;
++        }
++#endif
+         if (gStageData.act == 10) {
+             if (gStageData.unkD == 1) {
+                 TasksDestroyAll();
 diff --git a/src/game/sa3/interactables/bonus_game_capsule.c b/src/game/sa3/interactables/bonus_game_capsule.c
 index ed171fe..66cd227 100644
 --- a/src/game/sa3/interactables/bonus_game_capsule.c
