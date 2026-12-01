@@ -261,7 +261,7 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..b0baccb 100644
+index 8e7aa2c..0515404 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -35,6 +35,22 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -296,7 +296,30 @@ index 8e7aa2c..b0baccb 100644
              if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
                  if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
                      sp0C = 64;
-@@ -936,6 +952,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -151,7 +167,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+             affine = (gBgCntRegs[bgId] >> 14);
+             if ((affine == 1) || (affine == 3)) {
+                 // HACK: fixes the course select map
+-#if NON_MATCHING
++                // sa3-3ds: not here: VRAM is laid out as on the GBA (32
++                // entries a row in each 256-wide screen block, the right
++                // half in the next block), and a 64-entry stride left every
++                // other row of these backgrounds stale (menus, bonus games)
++#if NON_MATCHING && !PLATFORM_3DS
+                 sp0C = 64;
+ #endif
+                 sp04 = 0x800;
+@@ -238,7 +258,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+                     } else {
+ // _08002DD4
+ // HACK: with this block enabled, the map is unreadable off the screen
+-#ifndef NON_MATCHING
++// sa3-3ds: enabled (the GBA's way of filling both halves of a 512-wide map)
++#if !defined(NON_MATCHING) || PLATFORM_3DS
+                         if ((affine & 1) && (bytesPerTileIndex == 2) && ((32 - bg->unk22) > 0)
+                             && ((bg->targetTilesX + bg->unk22 - 32) > 0)) {
+                             s32 vR2;
+@@ -936,6 +957,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -537,7 +560,7 @@ index 8e7aa2c..b0baccb 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1406,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1411,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -545,7 +568,7 @@ index 8e7aa2c..b0baccb 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1437,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1442,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -626,7 +649,7 @@ index 8e7aa2c..b0baccb 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1597,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1602,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -1706,7 +1729,7 @@ index be31742..f586792 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..047d1f1 100644
+index ebcd6e1..93b803e 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -629,6 +629,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
@@ -1774,6 +1797,20 @@ index ebcd6e1..047d1f1 100644
  }
  
  void UpdateCamera(s16 arg0)
+@@ -1145,7 +1189,13 @@ void sub_8050518(void)
+     gStageBackgroundsRam[3].layoutVram = BG_SCREEN_ADDR(18);
+     gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
+     gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
++#if PLATFORM_3DS
++    // sa3-3ds: the picture is 256 wide (the map's right half stays empty);
++    // in the wide view a 256x512 map lets it repeat across the screen
++    gBgCntRegs[3] = gPortWideView ? 0x920E : 0xD20E;
++#else
+     gBgCntRegs[3] = 0xD20E;
++#endif
+ }
+ 
+ void sub_8050570(void)
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
 index b47e73d..c441ff3 100644
 --- a/src/game/sa3/stage/intro.c
