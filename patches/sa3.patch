@@ -852,6 +852,248 @@ index 3b87c25..137e7d5 100644
  
      if (sd->gameMode == 6) {
          sd->rings = 1;
+diff --git a/src/game/sa3/interactables/bonus_game_capsule.c b/src/game/sa3/interactables/bonus_game_capsule.c
+index ed171fe..66cd227 100644
+--- a/src/game/sa3/interactables/bonus_game_capsule.c
++++ b/src/game/sa3/interactables/bonus_game_capsule.c
+@@ -1062,6 +1062,120 @@ NONMATCH("asm/non_matching/game/interactables/bonus_capsule__sub_803AAE8.inc", v
+ }
+ END_NONMATCH
+ 
++#if PLATFORM_3DS
++// sa3-3ds: a working version written from the asm. The draft below indexed
++// the switches with "x position - i" (the asm's i * 16 - i, i.e. 60 * i
++// bytes, is just switches[i]), so it read and wrote far outside the
++// capsule: a switch's "pressed" state never stuck where the game looks for
++// it, and the score was only added while input was ignored (inverted).
++void sub_803AD38(Capsule *cap, Player *p, u32 *arr, u32 param3)
++{
++    u8 i;
++
++    for (i = 0; i < (s32)ARRAY_COUNT(sSwitchesPositions); i++) {
++        CapSwitch *swit = &cap->switches[i];
++        Sprite *s = &swit->s;
++        s16 x = sSwitchesPositions[i][0];
++        s16 y = sSwitchesPositions[i][1];
++        bool32 hit = sub_8020E3C(s, x, y, 0, p);
++        u32 res = sub_8020950(s, x, y, p, 0);
++
++        if (i == 0) {
++            if (res & 0xC0000) {
++                if ((res & 0x80000) && (p->keyInput & DPAD_RIGHT) && !(p->moveState & MOVESTATE_IN_AIR)) {
++                    p->qWorldX += Q(1);
++                    p->moveState |= MOVESTATE_40;
++                } else if ((res & 0x40000) && (p->keyInput & DPAD_LEFT) && !(p->moveState & MOVESTATE_IN_AIR)) {
++                    p->qWorldX -= Q(1);
++                    p->moveState |= MOVESTATE_40;
++                }
++                p->qWorldX += (s16)(res & 0xFF00);
++                p->qSpeedGround = 0;
++                p->qSpeedAirX = 0;
++            }
++        } else if (res & 0x10000) {
++            p->qWorldY += Q_8_8(res);
++            p->moveState |= MOVESTATE_COLLIDING_ENT;
++            p->moveState &= ~MOVESTATE_IN_AIR;
++            p->sprColliding = s;
++            continue;
++        }
++
++        if (hit && (swit->unk0 != 2) && (arr[i] == 0) && (param3 != 0)) {
++            bool32 attacking = (p->charFlags.anim0 == 170) || (p->charFlags.anim0 == 256) || (p->charFlags.anim0 == 187)
++                || (p->charFlags.anim0 == 229);
++            bool32 anim255 = ((u16)p->charFlags.anim0 == 255);
++            bool32 press;
++
++            if (i == 0) {
++                // (the bottom switch: also from below, while not falling and low enough)
++                press = attacking || anim255 || ((p->qSpeedAirY >= 0) && (p->qWorldY <= 0x47FF));
++            } else {
++                press = !attacking;
++            }
++
++            if (press) {
++                if (cap->unkE == i) {
++                    u8 r2;
++
++                    cap->unkF = 19;
++                    cap->unkE = 0xFF;
++
++                    // Switch-hit scores (1 - 3)
++                    r2 = (swit->unk4 <= 60) ? 3 : ((swit->unk4 > 120) ? 1 : 2);
++                    if (!(p->moveState & MOVESTATE_IGNORE_INPUT)) {
++                        cap->unk10 += r2;
++                    }
++                    CreatePointsPopUp(sSwitchesPositions[i][0], sSwitchesPositions[i][1], r2 - 1);
++                }
++
++                arr[i] = 1;
++                s->prevVariant = -1;
++                s->variant++;
++                swit->unk4 = 0;
++                swit->unk0 = 2;
++                sub_8003DF0(SE_BONUS_CAPSULE_SWITCH);
++
++                p->moveState &= ~MOVESTATE_10;
++                p->moveState |= MOVESTATE_IN_AIR;
++
++                if (i == 0) {
++                    SetPlayerCallback(p, Player_80072D8);
++                    p->qSpeedAirY = -Q(2);
++                } else if (i <= 2) {
++                    p->qSpeedGround = 0;
++                    p->qSpeedAirX = -Q(0.5);
++                } else {
++                    p->qSpeedGround = 0;
++                    p->qSpeedAirX = +Q(0.5);
++                }
++                continue;
++            }
++        }
++
++        if (res & 0x10000) {
++            p->qWorldY += Q_8_8(res);
++            p->moveState |= MOVESTATE_COLLIDING_ENT;
++            p->moveState &= ~MOVESTATE_IN_AIR;
++            p->sprColliding = s;
++        } else if (res & 0xC0000) {
++            if (res & 0x80000) {
++                if ((p->keyInput & DPAD_RIGHT) && !(p->moveState & MOVESTATE_IN_AIR)) {
++                    p->qWorldX += Q(1);
++                    p->moveState |= MOVESTATE_40;
++                }
++            } else {
++                if ((p->keyInput & DPAD_LEFT) && !(p->moveState & MOVESTATE_IN_AIR)) {
++                    p->qWorldX -= Q(1);
++                    p->moveState |= MOVESTATE_40;
++                }
++            }
++            p->qWorldX += (s16)(res & 0xFF00);
++            p->qSpeedGround = 0;
++        }
++    }
++}
++#else
+ // (66.04%) https://decomp.me/scratch/hrvSx
+ NONMATCH("asm/non_matching/game/interactables/bonus_capsule__sub_803AD38.inc",
+          void sub_803AD38(Capsule *cap, Player *p, u32 *arr, u32 param3))
+@@ -1205,6 +1319,7 @@ NONMATCH("asm/non_matching/game/interactables/bonus_capsule__sub_803AD38.inc",
+     }
+ }
+ END_NONMATCH
++#endif // PLATFORM_3DS
+ 
+ u32 sub_803B070(Capsule *cap)
+ {
+diff --git a/src/game/sa3/interactables/bonus_game_enemies.c b/src/game/sa3/interactables/bonus_game_enemies.c
+index a4c57dc..2e7290f 100644
+--- a/src/game/sa3/interactables/bonus_game_enemies.c
++++ b/src/game/sa3/interactables/bonus_game_enemies.c
+@@ -356,6 +356,67 @@ void Task_BonusGameUIInit(void)
+     sub_803D4C8();
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: a working version written from the asm (the draft below took
++// the buffer's first value as a pointer and wrote there: garbled "BONUS"
++// banner, then a crash). Per-line BG0 vertical offsets that open and close
++// the banner; param0 runs 0..48.
++void sub_803C6F4(s16 param0)
++{
++    u16 *buf, *base;
++    s16 r1 = param0, r3, sl = 0, i, n;
++    bool32 big;
++    u16 count = 0;
++
++    if (param0 <= 15) {
++        big = FALSE;
++        if (r1 < 2) {
++            r1 = 2;
++        }
++        r3 = (u16)((r1 * 3) >> 1);
++    } else {
++        big = TRUE;
++        if (r1 > 24) {
++            r1 = 24;
++        }
++        r3 = 24;
++        sl = (s16)(r1 * 4 - 64);
++    }
++
++    gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
++    gHBlankCopyTarget = (void *)&REG_BG0VOFS;
++    gHBlankCopySize = 2;
++
++    base = (u16 *)gBgOffsetsHBlankPrimary;
++    buf = base;
++    for (i = 0; i <= 159; i += 2) {
++        *buf++ = -i;
++    }
++
++    buf = base + (72 - r3);
++    for (i = 0; i < 6; i++, count++) {
++        *buf++ = r3 - 64;
++    }
++    for (n = 72 - r3; n < 72 + r3; n++, count++) {
++        *buf++ = (n & 3) - (n - 32);
++    }
++    buf = base + (72 + r3);
++    for (i = 0; i < 6; i++, count++) {
++        *buf++ = -24 - r3;
++    }
++
++    if (!big) {
++        for (n = count; n <= 159; n++) {
++            *buf++ = 0;
++        }
++    } else {
++        buf = base + (94 - sl);
++        for (n = 0; n < sl; n++) {
++            *buf++ = sl - 80;
++        }
++    }
++}
++#else
+ // VERY unfinished.
+ // Maybe close to sub_803A3B4 ?
+ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__unfinished_sub_803C6F4.inc", void sub_803C6F4(s16 param0))
+@@ -414,6 +475,7 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__unfinished_sub_803C
+     }
+ }
+ END_NONMATCH
++#endif // PLATFORM_3DS
+ 
+ void Task_803C898(void)
+ {
+@@ -996,7 +1058,8 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__sub_803D4C8.inc", v
+     u8 i;
+ 
+     r4 = ui->timer;
+-    r4 -= sFrameCountPerSecond[r4 / 60];
++    r9 = r4 / 60; // sa3-3ds: (the seconds digits use this, as in the asm)
++    r4 -= sFrameCountPerSecond[r9];
+ 
+     s = &ui->sprTimer[ARRAY_COUNT(ui->sprTimer) - 1];
+     s->x = 128;
+@@ -1016,15 +1079,15 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__sub_803D4C8.inc", v
+     UpdateSpriteAnimation(s);
+     DisplaySprite(s);
+ 
+-    if (gUnknown_080CF8BC[(r4 * 2) + 0]) {
+-        s = &ui->sprTimer[gUnknown_080CF8BC[(r4 * 2) + 0]];
++    if (gUnknown_080CF8BC[(r9 * 2) + 0]) {
++        s = &ui->sprTimer[gUnknown_080CF8BC[(r9 * 2) + 0]];
+         s->x = 112;
+         s->y = 14;
+         UpdateSpriteAnimation(s);
+         DisplaySprite(s);
+     }
+ 
+-    s = &ui->sprTimer[gUnknown_080CF8BC[(r4 * 2) + 1]];
++    s = &ui->sprTimer[gUnknown_080CF8BC[(r9 * 2) + 1]];
+     s->x = 120;
+     s->y = 14;
+     UpdateSpriteAnimation(s);
 diff --git a/src/game/sa3/interactables/maze.c b/src/game/sa3/interactables/maze.c
 index 3364adf..47dc251 100644
 --- a/src/game/sa3/interactables/maze.c
