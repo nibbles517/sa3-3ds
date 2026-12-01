@@ -1729,7 +1729,7 @@ index be31742..f586792 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..93b803e 100644
+index ebcd6e1..ae38774 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -629,6 +629,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
@@ -1811,6 +1811,131 @@ index ebcd6e1..93b803e 100644
  }
  
  void sub_8050570(void)
+@@ -1776,6 +1826,71 @@ void sub_80512F4(void)
+     gBgScrollRegs[3][1] = 0;
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the hubs' sky picture continues below the part the GBA shows,
++// and the wide view shows some of it; there, a number of its tiles were
++// never loaded (all transparent), so the backdrop colour showed through as
++// orange blocks across the clouds. In the wide view those map entries take
++// the tile used most in the same row (the row's sky colour; a row without
++// one takes the row above's).
++static bool32 Port_TileBlank(u16 entry, const u8 *chars)
++{
++    const u32 *px = (const u32 *)(chars + (entry & 0x3FF) * 32);
++    s32 i;
++
++    for (i = 0; i < 8; i++) {
++        if (px[i] != 0) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static void Port_HubSkyFillBlocks(void)
++{
++    u16 *map;
++    const u8 *chars;
++    u16 fill = 0;
++    s32 row, col, i, j;
++
++    if (!gPortWideView) {
++        return;
++    }
++    map = (u16 *)BG_SCREEN_ADDR((gBgCntRegs[3] >> 8) & 0x1F);
++    chars = (const u8 *)BG_CHAR_ADDR((gBgCntRegs[3] >> 2) & 3);
++
++    for (row = 0; row < 32; row++) {
++        u16 *r = &map[row * 32];
++        s32 best = 0;
++
++        for (i = 0; i < 32; i++) { // (the most used non-blank entry)
++            s32 n = 0;
++            if (Port_TileBlank(r[i], chars)) {
++                continue;
++            }
++            for (j = 0; j < 32; j++) {
++                n += (r[j] == r[i]);
++            }
++            if (n > best) {
++                best = n;
++                fill = r[i];
++            }
++        }
++        if (fill == 0) {
++            continue; // (nothing to fill with yet)
++        }
++        for (col = 0; col < 32; col++) {
++            if (Port_TileBlank(r[col], chars)) {
++                r[col] = fill;
++            }
++        }
++    }
++}
++#define PORT_HUB_SKY() Port_HubSkyFillBlocks()
++#else
++#define PORT_HUB_SKY()
++#endif
++
+ void sub_805130C(void)
+ {
+     s32 temp_r0;
+@@ -1788,6 +1903,7 @@ void sub_805130C(void)
+     if (gBgScrollRegs[3][1] > 0x1F) {
+         gBgScrollRegs[3][1] = 0x20;
+     }
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_8051344(void)
+@@ -1802,6 +1918,7 @@ void sub_8051344(void)
+     if (gBgScrollRegs[3][1] > 0x1F) {
+         gBgScrollRegs[3][1] = 0x20;
+     }
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_805137C(void)
+@@ -1814,6 +1931,7 @@ void sub_805137C(void)
+     if (gBgScrollRegs[3][1] > 0x2F) {
+         gBgScrollRegs[3][1] = 0x30;
+     }
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_80513B4(void)
+@@ -1828,24 +1946,28 @@ void sub_80513B4(void)
+     if (gBgScrollRegs[3][1] >= 0x30) {
+         gBgScrollRegs[3][1] = 0x30;
+     }
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_80513EC(void)
+ {
+     gBgScrollRegs[3][0] = 0;
+     gBgScrollRegs[3][1] = 0;
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_80513FC(void)
+ {
+     gBgScrollRegs[3][0] = (gCamera.x >> 6) & 0xFF;
+     gBgScrollRegs[3][1] = 0;
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_8051418(void)
+ {
+     gBgScrollRegs[3][0] = (gCamera.x >> 6) & 0xFF;
+     gBgScrollRegs[3][1] = 0;
++    PORT_HUB_SKY();
+ }
+ 
+ void sub_8051434(void)
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
 index b47e73d..c441ff3 100644
 --- a/src/game/sa3/stage/intro.c
