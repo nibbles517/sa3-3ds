@@ -49,9 +49,10 @@ static bool8 WideArea(int zone, int act, int gameMode)
         case ACT_2:
         case ACT_3:
         case ACT_BONUS_ENEMIES:
+        case ACT_BONUS_CAPSULE:
             return TRUE;
         case ACT_BOSS:
-            return zone == ZONE_2 || zone == ZONE_3 || zone == ZONE_4 || zone == ZONE_5;
+            return zone <= ZONE_6; // (Zone 7's boss, the final ones and the extra one stay GBA-sized)
         default:
             return FALSE;
     }
