@@ -741,6 +741,136 @@ index 32caf61..f12a98e 100644
          if (graphics->size != 0) {
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
+diff --git a/src/game/code_1_3.c b/src/game/code_1_3.c
+index 18e6048..1acea83 100644
+--- a/src/game/code_1_3.c
++++ b/src/game/code_1_3.c
+@@ -22,6 +22,20 @@
+ #include "constants/songs.h"
+ #include "constants/tilemaps.h"
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the boss clear scene keeps the GBA's layout, centered in the wide
++// view (port/core/view.c: sprites are moved by DisplaySprite, the rainbow and
++// the banner's window here). SCENE_W/H: the size its positions are for.
++extern int gPortSceneOffsetX, gPortSceneOffsetY;
++extern void Port_ChooseCenteredSceneView(int gameMode);
++extern void Port_ClearSceneOffset(void);
++#define SCENE_W (DISPLAY_WIDTH - 2 * gPortSceneOffsetX)
++#define SCENE_H (DISPLAY_HEIGHT - 2 * gPortSceneOffsetY)
++#else
++#define SCENE_W DISPLAY_WIDTH
++#define SCENE_H DISPLAY_HEIGHT
++#endif
++
+ /* TODO: Cleanup declarations and *possibly* split this module.
+          (but not before documenting what all this is!) */
+ 
+@@ -257,6 +271,9 @@ void sub_8053128(s16 character1, s16 character2)
+     Strc_220_sub_8053128 *strc220;
+     ScreenFade *fade;
+ 
++#if PLATFORM_3DS
++    Port_ChooseCenteredSceneView(gStageData.gameMode);
++#endif
+     strc220 = TASK_DATA(TaskCreate(Task_220_8053904, sizeof(Strc_220_sub_8053128), 0x100U, 0U, NULL));
+ 
+     if (character1 == CREAM) {
+@@ -564,6 +581,33 @@ void Task_220_805374C(void)
+     gBgScrollRegs[0][0] = (strc->unk176 >> 4) & 0xFF;
+     gBgScrollRegs[0][1] = (strc->unk178 >> 4) & 0xFF;
+ 
++#if PLATFORM_3DS
++    // (every line of the screen; in the scene's own lines, those above and
++    // below the GBA's picture continuing it, and moved right as it is)
++    for (line = 0; line < DISPLAY_HEIGHT; line++, ioData++) {
++        s16 sceneLine = line - gPortSceneOffsetY;
++        diff = ABS(sceneLine - strc->unk166);
++        if (diff > 255) {
++            diff = 255;
++        }
++
++        var_r4 = (strc->data160[diff] * diff * 2) + ((u16)strc->unk16A * 0x10);
++        if (sceneLine < strc->unk166) {
++            if ((s16)var_r4 < 0) {
++                var_r4 -= 0x8000;
++            }
++        } else {
++            if ((s16)var_r4 >= 0) {
++                var_r4 += 0x8000;
++            }
++        }
++
++        ioData->bg2pa = (s16)((u32)strc->data160[diff] / 4);
++        ioData->bg2x_l = ((u32)(strc->data160[diff] * strc->unk164) / 4) + (strc->unk168 * 0x10)
++            - (u16)(((u32)strc->data160[diff] / 4) * gPortSceneOffsetX);
++        ioData->bg2y_l = (s16)var_r4;
++    }
++#else
+     for (line = 0; line < 160; line++, ioData++) {
+         diff = ABS(line - strc->unk166);
+ 
+@@ -582,6 +626,7 @@ void Task_220_805374C(void)
+         ioData->bg2x_l = ((u32)(strc->data160[diff] * strc->unk164) / 4) + (strc->unk168 * 0x10);
+         ioData->bg2y_l = (s16)var_r4;
+     }
++#endif
+ }
+ 
+ void Task_220_8053904(void)
+@@ -985,6 +1030,9 @@ void Task_220_80543F8(void)
+     strc->unk174 = 0x10;
+ 
+     if (++strc->unk16C >= 60) {
++#if PLATFORM_3DS
++        Port_ClearSceneOffset();
++#endif
+         sub_8000414(gStageData.currentLevel);
+         if (gStageData.zone != 6) {
+             StageIntro_ShowZoneName(gStageData.zone + 1, 0U, 0U);
+@@ -1055,6 +1103,22 @@ static inline void Strc274_SetWindowRange()
+ {
+     Strc_274_8053284 *strc = TASK_DATA(gCurTask);
+     gWinRegs[WINREG_WIN0H] = WIN_RANGE(strc->unk6, strc->unk8);
++#if PLATFORM_3DS
++    if (gPortSceneOffsetY != 0) {
++        // The scene's lines on the screen; while the window closes from the
++        // whole screen to the band (68-92), from the screen's edges
++        s32 top = strc->unk7, bottom = strc->unk9;
++        if (top < 68 && bottom > 92 && (gCurTask->main == Task_274_8054678 || gCurTask->main == Task_274_80546F8)) {
++            top = top * (68 + gPortSceneOffsetY) / 68;
++            bottom = DISPLAY_HEIGHT - (160 - bottom) * (68 + gPortSceneOffsetY) / 68;
++        } else {
++            top += gPortSceneOffsetY;
++            bottom += gPortSceneOffsetY;
++        }
++        gWinRegs[WINREG_WIN0V] = WIN_RANGE(top, bottom);
++        return;
++    }
++#endif
+     gWinRegs[WINREG_WIN0V] = WIN_RANGE(strc->unk7, strc->unk9);
+ }
+ 
+@@ -1073,7 +1137,7 @@ void sub_80545E0(u8 paramA, u8 paramB)
+     strc->fade->bldAlpha = 0;
+     strc->someXA = 0x12C;
+     strc->someX0 = 80;
+-    strc->someX = DISPLAY_WIDTH;
++    strc->someX = SCENE_W;
+     strc->paramA = paramA;
+     strc->paramB = paramB;
+     Task_274_80548E0(strc);
+@@ -1090,8 +1154,8 @@ void Task_274_8054678()
+         gWinRegs[5] = 0x1F;
+         strc->unk6 = 0;
+         strc->unk7 = 0;
+-        strc->unk8 = DISPLAY_WIDTH;
+-        strc->unk9 = DISPLAY_HEIGHT;
++        strc->unk8 = SCENE_W;
++        strc->unk9 = SCENE_H;
+ 
+         Strc274_SetWindowRange();
+ 
 diff --git a/src/game/gTask_03001CFC.c b/src/game/gTask_03001CFC.c
 index af6a7c8..04a2ff9 100644
 --- a/src/game/gTask_03001CFC.c
@@ -2818,10 +2948,10 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..79c4709 100644
+index 01961e2..8be7dc2 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
-@@ -11,6 +11,28 @@
+@@ -11,6 +11,29 @@
  #include "constants/anim_commands.h"
  #include "constants/move_states.h"
  
@@ -2834,6 +2964,7 @@ index 01961e2..79c4709 100644
 +static s16 sPortMallocY[OAM_ENTRY_COUNT];
 +static u8 sPortMallocYValid[OAM_ENTRY_COUNT];
 +s16 gPortOamBufferY[OAM_ENTRY_COUNT];
++extern int gPortSceneOffsetX, gPortSceneOffsetY;
 +
 +// For code that fills in an OamMalloc entry itself (the rings manager)
 +void Port_SetOamWholeY(OamData *oam, s16 y)
@@ -2850,7 +2981,18 @@ index 01961e2..79c4709 100644
  extern const AnimationCommandFunc animCmdTable[];
  
  #define ReadInstruction(script, cursor) ((void *)(script) + (cursor * sizeof(s32)))
-@@ -895,7 +917,14 @@ void DisplaySprite(Sprite *s)
+@@ -773,6 +796,10 @@ void DisplaySprite(Sprite *s)
+     s->numSubFrames = (u8)dimensions->base.numSubframes;
+     x = s->x;
+     y = s->y;
++#if PLATFORM_3DS
++    x += gPortSceneOffsetX; // (sa3-3ds: a GBA-sized scene centered in the wide view, port/core/view.c)
++    y += gPortSceneOffsetY;
++#endif
+     if (s->frameFlags & SPRITE_FLAG_MASK_17) {
+         x -= gSpriteOffset.x;
+         y -= gSpriteOffset.y;
+@@ -895,7 +922,14 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -2865,7 +3007,18 @@ index 01961e2..79c4709 100644
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -1077,6 +1106,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -963,6 +997,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+         sprite->numSubFrames = sprDims->numSubframes;
+         x = sprite->x;
+         y = sprite->y;
++#if PLATFORM_3DS
++        x += gPortSceneOffsetX;
++        y += gPortSceneOffsetY;
++#endif
+ 
+         if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
+             x -= gSpriteOffset.x;
+@@ -1077,6 +1115,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -2873,7 +3026,7 @@ index 01961e2..79c4709 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1130,9 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1139,9 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -2883,7 +3036,7 @@ index 01961e2..79c4709 100644
      }
  
      return result;
-@@ -1123,6 +1156,10 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1165,10 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;

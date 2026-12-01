@@ -20,6 +20,10 @@
 
 int gPortDisplayWidth = 240, gPortDisplayHeight = 160;
 unsigned char gPortWideView;
+// Where a scene laid out for the GBA's screen is drawn in the wide view
+// (centered: Port_ChooseCenteredSceneView), added to sprites' positions by
+// DisplaySprite (sprite.c). 0 in every other view.
+int gPortSceneOffsetX, gPortSceneOffsetY;
 
 static bool8 sWideWanted = TRUE;
 
@@ -28,6 +32,7 @@ static void SetView(bool8 wide)
     gPortWideView = wide;
     gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
+    gPortSceneOffsetX = gPortSceneOffsetY = 0;
 }
 
 void Port_ResetView(void) { SetView(FALSE); }
@@ -62,6 +67,17 @@ void Port_ChooseStageView(int zone, int act, int gameMode)
 {
     SetView(sWideWanted && WideArea(zone, act, gameMode));
 }
+
+// A scene that keeps the GBA's layout, centered in the wide view (the boss
+// clear scene: code_1_3.c), unless that isn't wanted or it's multiplayer
+void Port_ChooseCenteredSceneView(int gameMode)
+{
+    SetView(sWideWanted && !GAME_MODE_IS_MULTI_PLAYER(gameMode));
+    gPortSceneOffsetX = (gPortDisplayWidth - 240) / 2;
+    gPortSceneOffsetY = (gPortDisplayHeight - 160) / 2;
+}
+
+void Port_ClearSceneOffset(void) { gPortSceneOffsetX = gPortSceneOffsetY = 0; }
 
 bool Port_ToggleWideView(void)
 {

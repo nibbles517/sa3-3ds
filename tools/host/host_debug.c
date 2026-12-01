@@ -30,6 +30,22 @@ void HostDebug_StartEnding(int which)
     CreatePreCreditsCutscene((u8)which);
 }
 
+// What a boss act's goal ring does (goal_ring_impl.c): the boss clear scene
+extern void sub_8053128(s16 character1, s16 character2);
+void HostDebug_StartBossClear(void)
+{
+    Player *p = &gPlayers[gStageData.playerIndex];
+    Player *p2 = &gPlayers[p->charFlags.partnerIndex];
+    s16 character1 = p->charFlags.character, character2 = p2->charFlags.character;
+
+    sub_8003D2C();
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    sub_8053128(character1, character2);
+}
+
 // What the game does on entering a Special Stage (code_1_3.c), for zone 0-6.
 void HostDebug_StartSpecialStage(int zone)
 {
