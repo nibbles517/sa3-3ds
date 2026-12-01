@@ -13,6 +13,8 @@
 //   <frame> stage <zone> [act] jump to a zone (0-7) and act (default 2: its hub)
 //   <frame> spstage <zone>     jump to zone 0-6's Special Stage
 //   <frame> ending <0|1>       the cutscene before the credits (1: true ending)
+//   <frame> warphub <zone>     to Route 99 (the zone warps' hub) from zone 0-6, as
+//                              a zone's warp to it does (needs a stage running)
 //   <frame> bossclear          the scene after a boss (as its goal ring starts it)
 //   <frame> entities <level>   list a level's (zone * 10 + act) interactables
 //   <frame> move <x> <y>       put player 1 at a world position
@@ -31,11 +33,12 @@
 
 const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
 void HostDebug_StartBossClear(void);
+void HostDebug_StartWarpHub(int zone);
 void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
 void HostDebug_MovePlayer(int x, int y);
@@ -124,6 +127,9 @@ static void LoadScript(const char *path)
             c->frames = (uint32_t)atoi(arg) * 16 + (got >= 4 ? n : 2);
         } else if (strcmp(what, "ending") == 0) {
             c->type = CMD_ENDING;
+            c->frames = (uint32_t)atoi(arg);
+        } else if (strcmp(what, "warphub") == 0) {
+            c->type = CMD_WARPHUB;
             c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "bossclear") == 0) {
             c->type = CMD_BOSSCLEAR;
@@ -225,6 +231,9 @@ void Backend_EndFrame(void)
             break;
         case CMD_ENDING:
             HostDebug_StartEnding((int)c->frames);
+            break;
+        case CMD_WARPHUB:
+            HostDebug_StartWarpHub((int)c->frames);
             break;
         case CMD_BOSSCLEAR:
             HostDebug_StartBossClear();

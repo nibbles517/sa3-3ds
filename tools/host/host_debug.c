@@ -30,6 +30,19 @@ void HostDebug_StartEnding(int which)
     CreatePreCreditsCutscene((u8)which);
 }
 
+// What a zone's warp to Route 99 does (code_1_3.c's Task_Fade_80569B4)
+extern void sub_8003D04(u8 zone);
+void HostDebug_StartWarpHub(int zone)
+{
+    sub_8003D2C();
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    gStageData.warpId = 1;
+    sub_8003D04((u8)zone);
+}
+
 // What a boss act's goal ring does (goal_ring_impl.c): the boss clear scene
 extern void sub_8053128(s16 character1, s16 character2);
 void HostDebug_StartBossClear(void)

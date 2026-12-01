@@ -1013,21 +1013,23 @@ index 9944a09..1034e41 100644
      CpuFill16(0, &enemy->sprites[0].hitboxes[1].b, sizeof(enemy->sprites[0].hitboxes[1].b));
      CpuFill16(0, &enemy->sprites[1].hitboxes[1].b, sizeof(enemy->sprites[1].hitboxes[1].b));
 diff --git a/src/game/sa3/game_over.c b/src/game/sa3/game_over.c
-index 3b87c25..6ab8e01 100644
+index 3b87c25..d8e0919 100644
 --- a/src/game/sa3/game_over.c
 +++ b/src/game/sa3/game_over.c
-@@ -297,6 +297,10 @@ void sub_80026BC(void)
+@@ -297,6 +297,12 @@ void sub_80026BC(void)
      u16 temp_r2;
      u16 var_r0;
      StageData *sd = &gStageData;
 +#if PLATFORM_3DS
 +    extern void Port_ChooseStageView(int zone, int act, int gameMode);
-+    Port_ChooseStageView(sd->zone, sd->act, sd->gameMode); // (sa3-3ds: port/core/view.c)
++    // (sa3-3ds: port/core/view.c; Route 99, the zone warps' hub, is Zone 1's
++    // act 1 while the zone stays the one it was entered from)
++    Port_ChooseStageView((sd->currentLevel == LEVEL_INDEX(ZONE_1, 1)) ? ZONE_1 : sd->zone, sd->act, sd->gameMode);
 +#endif
  
      if (sd->gameMode == 6) {
          sd->rings = 1;
-@@ -864,6 +868,16 @@ static const u16 gUnknown_080CE54C[3][NUM_LANGUAGES][3] = { {
+@@ -864,6 +870,16 @@ static const u16 gUnknown_080CE54C[3][NUM_LANGUAGES][3] = { {
                                                                  [ITALIAN] = { 16, ANIM_PAUSE_MENU, 1 },
                                                              } };
  
@@ -1037,14 +1039,14 @@ index 3b87c25..6ab8e01 100644
 +static bool32 Port_PausedInHub(void)
 +{
 +    return GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE) && (gStageData.zone <= ZONE_7)
-+        && ((gStageData.act == ACT_HUB) || (gStageData.zone == ZONE_1 && gStageData.act == 1));
++        && ((gStageData.act == ACT_HUB) || (gStageData.currentLevel == LEVEL_INDEX(ZONE_1, 1)));
 +}
 +#endif
 +
  void sub_800341C(void)
  {
      u8 zone, actType;
-@@ -917,6 +931,11 @@ void sub_800341C(void)
+@@ -917,6 +933,11 @@ void sub_800341C(void)
          var_r7 = 2;
  #endif
      }
@@ -1056,7 +1058,7 @@ index 3b87c25..6ab8e01 100644
  
      vram = VramMalloc(gUnknown_080CE54C[var_r7][LOADED_SAVE->language][0]);
      temp_r6 = gUnknown_080CE54C[var_r7][LOADED_SAVE->language][1];
-@@ -1085,6 +1104,19 @@ void Task_800368C(void)
+@@ -1085,6 +1106,19 @@ void Task_800368C(void)
      } else if (var_r6 == 2) {
          gFlags &= ~0x400;
          m4aSongNumStart(SE_SELECT);
@@ -2293,7 +2295,7 @@ index ebcd6e1..faa87e5 100644
  
  void sub_8051434(void)
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d..c441ff3 100644
+index b47e73d..a76116c 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
 @@ -66,6 +66,19 @@ typedef struct {
@@ -2316,7 +2318,40 @@ index b47e73d..c441ff3 100644
  void Task_70_8057054(void);
  void Task_70_805722C(void);
  void Task_70_80572CC(void);
-@@ -229,7 +242,7 @@ void CreateStageIntro(void)
+@@ -121,6 +134,32 @@ void CreateStageIntroScreenFade(void)
+     gStageData.unk4 = 3;
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: a hub's name strip (sub_8056AFC) in the wide view: centered on the
++// screen's lines, its picture at the left edge and the rest of the strip
++// carried on to the right one (its map, 256 wide, as a wide map: screen block
++// 48, 512x512 in rows of 64, each row continued with its last entry), the
++// name as far from the right edge as on the GBA
++#define STRIP_TOP     (gPortWideView ? (DISPLAY_CENTER_Y - 12) : 68)
++#define STRIP_NAME_X  (DISPLAY_WIDTH - 72)
++static void Port_StripWideMap(Background *bg)
++{
++    u16 *dst = (u16 *)BG_SCREEN_ADDR(48);
++    const u16 *src = (const u16 *)bg->layout;
++    s32 w = bg->xTiles, h = bg->yTiles, x, y;
++
++    CpuFill16(0, dst, 64 * 64 * sizeof(u16));
++    for (y = 0; y < h && y < 64; y++) {
++        for (x = 0; x < 64; x++) {
++            dst[y * 64 + x] = src[y * w + ((x < w) ? x : (w - 1))];
++        }
++    }
++}
++#else
++#define STRIP_TOP    68
++#define STRIP_NAME_X 168
++#endif
++
+ void sub_8056AFC(u8 param0)
+ {
+     struct Task *t = TaskCreate(Task_70_8057054, sizeof(StageIntro_70), 0x2100, 0, NULL);
+@@ -229,7 +268,7 @@ void CreateStageIntro(void)
      strc->unk0 = 0;
      strc->unk1 = zone;
      strc->unk2 = (u8)(var_r6 - 3);
@@ -2325,7 +2360,7 @@ index b47e73d..c441ff3 100644
      strc->unk6 = 80;
      strc->unkA = 0;
      strc->unkC = 0x100;
-@@ -383,7 +396,7 @@ void CreateStageIntro(void)
+@@ -383,7 +422,7 @@ void CreateStageIntro(void)
      s->animSpeed = 0x10;
      s->palId = 0;
      s->x = 200;
@@ -2334,7 +2369,48 @@ index b47e73d..c441ff3 100644
      s->frameFlags = (gNextFreeAffineIndex++ | 0x60);
      UpdateSpriteAnimation(s);
  
-@@ -520,7 +533,7 @@ void Task_170_805732C()
+@@ -407,12 +446,12 @@ void Task_70_8057054(void)
+ 
+     strc70->unk1 += 8;
+     strc70->unk2 -= 8;
+-    if (strc70->unk1 < 68) {
++    if (strc70->unk1 < STRIP_TOP) {
+         gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, strc70->unk2);
+         return;
+     }
+-    strc70->unk1 = 68;
+-    strc70->unk2 = 92;
++    strc70->unk1 = STRIP_TOP;
++    strc70->unk2 = STRIP_TOP + 24;
+     gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, strc70->unk2);
+     zone = gStageData.zone;
+     bg = &strc70->bg;
+@@ -438,8 +477,14 @@ void Task_70_8057054(void)
+ 
+     gDispCnt |= DISPCNT_BG0_ON;
+     gBgCntRegs[0] = BGCNT_SCREENBASE(20) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
++#if PLATFORM_3DS
++    if (gPortWideView) {
++        Port_StripWideMap(bg);
++        gBgCntRegs[0] = (48 << 8) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
++    }
++#endif
+     gBgScrollRegs[0][0] = 0;
+-    gBgScrollRegs[0][1] = (zone * 24) - 68;
++    gBgScrollRegs[0][1] = (zone * 24) - STRIP_TOP;
+     DmaCopy16(3, &Palette_unknown_354[7 * PALETTE_LEN_4BPP], &gBgPalette[7 * PALETTE_LEN_4BPP],
+               ((9 * PALETTE_LEN_4BPP) * sizeof(ColorRaw)));
+     gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
+@@ -457,7 +502,7 @@ void Task_70_8057054(void)
+     s->animSpeed = 0x10;
+     s->palId = 0;
+     s->frameFlags = 0;
+-    s->x = 168;
++    s->x = STRIP_NAME_X;
+     s->y = DISPLAY_CENTER_Y;
+     s->hitboxes[0].index = -1;
+     UpdateSpriteAnimation(s);
+@@ -520,7 +565,7 @@ void Task_170_805732C()
  
      s = strc170->sprites20;
      strc170->unkA++;
@@ -2343,7 +2419,7 @@ index b47e73d..c441ff3 100644
      if (strc170->unkA > 8U) {
          if (strc170->unkC != 0) {
              strc170->unkC -= 0x10;
-@@ -614,13 +627,13 @@ void Task_170_80573AC()
+@@ -614,13 +659,13 @@ void Task_170_80573AC()
      strc170->unk10 += strc170->unk18;
      strc170->unk14 += strc170->unk1C;
      var_r5 = I(strc170->unk10);
@@ -2362,7 +2438,7 @@ index b47e73d..c441ff3 100644
      }
  
      var_r5 = var_r5 - gUnknown_080D1D7C[strc170->unk4][1];
-@@ -693,7 +706,7 @@ void Task_170_80575F0()
+@@ -693,7 +738,7 @@ void Task_170_80575F0()
  
          s = &strc170->sprite138;
          s->x = 200 - temp_r5;
@@ -2371,7 +2447,7 @@ index b47e73d..c441ff3 100644
          s->frameFlags = 0;
          UpdateSpriteAnimation(s);
          DisplaySprite(s);
-@@ -767,6 +780,15 @@ void sub_8057848(void)
+@@ -767,6 +812,15 @@ void sub_8057848(void)
      if (y > DISPLAY_HEIGHT) {
          y = DISPLAY_HEIGHT;
      }
