@@ -1729,7 +1729,7 @@ index be31742..f586792 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..93b803e 100644
+index ebcd6e1..2de0eb8 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -629,6 +629,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
@@ -1811,6 +1811,104 @@ index ebcd6e1..93b803e 100644
  }
  
  void sub_8050570(void)
+@@ -1188,7 +1238,12 @@ void sub_8050628(void)
+     gStageBackgroundsRam[3].targetTilesX = 32;
+     gStageBackgroundsRam[3].targetTilesY = 32;
+     gStageBackgroundsRam[3].flags = 3;
++#if PLATFORM_3DS
++    // sa3-3ds: in the wide view a 256x512 map (see Port_HubBackgroundWide)
++    gBgCntRegs[3] = gPortWideView ? 0x9D0E : 0x1D0E;
++#else
+     gBgCntRegs[3] = 0x1D0E;
++#endif
+ }
+ 
+ void sub_805068C(void)
+@@ -1776,6 +1831,31 @@ void sub_80512F4(void)
+     gBgScrollRegs[3][1] = 0;
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the hubs' sky picture is made for 160 lines; below the part the
++// GBA shows there are blocks that aren't meant to be seen, which the wide
++// view's extra 80 lines showed. In the wide view the picture moves down by
++// those 80 lines (its bottom where the GBA has it) and the map's second
++// half (screen block 30, free there: the level maps are elsewhere) repeats
++// the picture's top row, so the sky simply goes on above.
++static void Port_HubBackgroundWide(void)
++{
++    if (gPortWideView) {
++        u16 *top = (u16 *)BG_SCREEN_ADDR(29);
++        u16 *above = (u16 *)BG_SCREEN_ADDR(30);
++        s32 i;
++
++        for (i = 0; i < 32 * 32; i++) {
++            above[i] = top[i & 31];
++        }
++        gBgScrollRegs[3][1] -= DISPLAY_HEIGHT - 160;
++    }
++}
++#define PORT_HUB_BG_WIDE() Port_HubBackgroundWide()
++#else
++#define PORT_HUB_BG_WIDE()
++#endif
++
+ void sub_805130C(void)
+ {
+     s32 temp_r0;
+@@ -1788,6 +1868,7 @@ void sub_805130C(void)
+     if (gBgScrollRegs[3][1] > 0x1F) {
+         gBgScrollRegs[3][1] = 0x20;
+     }
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_8051344(void)
+@@ -1802,6 +1883,7 @@ void sub_8051344(void)
+     if (gBgScrollRegs[3][1] > 0x1F) {
+         gBgScrollRegs[3][1] = 0x20;
+     }
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_805137C(void)
+@@ -1814,6 +1896,7 @@ void sub_805137C(void)
+     if (gBgScrollRegs[3][1] > 0x2F) {
+         gBgScrollRegs[3][1] = 0x30;
+     }
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_80513B4(void)
+@@ -1828,24 +1911,28 @@ void sub_80513B4(void)
+     if (gBgScrollRegs[3][1] >= 0x30) {
+         gBgScrollRegs[3][1] = 0x30;
+     }
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_80513EC(void)
+ {
+     gBgScrollRegs[3][0] = 0;
+     gBgScrollRegs[3][1] = 0;
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_80513FC(void)
+ {
+     gBgScrollRegs[3][0] = (gCamera.x >> 6) & 0xFF;
+     gBgScrollRegs[3][1] = 0;
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_8051418(void)
+ {
+     gBgScrollRegs[3][0] = (gCamera.x >> 6) & 0xFF;
+     gBgScrollRegs[3][1] = 0;
++    PORT_HUB_BG_WIDE();
+ }
+ 
+ void sub_8051434(void)
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
 index b47e73d..c441ff3 100644
 --- a/src/game/sa3/stage/intro.c
