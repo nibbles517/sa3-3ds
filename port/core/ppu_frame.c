@@ -148,6 +148,47 @@ static void SetWideMaps(void)
     }
 }
 
+// The framed view's picture frame (view.c, gPortFramedDecor): a thin gold
+// frame drawn just outside a part of the GBA screen (GBA coordinates), with
+// the colour effect the backdrop has (the game's fades)
+static uint16_t DecorColor(int r, int g, int b)
+{
+    uint16_t cnt = *(u16 *)&REG_BASE[0x50];
+    int effect = (cnt >> 6) & 3, evy = *(u16 *)&REG_BASE[0x54] & 0x1F;
+    if (evy > 16)
+        evy = 16;
+    if ((cnt & 0x20) && effect == 2) { // brighter
+        r += ((31 - r) * evy) >> 4; g += ((31 - g) * evy) >> 4; b += ((31 - b) * evy) >> 4;
+    } else if ((cnt & 0x20) && effect == 3) { // darker
+        r -= (r * evy) >> 4; g -= (g * evy) >> 4; b -= (b * evy) >> 4;
+    }
+    return (uint16_t)(r | (g << 5) | (b << 10));
+}
+
+static void DrawDecor(uint16_t *out, int outW, int outH, int ox, int oy)
+{
+    // (from the outside in: dark edge, light gold, gold, gold, dark edge)
+    uint16_t c[5] = { DecorColor(7, 5, 2), DecorColor(30, 26, 14), DecorColor(25, 19, 8),
+                      DecorColor(21, 15, 6), DecorColor(6, 4, 2) };
+    int x0 = ox + gPortFramedDecorRect[0], y0 = oy + gPortFramedDecorRect[1];
+    int x1 = x0 + gPortFramedDecorRect[2], y1 = y0 + gPortFramedDecorRect[3]; // (the picture: [x0, x1) x [y0, y1))
+    for (int i = 0; i < 5; i++) {
+        int l = x0 - 5 + i, r = x1 + 4 - i, t = y0 - 5 + i, b = y1 + 4 - i;
+        for (int x = l; x <= r; x++) {
+            if (x < 0 || x >= outW)
+                continue;
+            if (t >= 0 && t < outH) out[t * outW + x] = c[i];
+            if (b >= 0 && b < outH) out[b * outW + x] = c[i];
+        }
+        for (int y = t; y <= b; y++) {
+            if (y < 0 || y >= outH)
+                continue;
+            if (l >= 0 && l < outW) out[y * outW + l] = c[i];
+            if (r >= 0 && r < outW) out[y * outW + r] = c[i];
+        }
+    }
+}
+
 void Ppu_DrawFramePmd(uint16_t *out)
 {
     uint64_t (*ticks)(void) = gPpuTicks;
@@ -185,9 +226,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
         if (gPortWideView)
             SetWideMaps();
         Ppu_RenderLine(line, &out[(line + oy) * outW]);
-        if (line == DISPLAY_HEIGHT - 1)
+        if (line == DISPLAY_HEIGHT - 1) {
             for (int s = DISPLAY_HEIGHT + oy; s < outH; s++)
                 Ppu_RenderLine(s - oy, &out[s * outW]);
+            if (framed && gPortFramedDecor && (*(u16 *)&REG_BASE[0] & 0x100) && *(u16 *)&REG_BASE[0x08] == gPortFramedDecorCnt)
+                DrawDecor(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
+        }
         uint64_t c = ticks ? ticks() : 0;
         LineEnd();
         uint64_t d = ticks ? ticks() : 0;

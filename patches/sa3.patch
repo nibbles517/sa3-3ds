@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..2253a63 100644
+index 25cbe5b..9986097 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,36 @@
+@@ -44,6 +44,42 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -182,6 +182,12 @@ index 25cbe5b..2253a63 100644
 +extern unsigned short gPortFramedBgCnt[4];
 +extern short gPortFramedAffineSplit[2]; // (BG2, BG3, PORT_FRAME_WRAP: lines before this one mirrored sideways)
 +extern int gPortFramedOy;               // (the GBA screen's top on the wide one; -1: in the middle)
++extern unsigned char gPortFramedDecor;  // (a thin picture frame around gPortFramedDecorRect: x, y, w, h)
++extern short gPortFramedDecorRect[4];
++extern unsigned short gPortFramedDecorCnt; // (... while BG0 is on with this BG0CNT)
++#define PORT_FRAMED_DECOR(x, y, w, h)                                                                                 \
++    (gPortFramedDecorRect[0] = (x), gPortFramedDecorRect[1] = (y), gPortFramedDecorRect[2] = (w),                     \
++     gPortFramedDecorRect[3] = (h), gPortFramedDecorCnt = gBgCntRegs[0], gPortFramedDecor = 1)
 +// (a background's mode: for it while its BGxCNT stays as gBgCntRegs has it now)
 +#define PORT_FRAMED_BG(bg, mode) (gPortFramedBg[bg] = (mode), gPortFramedBgCnt[bg] = gBgCntRegs[bg])
 +#define PORT_FRAMED_OBJ(mode)    (gPortFramedBg[4] = (mode))
@@ -194,7 +200,7 @@ index 25cbe5b..2253a63 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +85,7 @@
+@@ -55,7 +91,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -203,7 +209,7 @@ index 25cbe5b..2253a63 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +163,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +169,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -219,7 +225,7 @@ index 25cbe5b..2253a63 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +183,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +189,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1205,7 +1211,7 @@ index 3a02712..79cb26a 100644
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..8003b88 100644
+index 77c1491..cf8adea 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -2764,6 +2764,9 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
@@ -1228,14 +1234,16 @@ index 77c1491..8003b88 100644
  }
  
  void Task_90_80A8858()
-@@ -4348,6 +4354,11 @@ void sub_80A8C80(void)
+@@ -4348,6 +4354,13 @@ void sub_80A8C80(void)
          bg->flags = 4;
          DrawBackground(bg);
      }
 +#if PLATFORM_3DS
 +    // sa3-3ds: the framed view: the tilted photo is drawn into a 240x160
-+    // picture (its corners past it are not in the game's data): as on the GBA
++    // picture (its corners past it are not in the game's data): as on the
++    // GBA, in a picture frame
 +    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
++    PORT_FRAMED_DECOR(0, 0, 240, 160);
 +#endif
  }
  
