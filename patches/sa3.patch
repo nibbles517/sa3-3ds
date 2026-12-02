@@ -1205,7 +1205,7 @@ index 3a02712..79cb26a 100644
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..7eedcc5 100644
+index 77c1491..8003b88 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -2764,6 +2764,9 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
@@ -1218,6 +1218,28 @@ index 77c1491..7eedcc5 100644
  }
  
  void sub_80A6F34(CreditsRelated12C *strc12C)
+@@ -4084,6 +4087,9 @@ void CreateCredRelatedStrc90(u8 arg0)
+ #endif
+     bg->flags = 4;
+     DrawBackground(bg);
++#if PLATFORM_3DS
++    PORT_FRAMED_BG(0, PORT_FRAME_CLIP); // (sa3-3ds: the framed view: the credits' pictures, as on the GBA)
++#endif
+ }
+ 
+ void Task_90_80A8858()
+@@ -4348,6 +4354,11 @@ void sub_80A8C80(void)
+         bg->flags = 4;
+         DrawBackground(bg);
+     }
++#if PLATFORM_3DS
++    // sa3-3ds: the framed view: the tilted photo is drawn into a 240x160
++    // picture (its corners past it are not in the game's data): as on the GBA
++    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
++#endif
+ }
+ 
+ void Task_48_A_80A8D24(void)
 diff --git a/src/game/sa3/cutscenes/new_game_opening.c b/src/game/sa3/cutscenes/new_game_opening.c
 index 157ba26..9d6829d 100644
 --- a/src/game/sa3/cutscenes/new_game_opening.c
