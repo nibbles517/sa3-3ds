@@ -1459,6 +1459,46 @@ index a4c57dc..2e7290f 100644
      s->x = 120;
      s->y = 14;
      UpdateSpriteAnimation(s);
+diff --git a/src/game/sa3/interactables/breakable_wall.c b/src/game/sa3/interactables/breakable_wall.c
+index e7518cd..39621bd 100644
+--- a/src/game/sa3/interactables/breakable_wall.c
++++ b/src/game/sa3/interactables/breakable_wall.c
+@@ -280,6 +280,11 @@ void sub_8034D0C(Sprite *s, u8 param1)
+     } else {
+         zone = (gStageData.zone != ZONE_7) ? gStageData.zone : ZONE_1;
+     }
++#if PLATFORM_3DS
++    if (zone >= 6) {
++        zone = ZONE_1; // (sa3-3ds: the tables have Zones 1-6; a wall in the extra zone read past them)
++    }
++#endif
+ 
+     s->tiles = VramMalloc(arr[zone][param1][2]);
+     s->anim = arr[zone][param1][0];
+@@ -399,6 +404,11 @@ NONMATCH("asm/non_matching/game/interactables/breakable_wall__CreateBreakableWal
+     } else {
+         zone = (gStageData.zone != ZONE_7) ? gStageData.zone : ZONE_1;
+     }
++#if PLATFORM_3DS
++    if (zone >= 6) {
++        zone = ZONE_1; // (sa3-3ds: the tables have Zones 1-6; a wall in the extra zone read past them)
++    }
++#endif
+ 
+     r3 = (param5 & 0x1);
+     if (!r3) {
+@@ -479,6 +489,11 @@ void sub_80351A8(Sprite *s, u8 param1, u8 param2)
+     } else {
+         zone = (gStageData.zone != ZONE_7) ? gStageData.zone : ZONE_1;
+     }
++#if PLATFORM_3DS
++    if (zone >= 6) {
++        zone = ZONE_1; // (sa3-3ds: the tables have Zones 1-6; a wall in the extra zone read past them)
++    }
++#endif
+ 
+     s->anim = arr[zone][param1 * 2 + param2][0];
+     s->variant = arr[zone][param1 * 2 + param2][1];
 diff --git a/src/game/sa3/interactables/maze.c b/src/game/sa3/interactables/maze.c
 index 3364adf..47dc251 100644
 --- a/src/game/sa3/interactables/maze.c
@@ -2071,7 +2111,7 @@ index be31742..f586792 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..faa87e5 100644
+index ebcd6e1..d7c6115 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -2229,7 +2269,29 @@ index ebcd6e1..faa87e5 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1118,6 +1171,29 @@ void sub_8050440(void)
+@@ -1114,10 +1167,51 @@ void sub_8050440(void)
+     gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
+     gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
+     DrawBackground(&gStageBackgroundsRam[0]);
++#if PLATFORM_3DS
++    // sa3-3ds: the wide view: the Chao Playground's panel (a 256-wide map)
++    // as a wide map (screen block 48: 512x512 in rows of 64), empty past it,
++    // so it shows once; centered (sub_80512F4, stage_ui.c)
++    if (gPortWideView) {
++        u16 *dst = (u16 *)BG_SCREEN_ADDR(48);
++        const u16 *src = (const u16 *)bg0->layout;
++        s32 w = bg0->xTiles, h = bg0->yTiles, x, y;
++
++        CpuFill16(0, dst, 64 * 64 * sizeof(u16));
++        for (y = 0; y < h && y < 64; y++) {
++            for (x = 0; x < w && x < 64; x++) {
++                dst[y * 64 + x] = src[y * w + x];
++            }
++        }
++        gBgCntRegs[0] = (48 << 8) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
++    }
++#endif
+ 
      gStageData.unk10 |= 0x100;
  }
  
@@ -2259,7 +2321,7 @@ index ebcd6e1..faa87e5 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1207,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1225,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -2267,7 +2329,7 @@ index ebcd6e1..faa87e5 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1223,7 @@ void sub_8050518(void)
+@@ -1146,6 +1241,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -2275,7 +2337,7 @@ index ebcd6e1..faa87e5 100644
  }
  
  void sub_8050570(void)
-@@ -1749,6 +1827,32 @@ void sub_805129C(void)
+@@ -1749,6 +1845,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -2308,7 +2370,14 @@ index ebcd6e1..faa87e5 100644
  }
  
  void sub_80512AC(void)
-@@ -1776,6 +1880,71 @@ void sub_80512F4(void)
+@@ -1770,12 +1892,77 @@ void sub_80512D8(void)
+ 
+ void sub_80512F4(void)
+ {
+-    gBgScrollRegs[0][0] = 0;
++    gBgScrollRegs[0][0] = -((DISPLAY_WIDTH - 240) / 2); // (sa3-3ds: 0 but in the wide view)
+     gBgScrollRegs[0][1] = -0x10;
+     gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
  }
  
@@ -2380,7 +2449,7 @@ index ebcd6e1..faa87e5 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +1957,7 @@ void sub_805130C(void)
+@@ -1788,6 +1975,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -2388,7 +2457,7 @@ index ebcd6e1..faa87e5 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +1972,7 @@ void sub_8051344(void)
+@@ -1802,6 +1990,7 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -2396,7 +2465,7 @@ index ebcd6e1..faa87e5 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +1985,7 @@ void sub_805137C(void)
+@@ -1814,6 +2003,7 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -2404,7 +2473,7 @@ index ebcd6e1..faa87e5 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2000,28 @@ void sub_80513B4(void)
+@@ -1828,24 +2018,28 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -2732,6 +2801,37 @@ index 314b5e5..982f0df 100644
 +            cheese->unk54->unk54 = 0;
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
+     }
+diff --git a/src/game/sa3/stage/stage_ui.c b/src/game/sa3/stage/stage_ui.c
+index 010379a..f7429f1 100644
+--- a/src/game/sa3/stage/stage_ui.c
++++ b/src/game/sa3/stage/stage_ui.c
+@@ -326,7 +326,7 @@ Task *sub_80215A0(void)
+         s->palId = 0;
+         s->hitboxes[0].index = -1;
+         s->frameFlags = 0;
+-        s->x = 160;
++        s->x = 160 + (DISPLAY_WIDTH - 240) / 2; // (sa3-3ds: with the Chao Playground's panel, centered: camera.c)
+         s->y = 40;
+         UpdateSpriteAnimation(s);
+ 
+@@ -342,7 +342,7 @@ Task *sub_80215A0(void)
+         s->palId = 0;
+         s->hitboxes[0].index = -1;
+         s->frameFlags = 0;
+-        s->x = 180;
++        s->x = 180 + (DISPLAY_WIDTH - 240) / 2;
+         s->y = 58;
+         UpdateSpriteAnimation(s);
+ 
+@@ -358,7 +358,7 @@ Task *sub_80215A0(void)
+         s->palId = 0;
+         s->hitboxes[0].index = -1;
+         s->frameFlags = 0;
+-        s->x = 208;
++        s->x = 208 + (DISPLAY_WIDTH - 240) / 2;
+         s->y = 58;
+         UpdateSpriteAnimation(s);
      }
 diff --git a/src/game/shared/rings_manager.c b/src/game/shared/rings_manager.c
 index e48ea24..6fbbe45 100644

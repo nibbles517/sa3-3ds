@@ -8,9 +8,9 @@
 // screens), and a stage picks its own when it starts (game_over.c,
 // sub_80026BC), before it creates anything that places itself by the size.
 //
-// The wide view: in each zone's hub, all acts, the hub with the zone warps,
-// the enemies bonus game and the bosses of Zones 2-5 (other bosses, the capsule bonus
-// game, Special Stages, menus and cutscenes stay at the GBA's size).
+// The wide view: in every single-player area of a stage (hubs, acts, bosses,
+// bonus games, the Chao Playground, the final zones); multiplayer stays at
+// the GBA's size.
 // Toggled with X (port/3ds/main.c): from the next area on.
 
 #include "global.h"
@@ -37,30 +37,12 @@ static void SetView(bool8 wide)
 
 void Port_ResetView(void) { SetView(FALSE); }
 
-static bool8 WideArea(int zone, int act, int gameMode)
+static bool8 WideArea(int zone, int act, int gameMode) // (zone, act: every one is wide now)
 {
     if (GAME_MODE_IS_MULTI_PLAYER(gameMode)) {
         return FALSE;
     }
-    if (zone == ZONE_1 && act == 1) {
-        return TRUE; // (the hub with the zone warps)
-    }
-    if (zone > ZONE_7) {
-        return FALSE;
-    }
-    switch (act) {
-        case ACT_HUB:
-        case ACT_1:
-        case ACT_2:
-        case ACT_3:
-        case ACT_BONUS_ENEMIES:
-        case ACT_BONUS_CAPSULE:
-            return TRUE;
-        case ACT_BOSS:
-            return zone <= ZONE_6; // (Zone 7's boss, the final ones and the extra one stay GBA-sized)
-        default:
-            return FALSE;
-    }
+    return TRUE;
 }
 
 void Port_ChooseStageView(int zone, int act, int gameMode)
