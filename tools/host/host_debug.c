@@ -159,6 +159,8 @@ void HostDebug_PrintRegs(void)
 {
     int b;
     printf("dispcnt %04X wide %d framed %d oy %d\n", gDispCnt, gPortWideView, gPortFramedView, gPortFramedOy);
+    printf("player %d,%d cam %d,%d unk6A %d level %d\n", I(gPlayers[gStageData.playerIndex].qWorldX),
+           I(gPlayers[gStageData.playerIndex].qWorldY), gCamera.x, gCamera.y, gCamera.unk6A, gStageData.currentLevel);
     for (b = 0; b < 4; b++) {
         printf("bg%d cnt %04X scroll %d,%d framed mode %02X for cnt %04X\n", b, gBgCntRegs[b], gBgScrollRegs[b][0],
                gBgScrollRegs[b][1], gPortFramedBg[b], gPortFramedBgCnt[b]);

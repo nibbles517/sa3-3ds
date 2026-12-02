@@ -2858,10 +2858,33 @@ index b47e73d..a76116c 100644
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
      gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5..982f0df 100644
+index 314b5e5..9186af1 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
-@@ -12895,6 +12895,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
+@@ -9484,8 +9484,11 @@ void sub_800FABC(Player *p)
+             var_r0 = gCamera.x + 8;
+             goto block_15;
+         }
+-        if ((s32)temp_r0_2 > 0xE8) {
+-            var_r0 = gCamera.x + 0xE8;
++        // (sa3-3ds: the screen's right and bottom edges, not the GBA's: in the
++        // wide view Super Sonic was put back at x 232 past it, and past line
++        // 160 at the wide screen's bottom, where he stayed)
++        if ((s32)temp_r0_2 > DISPLAY_WIDTH - 8) {
++            var_r0 = gCamera.x + DISPLAY_WIDTH - 8;
+         block_15:
+             p->qWorldX = var_r0 << 8;
+         }
+@@ -9494,7 +9497,7 @@ void sub_800FABC(Player *p)
+             p->qWorldY = Q(gCamera.y + 8);
+             return;
+         }
+-        if ((s32)temp_r0_3 > 0xA0) {
++        if ((s32)temp_r0_3 > DISPLAY_HEIGHT) {
+             p->qWorldY = Q(gCamera.y + DISPLAY_HEIGHT);
+         }
+     }
+@@ -12895,6 +12898,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
      if (!(p->charFlags.character == CREAM || p->charFlags.character == TAILS)) {
          return;
      }
@@ -2877,7 +2900,7 @@ index 314b5e5..982f0df 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -14011,6 +14020,26 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14023,26 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -2904,7 +2927,7 @@ index 314b5e5..982f0df 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14049,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14052,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -2913,7 +2936,7 @@ index 314b5e5..982f0df 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22442,22 @@ void Task_801FCD8()
+@@ -22411,12 +22445,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -2938,7 +2961,7 @@ index 314b5e5..982f0df 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22538,22 @@ void Task_801FED0()
+@@ -22497,12 +22541,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -2963,7 +2986,7 @@ index 314b5e5..982f0df 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22620,22 @@ void Task_8020038(void)
+@@ -22569,12 +22623,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
