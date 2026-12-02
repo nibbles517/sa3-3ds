@@ -277,7 +277,7 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..8c95415 100644
+index 8e7aa2c..21f5833 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -35,6 +35,22 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -303,7 +303,7 @@ index 8e7aa2c..8c95415 100644
      struct MapHeader *mapHeader = (struct MapHeader *)gTilemapsRef[background->tilemapId];
      const u16 *pal;
      const u8 *tiles;
-@@ -75,6 +91,21 @@ void DrawBackground(Background *background)
+@@ -75,6 +91,46 @@ void DrawBackground(Background *background)
          background->mapHeight = mapHeader->mapHeight;
      }
  
@@ -322,10 +322,35 @@ index 8e7aa2c..8c95415 100644
 +    }
 +#endif
 +
++#if PLATFORM_3DS
++    // sa3-3ds: the framed view (port/core/view.c): a background drawn over
++    // the whole of its map (a pattern meant to scroll: most menus'; gDispCnt's
++    // mode, when it's set before, tells an affine one) is
++    // carried on past the GBA screen's edges as its map has it; a screen may
++    // choose otherwise after drawing it (PORT_FRAMED_BG)
++    if (gPortFramedView && !(background->flags & BACKGROUND_FLAG_IS_LEVEL_MAP)) {
++        s32 b;
++        for (b = 0; b < 4; b++) {
++            u16 cnt = gBgCntRegs[b];
++            if (BG_SCREEN_ADDR((cnt >> 8) & 0x1F) == background->layoutVram) {
++                s32 size = (cnt >> 14) & 3, mode = gDispCnt & 7;
++                bool32 affine = (mode == 1 && b == 2) || (mode == 2 && b >= 2);
++                s32 w = affine ? (16 << size) : (size & 1) ? 64 : 32;
++                s32 h = affine ? (16 << size) : (size & 2) ? 64 : 32;
++                // (an affine one: if it repeats, BGCNT_WRAP)
++                if (background->targetTilesX >= w && background->targetTilesY >= h && (!affine || (cnt & BGCNT_WRAP))) {
++                    PORT_FRAMED_BG(b, PORT_FRAME_WRAP);
++                }
++                break;
++            }
++        }
++    }
++#endif
++
      ADD_TO_BACKGROUNDS_QUEUE(background);
  }
  
-@@ -135,7 +166,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -135,7 +191,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
              bytesPerTileIndex = 1;
          } else {
              // _08002BD8
@@ -334,7 +359,7 @@ index 8e7aa2c..8c95415 100644
              if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
                  if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
                      sp0C = 64;
-@@ -151,7 +182,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -151,7 +207,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
              affine = (gBgCntRegs[bgId] >> 14);
              if ((affine == 1) || (affine == 3)) {
                  // HACK: fixes the course select map
@@ -347,7 +372,7 @@ index 8e7aa2c..8c95415 100644
                  sp0C = 64;
  #endif
                  sp04 = 0x800;
-@@ -238,7 +273,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -238,7 +298,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
                      } else {
  // _08002DD4
  // HACK: with this block enabled, the map is unreadable off the screen
@@ -357,7 +382,7 @@ index 8e7aa2c..8c95415 100644
                          if ((affine & 1) && (bytesPerTileIndex == 2) && ((32 - bg->unk22) > 0)
                              && ((bg->targetTilesX + bg->unk22 - 32) > 0)) {
                              s32 vR2;
-@@ -936,6 +972,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -936,6 +997,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -598,7 +623,7 @@ index 8e7aa2c..8c95415 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1426,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1451,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -606,7 +631,7 @@ index 8e7aa2c..8c95415 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1457,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1482,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -687,7 +712,7 @@ index 8e7aa2c..8c95415 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1617,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1642,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -1138,6 +1163,20 @@ index 3a02712..79cb26a 100644
  
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
+diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
+index 77c1491..7eedcc5 100644
+--- a/src/game/sa3/cutscenes/credits_related.c
++++ b/src/game/sa3/cutscenes/credits_related.c
+@@ -2764,6 +2764,9 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
+         bg->flags = 0;
+         DrawBackground(bg);
+     }
++#if PLATFORM_3DS
++    PORT_FRAMED_BG(0, PORT_FRAME_WRAP); // (sa3-3ds: the framed view: the sky carried on)
++#endif
+ }
+ 
+ void sub_80A6F34(CreditsRelated12C *strc12C)
 diff --git a/src/game/sa3/cutscenes/new_game_opening.c b/src/game/sa3/cutscenes/new_game_opening.c
 index 157ba26..9d6829d 100644
 --- a/src/game/sa3/cutscenes/new_game_opening.c

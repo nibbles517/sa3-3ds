@@ -18,6 +18,7 @@
 //   <frame> bossclear          the scene after a boss (as its goal ring starts it)
 //   <frame> entities <level>   list a level's (zone * 10 + act) interactables
 //   <frame> move <x> <y>       put player 1 at a world position
+//   <frame> regs               print the display registers and the framed view's modes
 //   <frame> oam                print the visible OAM entries
 //   <frame> wide <0|1>         the wide view wanted (as X): from the next area on
 //   <frame> quit
@@ -33,7 +34,7 @@
 
 const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
@@ -43,6 +44,7 @@ void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
 void HostDebug_MovePlayer(int x, int y);
 void HostDebug_PrintOam(void);
+void HostDebug_PrintRegs(void);
 struct Cmd {
     uint32_t frame;
     int type;
@@ -113,6 +115,8 @@ static void LoadScript(const char *path)
             c->type = CMD_QUIT;
         } else if (strcmp(what, "oam") == 0) {
             c->type = CMD_OAM;
+        } else if (strcmp(what, "regs") == 0) {
+            c->type = CMD_REGS;
         } else if (strcmp(what, "wide") == 0) {
             c->type = CMD_WIDE;
             c->frames = (uint32_t)atoi(arg);
@@ -211,6 +215,9 @@ void Backend_EndFrame(void)
         case CMD_DUMP:
             snprintf(sDumpName, sizeof(sDumpName), "%s", c->name);
             Port_RequestDump();
+            break;
+        case CMD_REGS:
+            HostDebug_PrintRegs();
             break;
         case CMD_OAM:
             HostDebug_PrintOam();

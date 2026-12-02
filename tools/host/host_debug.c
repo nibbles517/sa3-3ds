@@ -143,6 +143,17 @@ void HostDebug_MovePlayer(int x, int y)
 }
 
 // The visible OAM entries (and their whole y for the wide view: sprite.c)
+// The display registers and the framed view's modes (port/core/view.c)
+void HostDebug_PrintRegs(void)
+{
+    int b;
+    printf("dispcnt %04X wide %d framed %d oy %d\n", gDispCnt, gPortWideView, gPortFramedView, gPortFramedOy);
+    for (b = 0; b < 4; b++) {
+        printf("bg%d cnt %04X scroll %d,%d framed mode %02X for cnt %04X\n", b, gBgCntRegs[b], gBgScrollRegs[b][0],
+               gBgScrollRegs[b][1], gPortFramedBg[b], gPortFramedBgCnt[b]);
+    }
+}
+
 void HostDebug_PrintOam(void)
 {
     extern s16 gPortOamY[128];
