@@ -43,6 +43,17 @@ void HostDebug_StartWarpHub(int zone)
     sub_8003D04((u8)zone);
 }
 
+// The opening shown when a new save is made (new_game_opening.c)
+extern void CreateNewGamesaveOpening(void);
+void HostDebug_StartNewGameOpening(void) // (from a menu: not in a stage)
+{
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    CreateNewGamesaveOpening();
+}
+
 // What a boss act's goal ring does (goal_ring_impl.c): the boss clear scene
 extern void sub_8053128(s16 character1, s16 character2);
 void HostDebug_StartBossClear(void)

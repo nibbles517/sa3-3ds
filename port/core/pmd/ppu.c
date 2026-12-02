@@ -1540,7 +1540,7 @@ static int FramedTextBg(int b, int line)
 static void FramedAffineClip(int b, int line)
 {
     uint16_t *out = sBg[b];
-    if (FramedMode(b) == PORT_FRAME_WRAP) {
+    if ((FramedMode(b) & 15) == PORT_FRAME_WRAP) { // (affine: the sideways mode only)
         if (line < gPortFramedAffineSplit[b - 2]) { // (mirrored sideways)
             int l = sOx, r = sOx + GBA_W;
             for (int x = 0; x < l; x++) out[x] = out[l + (l - 1 - x)];

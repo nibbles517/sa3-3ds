@@ -15,6 +15,7 @@
 //   <frame> ending <0|1>       the cutscene before the credits (1: true ending)
 //   <frame> warphub <zone>     to Route 99 (the zone warps' hub) from zone 0-6, as
 //                              a zone's warp to it does (needs a stage running)
+//   <frame> newgame            the opening shown when a new save is made
 //   <frame> bossclear          the scene after a boss (as its goal ring starts it)
 //   <frame> entities <level>   list a level's (zone * 10 + act) interactables
 //   <frame> move <x> <y>       put player 1 at a world position
@@ -34,11 +35,12 @@
 
 const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
 void HostDebug_StartBossClear(void);
+void HostDebug_StartNewGameOpening(void);
 void HostDebug_StartWarpHub(int zone);
 void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
@@ -135,6 +137,8 @@ static void LoadScript(const char *path)
         } else if (strcmp(what, "warphub") == 0) {
             c->type = CMD_WARPHUB;
             c->frames = (uint32_t)atoi(arg);
+        } else if (strcmp(what, "newgame") == 0) {
+            c->type = CMD_NEWGAME;
         } else if (strcmp(what, "bossclear") == 0) {
             c->type = CMD_BOSSCLEAR;
         } else if (strcmp(what, "spstage") == 0) {
@@ -241,6 +245,9 @@ void Backend_EndFrame(void)
             break;
         case CMD_WARPHUB:
             HostDebug_StartWarpHub((int)c->frames);
+            break;
+        case CMD_NEWGAME:
+            HostDebug_StartNewGameOpening();
             break;
         case CMD_BOSSCLEAR:
             HostDebug_StartBossClear();
