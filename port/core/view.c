@@ -13,6 +13,8 @@
 // the GBA's size.
 // Toggled with X (port/3ds/main.c): from the next area on.
 
+#include <string.h>
+
 #include "global.h"
 #include "constants/zones.h"
 #include "game/game.h"
@@ -20,6 +22,14 @@
 
 int gPortDisplayWidth = 240, gPortDisplayHeight = 160;
 unsigned char gPortWideView;
+// The framed view: wherever the game keeps the GBA's size (menus, cutscenes,
+// Special Stages...) while the wide view is wanted, its picture is drawn in
+// the middle of the wide screen with its backgrounds, sprites and windows
+// carried on past the GBA screen's edges (ppu_frame.c, pmd/ppu.c); the game
+// itself still has the GBA's size. Not in multiplayer stages (their level
+// maps are drawn only as far as the GBA screen).
+unsigned char gPortFramedView = 1;
+int gPortFramedOy = -1;
 // Where a scene laid out for the GBA's screen is drawn in the wide view
 // (centered: Port_ChooseCenteredSceneView), added to sprites' positions by
 // DisplaySprite (sprite.c). 0 in every other view.
@@ -30,6 +40,10 @@ static bool8 sWideWanted = TRUE;
 static void SetView(bool8 wide)
 {
     gPortWideView = wide;
+    gPortFramedView = !wide && sWideWanted;
+    memset(gPortFramedBg, PORT_FRAME_CLIP, sizeof(gPortFramedBg));
+    gPortFramedAffineSplit[0] = gPortFramedAffineSplit[1] = 0;
+    gPortFramedOy = -1;
     gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
     gPortSceneOffsetX = gPortSceneOffsetY = 0;
@@ -48,6 +62,9 @@ static bool8 WideArea(int zone, int act, int gameMode) // (zone, act: every one 
 void Port_ChooseStageView(int zone, int act, int gameMode)
 {
     SetView(sWideWanted && WideArea(zone, act, gameMode));
+    if (GAME_MODE_IS_MULTI_PLAYER(gameMode)) {
+        gPortFramedView = FALSE;
+    }
 }
 
 // A scene that keeps the GBA's layout, centered in the wide view (the boss
@@ -68,4 +85,4 @@ bool Port_ToggleWideView(void)
 }
 
 bool Port_WideViewWanted(void) { return sWideWanted; }
-bool Port_WideViewOn(void) { return gPortWideView != 0; }
+bool Port_WideViewOn(void) { return gPortWideView != 0 || gPortFramedView != 0; }

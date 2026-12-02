@@ -43,6 +43,16 @@
 
 #define W SCREEN_W_MAX // buffer size; the line drawn is sW pixels
 static int sW = GBA_W, sOx = 0, sWide = 0;
+// sa3-3ds: the framed view (Ppu_SetFramedView): a GBA-sized picture drawn in
+// the middle of the wide screen, sOy lines down (the game's line = the
+// screen's - sOy), its layers carried on past the GBA screen's edges
+static int sOy = 0, sFramed = 0;
+// ... and how each background (and, [4], the sprites) shows past the GBA
+// screen's edges there: port_view.h, PORT_FRAME_*
+uint8_t gPortFramedBg[5];
+uint16_t gPortFramedBgCnt[4]; // (... for the background while its BGxCNT is this: port_view.h)
+int16_t gPortFramedAffineSplit[2];
+
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
 static int sViewW = 256, sViewH = 192, sViewOx = 8;
 // Pixels per group (below): 8 (1 << 3), or 16 for lines over 256 pixels
@@ -94,6 +104,18 @@ void Ppu_SetView(int wide)
     // (OAM x 0-511: at and past this, left of the screen; sa3-3ds: the game's
     // sprites reach the wide screen's right edge)
     sObjXWrap = PMD_WIDE_HACKS ? (sW > 320 ? 344 : sW > 256 ? 320 : 256) : (sW > 256 ? sW : 256);
+    sOy = 0;
+    sFramed = 0;
+}
+
+// sa3-3ds: the framed view, after Ppu_SetView(1) (SCREEN_W x SCREEN_H: the
+// wide screen): GBA screen (0,0) at screen (ox, oy); sprites' x as the GBA's
+void Ppu_SetFramedView(int ox, int oy)
+{
+    sViewOx = sOx = ox;
+    sOy = oy;
+    sFramed = 1;
+    sObjXWrap = 256;
 }
 #define TRANSPARENT 0x8000u
 
@@ -182,6 +204,9 @@ void Ppu_BeginFrame(void)
         sAffLatchY[i] = R32(0x2C + i * 0x10);
         sAffX[i] = Sext28(sAffLatchX[i]);
         sAffY[i] = Sext28(sAffLatchY[i]);
+        // (sa3-3ds: the framed view's lines above the GBA screen's first)
+        sAffX[i] -= sOy * (int16_t)R16(0x22 + i * 0x10);
+        sAffY[i] -= sOy * (int16_t)R16(0x26 + i * 0x10);
     }
 }
 
@@ -216,7 +241,7 @@ static void RenderTextBgMosaic(int bg, int line, uint16_t *out)
     uint16_t m = R16(0x4C);
     int mosaicH = (m & 0xF) + 1;
     int mv = ((m >> 4) & 0xF) + 1;
-    int y = line - line % mv;
+    int y = line - (((line % mv) + mv) % mv);
     y = (y + vofs) & (heightPx - 1);
 
     int tileRow = y >> 3, inY = y & 7;
@@ -799,7 +824,7 @@ static void RenderMode3(int line, uint16_t *out)
 {
     for (int x = 0; x < sW; x++) {
         int gx = x - sOx;
-        if (gx < 0 || gx >= GBA_W || line >= GBA_H) { out[x] = TRANSPARENT; continue; }
+        if (gx < 0 || gx >= GBA_W || line < 0 || line >= GBA_H) { out[x] = TRANSPARENT; continue; }
         unsigned a = (line * GBA_W + gx) * 2;
         out[x] = (uint16_t)((gPortVram[a] | (gPortVram[a + 1] << 8)) & 0x7FFF);
     }
@@ -889,7 +914,7 @@ static void RenderObjects(int line, uint16_t dispcnt)
             gPpuStat[PPU_ST_OBJ_AFFINE_ROWS]++;
         int ly = line;
         int objMosaic = (a0 >> 12) & 1;
-        if (objMosaic) ly -= ly % mosV;
+        if (objMosaic) ly -= ((ly % mosV) + mosV) % mosV;
         int row = ly - y;
         if (row < 0)
             continue;
@@ -1134,6 +1159,19 @@ static inline int WinBottom(int hi)
     return (sWide && hi == GBA_H) ? sViewH : hi;
 }
 
+// Whether a window's lines (WINxV: v) take in the line. sa3-3ds: in the
+// framed view, in the screen's lines: a window from the GBA screen's top
+// (bottom) reaches the wide screen's top (bottom).
+static int WinLine(int line, uint16_t v)
+{
+    int lo = v >> 8, hi = v & 0xFF;
+    if (!sOy)
+        return InWindowRange(line, lo, WinBottom(hi), sVLimit);
+    lo = (lo == 0) ? 0 : (lo >= GBA_H) ? sViewH : lo + sOy;
+    hi = (hi == 0) ? 0 : (hi >= GBA_H) ? sViewH : hi + sOy;
+    return InWindowRange(line + sOy, lo, hi, sViewH);
+}
+
 // The window mask of a line: per pixel (wm), bits 0-3 BG0-3, bit 4 OBJ,
 // bit 5 colour effects. Returns the bits set everywhere on the line (the AND
 // of every value the mask can hold), for which the per-pixel test can be
@@ -1161,9 +1199,9 @@ static unsigned WindowMask(int line, uint16_t dispcnt, uint8_t *wm, uint8_t *win
         }
         if (win1) {
             uint16_t h = R16(0x42), v = R16(0x46);
-            if (InWindowRange(line, v >> 8, WinBottom(v & 0xFF), sVLimit)) {
-                const struct PortWinX *e = &gPortWin1X[line];
-                if (sWide && e->valid && e->reg == h)
+            if (WinLine(line, v)) {
+                const struct PortWinX *e = &gPortWin1X[line < 0 ? 0 : line];
+                if (sWide && !sOy && e->valid && e->reg == h)
                     FillSpanScreen(wm, e->lo, e->hi, (winin >> 8) & 0x3F);
                 else
                     FillSpan(wm, h >> 8, h & 0xFF, (winin >> 8) & 0x3F);
@@ -1171,7 +1209,7 @@ static unsigned WindowMask(int line, uint16_t dispcnt, uint8_t *wm, uint8_t *win
         }
         if (win0) { // window 0 has priority over window 1
             uint16_t h = R16(0x40), v = R16(0x44);
-            if (InWindowRange(line, v >> 8, WinBottom(v & 0xFF), sVLimit))
+            if (WinLine(line, v))
                 FillSpan(wm, h >> 8, h & 0xFF, winin & 0x3F);
         }
     }
@@ -1427,6 +1465,113 @@ static void Compose(int line, uint16_t *dst, const int bgOn[4], const int bgPrio
     }
 }
 
+// The mode a background (or the sprites, 4) has now
+static int FramedMode(int b)
+{
+    if (b < 4 && R16(0x08 + b * 2) != gPortFramedBgCnt[b])
+        return PORT_FRAME_CLIP;
+    return gPortFramedBg[b];
+}
+
+// sa3-3ds: the framed view: a text background's line (game line `line`) as
+// its modes have it past the GBA screen's edges (PORT_FRAME_*: low 4 bits
+// sideways, high 4 bits up and down, 0 there: as sideways). Returns whether
+// it has an opaque pixel; the line is in sBg[b] (sBgSrc[b]).
+static int FramedTextBg(int b, int line)
+{
+    int mode = FramedMode(b);
+    int hm = mode & 15, vm = mode >> 4;
+    int gy = line;
+    uint16_t *out = sBg[b];
+    if (vm == 0)
+        vm = hm;
+    if (line < 0 || line >= GBA_H) {
+        switch (vm) {
+        case PORT_FRAME_CLIP:
+            sBgSrc[b] = sBg[b];
+            sBgMask[b] = sBgFull[b] = 0;
+            return 0;
+        case PORT_FRAME_CLAMP: gy = line < 0 ? 0 : GBA_H - 1; break;
+        case PORT_FRAME_MIRROR: gy = line < 0 ? -1 - line : 2 * GBA_H - 1 - line; break;
+        case PORT_FRAME_REPEAT: gy = ((line % GBA_H) + GBA_H) % GBA_H; break;
+        default: break; // (PORT_FRAME_WRAP: the map's)
+        }
+    }
+    if (hm == PORT_FRAME_WRAP) {
+        sLastSrc = sBg[b];
+        sWantPtr = 1;
+        int any = RenderTextBg(b, gy, sBg[b]);
+        sWantPtr = 0;
+        sBgSrc[b] = sLastSrc;
+        sBgMask[b] = any ? sLastMask : 0;
+        sBgFull[b] = any ? sLastFull : 0;
+        return any;
+    }
+    sWantPtr = 0;
+    int any = RenderTextBg(b, gy, out);
+    int l = sOx, r = sOx + GBA_W; // (the GBA screen's columns)
+    switch (hm) {
+    case PORT_FRAME_CLAMP:
+        for (int x = 0; x < l; x++) out[x] = out[l];
+        for (int x = r; x < sW; x++) out[x] = out[r - 1];
+        break;
+    case PORT_FRAME_MIRROR:
+        for (int x = 0; x < l; x++) out[x] = out[l + (l - 1 - x)];
+        for (int x = r; x < sW; x++) out[x] = out[r - 1 - (x - r)];
+        break;
+    case PORT_FRAME_REPEAT:
+        for (int x = 0; x < l; x++) out[x] = out[l + ((x - l) % GBA_W + GBA_W) % GBA_W];
+        for (int x = r; x < sW; x++) out[x] = out[l + (x - l) % GBA_W];
+        break;
+    default: // PORT_FRAME_CLIP
+        for (int x = 0; x < l; x++) out[x] = TRANSPARENT;
+        for (int x = r; x < sW; x++) out[x] = TRANSPARENT;
+        break;
+    }
+    any = 0;
+    for (int x = 0; x < sW && !any; x++) any = !(out[x] & TRANSPARENT);
+    sBgSrc[b] = out;
+    sBgMask[b] = any ? ALL_GROUPS : 0;
+    sBgFull[b] = 0;
+    return any;
+}
+
+// ... an affine one: carried on (PORT_FRAME_WRAP) or not shown past them
+static void FramedAffineClip(int b, int line)
+{
+    uint16_t *out = sBg[b];
+    if (FramedMode(b) == PORT_FRAME_WRAP) {
+        if (line < gPortFramedAffineSplit[b - 2]) { // (mirrored sideways)
+            int l = sOx, r = sOx + GBA_W;
+            for (int x = 0; x < l; x++) out[x] = out[l + (l - 1 - x)];
+            for (int x = r; x < sW; x++) out[x] = out[r - 1 - (x - r)];
+        }
+        return;
+    }
+    if (line < 0 || line >= GBA_H) {
+        for (int x = 0; x < sW; x++) out[x] = TRANSPARENT;
+        return;
+    }
+    for (int x = 0; x < sOx; x++) out[x] = TRANSPARENT;
+    for (int x = sOx + GBA_W; x < sW; x++) out[x] = TRANSPARENT;
+}
+
+// ... the sprites: not shown past them (unless PORT_FRAME_WRAP)
+static void FramedObjClip(int line)
+{
+    if (gPortFramedBg[4] == PORT_FRAME_WRAP || !sObjAny)
+        return;
+    if (line < 0 || line >= GBA_H) {
+        for (int x = sObjMinX; x <= sObjMaxX; x++) { sObj.color[x] = TRANSPARENT; sObj.prio[x] = 4; sObj.semi[x] = 0; sObj.win[x] = 0; }
+        return;
+    }
+    for (int x = sObjMinX; x <= sObjMaxX; x++) {
+        if (x >= sOx && x < sOx + GBA_W)
+            continue;
+        sObj.color[x] = TRANSPARENT; sObj.prio[x] = 4; sObj.semi[x] = 0; sObj.win[x] = 0;
+    }
+}
+
 void Ppu_RenderLine(int line, uint16_t *dst)
 {
     uint16_t dispcnt = R16(0x00);
@@ -1452,6 +1597,10 @@ void Ppu_RenderLine(int line, uint16_t *dst)
         for (int b = 0; b < 4; b++)
             if (dispcnt & (0x100 << b)) {
                 bgOn[b] = 1;
+                if (sFramed) {
+                    sBgAny[b] = FramedTextBg(b, line);
+                    continue;
+                }
                 sLastSrc = sBg[b];
                 sWantPtr = 1;
                 sBgAny[b] = RenderTextBg(b, line, sBg[b]);
@@ -1465,6 +1614,10 @@ void Ppu_RenderLine(int line, uint16_t *dst)
         for (int b = 0; b < 2; b++)
             if (dispcnt & (0x100 << b)) {
                 bgOn[b] = 1;
+                if (sFramed) {
+                    sBgAny[b] = FramedTextBg(b, line);
+                    continue;
+                }
                 sLastSrc = sBg[b];
                 sWantPtr = 1;
                 sBgAny[b] = RenderTextBg(b, line, sBg[b]);
@@ -1473,11 +1626,11 @@ void Ppu_RenderLine(int line, uint16_t *dst)
                 sBgMask[b] = sBgAny[b] ? sLastMask : 0;
                 sBgFull[b] = sBgAny[b] ? sLastFull : 0;
             }
-        if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderAffineBg(2, sBg[2]); sBgSrc[2] = sBg[2]; }
+        if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderAffineBg(2, sBg[2]); if (sFramed) FramedAffineClip(2, line); sBgSrc[2] = sBg[2]; }
         break;
     case 2:
-        if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderAffineBg(2, sBg[2]); sBgSrc[2] = sBg[2]; }
-        if (dispcnt & 0x800) { bgOn[3] = 1; sBgAny[3] = 1; sBgMask[3] = ALL_GROUPS; sBgFull[3] = 0; RenderAffineBg(3, sBg[3]); sBgSrc[3] = sBg[3]; }
+        if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderAffineBg(2, sBg[2]); if (sFramed) FramedAffineClip(2, line); sBgSrc[2] = sBg[2]; }
+        if (dispcnt & 0x800) { bgOn[3] = 1; sBgAny[3] = 1; sBgMask[3] = ALL_GROUPS; sBgFull[3] = 0; RenderAffineBg(3, sBg[3]); if (sFramed) FramedAffineClip(3, line); sBgSrc[3] = sBg[3]; }
         break;
     case 3:
         if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderMode3(line, sBg[2]); sBgSrc[2] = sBg[2]; }
@@ -1488,6 +1641,8 @@ void Ppu_RenderLine(int line, uint16_t *dst)
 
     uint64_t t1 = ticks ? ticks() : 0;
     RenderObjects(line, dispcnt);
+    if (sFramed)
+        FramedObjClip(line);
     sObjDirtyMin = sObjMinX;
     sObjDirtyMax = sObjMaxX;
     uint64_t t2 = ticks ? ticks() : 0;
@@ -1496,6 +1651,19 @@ void Ppu_RenderLine(int line, uint16_t *dst)
     for (int b = 0; b < 4; b++)
         bgPrio[b] = R16(0x08 + b * 2) & 3;
     Compose(line, dst, bgOn, bgPrio, dispcnt);
+    if (sFramed) {
+        // (nothing of the screen shown past the GBA screen's edges: black there)
+        int k = 0;
+        while (k < 5 && FramedMode(k) == PORT_FRAME_CLIP) k++;
+        if (k == 5) {
+            if (line < 0 || line >= GBA_H) {
+                memset(dst, 0, sW * sizeof(uint16_t));
+            } else {
+                memset(dst, 0, sOx * sizeof(uint16_t));
+                memset(dst + sOx + GBA_W, 0, (sW - sOx - GBA_W) * sizeof(uint16_t));
+            }
+        }
+    }
     if (ticks) {
         uint64_t t3 = ticks();
         gPpuProf[0] += t1 - t0;

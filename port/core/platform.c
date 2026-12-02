@@ -38,8 +38,9 @@ int Port_LevelTime(void)
     return gStageData.taskEntitiesManager != NULL ? (int)gStageData.levelTimer : -1;
 }
 
-int Port_DisplayWidth(void) { return DISPLAY_WIDTH; }
-int Port_DisplayHeight(void) { return DISPLAY_HEIGHT; }
+// The picture's size: the game's screen, or the wide screen in the framed view (view.c)
+int Port_DisplayWidth(void) { return (gPortFramedView && !gPortWideView) ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH; }
+int Port_DisplayHeight(void) { return (gPortFramedView && !gPortWideView) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT; }
 uint32_t Port_FrameCount(void) { return sFrameCount; }
 
 void DoSoftReset(void) { }
@@ -182,7 +183,7 @@ void VBlankIntrWait(void)
         Ppu_DrawFramePmd(sFrame);
         REG_VCOUNT = DISPLAY_HEIGHT + 1; // in VBlank
         sStep = STEP_PRESENT;
-        Backend_Present(sFrame, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        Backend_Present(sFrame, Port_DisplayWidth(), Port_DisplayHeight());
     } else {
         Backend_Mark(MARK_GAME);
         Ppu_RunFrameUndrawn();

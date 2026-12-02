@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..854f7b5 100644
+index 25cbe5b..2253a63 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,20 @@
+@@ -44,6 +44,36 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -169,6 +169,22 @@ index 25cbe5b..854f7b5 100644
 +// level maps 512 pixels wide, in VRAM past the GBA's). DISPLAY_*_MAX: buffers.
 +extern int gPortDisplayWidth, gPortDisplayHeight;
 +extern unsigned char gPortWideView;
++extern unsigned char gPortFramedView; // (a GBA-sized screen drawn in the middle of the wide one: view.c)
++// ... how its backgrounds (0-3) and sprites (4) show past the GBA screen's
++// edges there (port/core/pmd/port_view.h): set by a screen as it starts
++extern unsigned char gPortFramedBg[5];
++#define PORT_FRAME_CLIP   0
++#define PORT_FRAME_WRAP   1
++#define PORT_FRAME_CLAMP  2
++#define PORT_FRAME_REPEAT 3
++#define PORT_FRAME_MIRROR 4
++#define PORT_FRAME_HV(h, v) ((h) | ((v) << 4)) // (text backgrounds: sideways, up and down)
++extern unsigned short gPortFramedBgCnt[4];
++extern short gPortFramedAffineSplit[2]; // (BG2, BG3, PORT_FRAME_WRAP: lines before this one mirrored sideways)
++extern int gPortFramedOy;               // (the GBA screen's top on the wide one; -1: in the middle)
++// (a background's mode: for it while its BGxCNT stays as gBgCntRegs has it now)
++#define PORT_FRAMED_BG(bg, mode) (gPortFramedBg[bg] = (mode), gPortFramedBgCnt[bg] = gBgCntRegs[bg])
++#define PORT_FRAMED_OBJ(mode)    (gPortFramedBg[4] = (mode))
 +#undef VRAM_SIZE
 +#define VRAM_SIZE (0x18000 + (0x800 * (12))) // (screen blocks 48-59: the wide view's level maps)
 +#define DISPLAY_WIDTH      gPortDisplayWidth
@@ -178,7 +194,7 @@ index 25cbe5b..854f7b5 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +69,7 @@
+@@ -55,7 +85,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -187,7 +203,7 @@ index 25cbe5b..854f7b5 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +147,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +163,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -203,7 +219,7 @@ index 25cbe5b..854f7b5 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +167,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +183,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1108,6 +1124,20 @@ index ba3910e..079d75f 100644
  
  static inline void sub_808706C_inline(UltimateGemerl *boss, u8 handType)
  {
+diff --git a/src/game/sa3/character_select.c b/src/game/sa3/character_select.c
+index 3a02712..79cb26a 100644
+--- a/src/game/sa3/character_select.c
++++ b/src/game/sa3/character_select.c
+@@ -590,6 +590,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+     cs->bg1B4.paletteOffset = 0;
+     bgA->flags = BACKGROUND_FLAGS_BG_ID(0);
+     DrawBackground(bgA);
++#if PLATFORM_3DS
++    PORT_FRAMED_BG(0, PORT_FRAME_MIRROR); // (sa3-3ds: the framed view: the backdrop mirrored at the edges)
++#endif
+ 
+     gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
+     gBgScrollRegs[1][0] = 0;
 diff --git a/src/game/sa3/cutscenes/new_game_opening.c b/src/game/sa3/cutscenes/new_game_opening.c
 index 157ba26..9d6829d 100644
 --- a/src/game/sa3/cutscenes/new_game_opening.c
@@ -1959,6 +1989,23 @@ index e362b62..2e9808c 100644
  NONMATCH("asm/non_matching/game/interactables/windup_block__Task_WindupBlock.inc", void Task_WindupBlock(void))
  {
      // Unfinished (see #else block)
+diff --git a/src/game/sa3/main_menu.c b/src/game/sa3/main_menu.c
+index 5a6d598..0d5c324 100644
+--- a/src/game/sa3/main_menu.c
++++ b/src/game/sa3/main_menu.c
+@@ -586,6 +586,12 @@ void sub_8087A48(MainMenu *menu)
+     bg2->paletteOffset = 0;
+     bg2->flags = 6;
+     DrawBackground(bg2);
++#if PLATFORM_3DS
++    // sa3-3ds: the framed view: the backgrounds carried on (BG0's map is 64
++    // tiles wide but only 20 high: its top and bottom rows carried on)
++    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_CLAMP));
++    PORT_FRAMED_BG(1, PORT_FRAME_WRAP);
++#endif
+ }
+ 
+ #if 01
 diff --git a/src/game/sa3/options/name_entry_screen.c b/src/game/sa3/options/name_entry_screen.c
 index b4d12b2..81de1f1 100644
 --- a/src/game/sa3/options/name_entry_screen.c
@@ -2005,7 +2052,7 @@ index 86fd92c..9e2f798 100644
  
  u32 sub_808BFA0(OptionsMenu *options)
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
-index be31742..f586792 100644
+index be31742..8172abd 100644
 --- a/src/game/sa3/special_stage.c
 +++ b/src/game/sa3/special_stage.c
 @@ -1,3 +1,4 @@
@@ -2013,7 +2060,36 @@ index be31742..f586792 100644
  #include "global.h"
  #include "core.h"
  #include "trig.h"
-@@ -1199,6 +1200,7 @@ void Task_80B3080(void)
+@@ -324,6 +325,18 @@ void sub_80B1D30(void)
+     gDispCnt = 0x1C42;
+     gBgCntRegs[2] = 0xD086;
+     gBgCntRegs[3] = 0x1C80;
++#if PLATFORM_3DS
++    // sa3-3ds: the framed view: the GBA picture at the screen's top, the
++    // floor carried on to the sides and below as the hardware draws it, the
++    // sky (the floor's lines above the horizon: Task_80B3080) mirrored at
++    // the sides; the plane (BG3) as the hardware draws it
++    gPortFramedOy = 0;
++    if (gPortFramedView) {
++        gBgCntRegs[2] |= BGCNT_WRAP; // (the lines below the GBA's reach past the floor's map: it repeats)
++    }
++    PORT_FRAMED_BG(2, PORT_FRAME_WRAP);
++    PORT_FRAMED_BG(3, PORT_FRAME_WRAP);
++#endif
+     gBldRegs.bldCnt = 0xAF;
+     gBldRegs.bldY = 0x10;
+     gBgScrollRegs[2][0] = 0;
+@@ -1157,6 +1170,9 @@ void Task_80B3080(void)
+         pBgAffine->bg2pd = 0x100;
+         temp_r0_4 = ((s32)(120 - var_r6) >> 2) + 60;
+         gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
++#if PLATFORM_3DS
++        gPortFramedAffineSplit[0] = temp_r0_4; // (sa3-3ds: the sky's lines: sub_80B1D30)
++#endif
+ 
+         var_r4 = 90 - temp_r0_4;
+         var_r6 = 0;
+@@ -1199,6 +1215,7 @@ void Task_80B3080(void)
              /* bg2pb */ *ioDataS16++ = (s16)((s32)(sp10 * temp_r2_2) >> 0x10);
              /* bg2pc */ *ioDataS16++ = (s16)((s32)(temp_r2_2 * temp_r3) >> 0x10);
              /* bg2pd */ *ioDataS16++ = (s16)temp_r1_4;
@@ -2021,7 +2097,7 @@ index be31742..f586792 100644
          }
  #endif
          temp_r3_2 = (s32)(v) >> 0x10;
-@@ -3537,6 +3539,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
+@@ -3537,6 +3554,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
      }
  }
  
@@ -2102,7 +2178,7 @@ index be31742..f586792 100644
  // (58.02%) https://decomp.me/scratch/JZSdj
  NONMATCH("asm/non_matching/game/sa3/spstg__sub_80B67C4.inc",
           s16 sub_80B67C4(Strc_8E2EF8C_2 *arg0, Strc_8E2EF8C_3 *arg1, SpStgContext *arg2, s32 arg3))
-@@ -3624,6 +3700,7 @@ block_15:
+@@ -3624,6 +3715,7 @@ block_15:
      return 0;
  }
  END_NONMATCH
@@ -2833,6 +2909,20 @@ index 010379a..f7429f1 100644
          s->y = 58;
          UpdateSpriteAnimation(s);
      }
+diff --git a/src/game/sa3/title_screen.c b/src/game/sa3/title_screen.c
+index ee63ff8..7e61301 100644
+--- a/src/game/sa3/title_screen.c
++++ b/src/game/sa3/title_screen.c
+@@ -209,6 +209,9 @@ void sub_808A4EC(TitleScreenSA3 *title)
+     bg0->paletteOffset = 0;
+     bg0->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(0);
+     DrawBackground(bg0);
++#if PLATFORM_3DS
++    PORT_FRAMED_BG(0, PORT_FRAME_MIRROR); // (sa3-3ds: the framed view: the swirl mirrored at its edges)
++#endif
+ 
+     gDispCnt |= DISPCNT_BG1_ON;
+     gBgCntRegs[1] = BGCNT_SCREENBASE(31) | BGCNT_CHARBASE(2) | BGCNT_256COLOR | BGCNT_PRIORITY(2);
 diff --git a/src/game/shared/rings_manager.c b/src/game/shared/rings_manager.c
 index e48ea24..6fbbe45 100644
 --- a/src/game/shared/rings_manager.c

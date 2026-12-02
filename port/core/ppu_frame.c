@@ -117,6 +117,7 @@ static void DumpEnd(void)
 void Ppu_BeginFrame(void);
 void Ppu_RenderLine(int line, uint16_t *dst);
 void Ppu_SetView(int wide);
+void Ppu_SetFramedView(int ox, int oy);
 void BgCache_Prepare(const uint8_t *regs, int wide);
 extern int gPortScreenW, gPortScreenH;
 struct PortWideBg {
@@ -155,15 +156,26 @@ void Ppu_DrawFramePmd(uint16_t *out)
     sDumpWanted = false;
     if (dump)
         DumpBegin();
-    gPortScreenW = DISPLAY_WIDTH;
-    gPortScreenH = DISPLAY_HEIGHT;
-    Ppu_SetView(gPortWideView);
+    // (the framed view: the GBA-sized picture in the middle of the wide
+    // screen, view.c; the lines above and below it drawn with its first's
+    // and last's registers)
+    int framed = gPortFramedView && !gPortWideView;
+    int outW = framed ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH;
+    int outH = framed ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT;
+    int oy = !framed ? 0 : (gPortFramedOy >= 0) ? gPortFramedOy : (outH - DISPLAY_HEIGHT) / 2;
+    gPortScreenW = outW;
+    gPortScreenH = outH;
+    Ppu_SetView(gPortWideView || framed);
+    if (framed)
+        Ppu_SetFramedView((outW - DISPLAY_WIDTH) / 2, oy);
     SetWideMaps();
     BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
     Ppu_BeginFrame();
     uint64_t t1 = ticks ? ticks() : 0;
     sProf[PROF_PREPARE] += t1 - t0;
 
+    for (int s = 0; s < oy; s++)
+        Ppu_RenderLine(s - oy, &out[s * outW]);
     for (int line = 0; line < DISPLAY_HEIGHT; line++) {
         uint64_t a = ticks ? ticks() : 0;
         LineStart(line);
@@ -172,7 +184,10 @@ void Ppu_DrawFramePmd(uint16_t *out)
             memcpy(sDump.regs[line], REG_BASE, DUMP_REGS);
         if (gPortWideView)
             SetWideMaps();
-        Ppu_RenderLine(line, &out[line * DISPLAY_WIDTH]);
+        Ppu_RenderLine(line, &out[(line + oy) * outW]);
+        if (line == DISPLAY_HEIGHT - 1)
+            for (int s = DISPLAY_HEIGHT + oy; s < outH; s++)
+                Ppu_RenderLine(s - oy, &out[s * outW]);
         uint64_t c = ticks ? ticks() : 0;
         LineEnd();
         uint64_t d = ticks ? ticks() : 0;

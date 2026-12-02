@@ -58,6 +58,26 @@ extern uint8_t gPortBorderFill;
 // GPU, ExtendTitleSea when drawn by the CPU).
 extern uint8_t gPortTitleView;
 
+// sa3-3ds: the framed view (port/core/view.c): how each background (0-3)
+// and the sprites (4) show past the GBA screen's edges. Set back to
+// PORT_FRAME_CLIP whenever the view is chosen; a screen sets its own.
+#define PORT_FRAME_CLIP   0 // not shown there (the backdrop colour is)
+#define PORT_FRAME_WRAP   1 // as its map has it (text: the map wraps; affine: as the hardware does)
+#define PORT_FRAME_CLAMP  2 // its edge pixels carried on (text backgrounds)
+#define PORT_FRAME_REPEAT 3 // the GBA screen's part of it repeated (text backgrounds)
+#define PORT_FRAME_MIRROR 4 // the GBA screen's part of it mirrored at its edges (text backgrounds)
+// (text backgrounds: low 4 bits sideways, high 4 bits up and down; 0 there: the same)
+#define PORT_FRAME_HV(h, v) ((h) | ((v) << 4))
+extern uint8_t gPortFramedBg[5];
+// ... a background's mode applies while its BGxCNT is the one it was set
+// with (a screen that follows without setting its own: PORT_FRAME_CLIP)
+extern uint16_t gPortFramedBgCnt[4];
+// ... an affine background (BG2, BG3) as the hardware draws it but, on the
+// game's lines before this one, mirrored sideways at the GBA screen's edges
+extern int16_t gPortFramedAffineSplit[2];
+// ... the GBA screen's top on the wide screen (-1: in the middle)
+extern int gPortFramedOy;
+
 // Backgrounds drawn by the game for the wide view, instead of from VRAM: a
 // 64x64-entry map (512x512 pixels, wrapping) and its scroll, in GBA screen
 // coordinates (the pixel at GBA screen (0,0) is map pixel (scrollX, scrollY)).
