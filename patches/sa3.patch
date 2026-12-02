@@ -956,6 +956,145 @@ index 4afd8bb..2be6fbe 100644
          CreateEggPinballBall(boss);
          boss->unk46 = 0x14U;
          boss->unk48 = gUnknown_080D58E0[boss->unk3D];
+diff --git a/src/game/sa3/bosses/boss_7.c b/src/game/sa3/bosses/boss_7.c
+index 495d9c6..f1f332a 100644
+--- a/src/game/sa3/bosses/boss_7.c
++++ b/src/game/sa3/bosses/boss_7.c
+@@ -1854,6 +1854,126 @@ void sub_8077238(Task *task_EggGravity100, u8 arg1, s32 arg2, s32 arg3)
+     strc100->unkB7 = var_r4;
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the chain's work for one player, written from the asm (the decomp's
++// version below has its standing / not-standing branches swapped and writes
++// through an unset index, which threw the chain and the players far off)
++void sub_80772F0(EggGravity100 *strc100, u8 pid)
++{
++    Sprite *spr = &strc100->sprCC;
++    Player *p = strc100->players[pid];
++    bool32 fast = FALSE, standing = FALSE;
++    s32 x, y, cx, res, v;
++    s8 idx, b4, i;
++
++    x = I(p->qWorldX);
++    v = x - 0x360;
++    if (v < 0) {
++        v = x - 0x351;
++    }
++    idx = (s8)(v >> 4);
++    if (idx < 0) {
++        idx = 0;
++    } else if (idx > 20) {
++        idx = 20;
++    }
++
++    cx = (I(strc100->qUnkC4.x) - 0xA0) + idx * 16;
++    y = (strc100->qUnkC4.y + strc100->unk4[idx]) >> 8;
++
++    if ((p->moveState & 0x20) && (p->sprColliding == spr) && (strc100->unkB4 == idx)) {
++        if (p->moveState & 0x10000) {
++            v = p->qWorldY - 0x400;
++        } else {
++            v = p->qWorldY + 0x400;
++        }
++        p->qWorldY = v - strc100->unkBC;
++    }
++
++    if (ABS(p->qSpeedAirY) > 0x300) {
++        fast = TRUE;
++    }
++
++    if (sub_802C0D4(p) == 0) {
++        res = sub_8020950(spr, cx, y, p, 0);
++        if (res & 0x10000) {
++            p->qWorldY += ((s8)res) << 8;
++        } else if (res & 0x20000) {
++            p->qWorldY = (p->qWorldY - 0x100) - (((s8)res) << 8);
++            p->qSpeedAirY = 0;
++        }
++    }
++
++    if (pid != gStageData.playerIndex) {
++        return;
++    }
++
++    if (strc100->unkB6 != 0) {
++        if ((strc100->unkB7 != 0) && (p->moveState & 0x20) && (p->sprColliding == spr)) {
++            bool32 hit;
++            if (strc100->bossFC->unk23 == 0) {
++                hit = (p->moveState & 0x10000) != 0;
++            } else {
++                hit = !(p->moveState & 0x10000);
++            }
++            if ((strc100->unkB7 - 3 <= idx) && (strc100->unkB7 + 3 >= idx) && hit && (strc100->bossFC->lives != 0)) {
++                SetPlayerCallback(p, Player_80068EC);
++                p->qSpeedAirY = -0x400;
++            }
++        }
++    } else if ((p->moveState & 0x20) && (p->sprColliding == spr)) {
++        standing = TRUE;
++    }
++
++    b4 = strc100->unkB4;
++    if (standing) {
++        if (b4 == idx) {
++            if ((b4 != 0) && (b4 != 20) && (ABS(strc100->unk58[b4]) <= 0x80) && (ABS(strc100->unk4[b4]) <= 0xE00)) {
++                if (strc100->unk4[b4] != 0) {
++                    strc100->unk58[b4] = -strc100->unkC0;
++                } else if (p->moveState & 0x10000) {
++                    strc100->unk58[b4] = -0x400;
++                    strc100->unkC0 = 0x80;
++                } else {
++                    strc100->unk58[b4] = 0x400;
++                    strc100->unkC0 = -0x80;
++                }
++            }
++        } else if ((((b4 != -1) && (ABS(strc100->unk4[b4]) <= 0xE00)) || fast) && (idx != 0) && (idx != 20)) {
++            for (i = 0; i < 21; i++) {
++                if (i != idx) {
++                    strc100->unk58[i] = 0;
++                }
++            }
++            if (!fast && (ABS(strc100->unk4[idx]) <= 0xDFF)) {
++                strc100->unk58[idx] = 0x400;
++            } else {
++                strc100->unk58[idx] = gUnknown_080D5998[idx] + 1;
++            }
++            strc100->unkB5 = idx;
++            if (p->moveState & 0x10000) {
++                strc100->unk58[idx] = -strc100->unk58[idx];
++                strc100->unkC0 = 0x80;
++            } else {
++                strc100->unkC0 = -0x80;
++            }
++        }
++        strc100->unkB4 = idx;
++    } else {
++        if ((b4 != -1) && (strc100->unk4[b4] != 0)) {
++            for (i = 0; i < 21; i++) {
++                if (i != b4) {
++                    strc100->unk58[i] = 0;
++                }
++            }
++            if (strc100->unk58[b4] == 0) {
++                strc100->unk58[b4] = (p->moveState & 0x10000) ? -0x20 : 0x20;
++            }
++        }
++        strc100->unkB4 = -1;
++    }
++}
++#else
+ // (72.91%) https://decomp.me/scratch/bXmet
+ NONMATCH("asm/non_matching/game/sa3/bosses/boss_7__sub_80772F0.inc", void sub_80772F0(EggGravity100 *strc100, u8 pid))
+ {
+@@ -2076,6 +2196,7 @@ NONMATCH("asm/non_matching/game/sa3/bosses/boss_7__sub_80772F0.inc", void sub_80
+     strc100->unkB4 = var_r0_4;
+ }
+ END_NONMATCH
++#endif
+ 
+ void Task_D8_EggGravityInit(void)
+ {
 diff --git a/src/game/sa3/bosses/boss_extra.c b/src/game/sa3/bosses/boss_extra.c
 index ba3910e..079d75f 100644
 --- a/src/game/sa3/bosses/boss_extra.c
