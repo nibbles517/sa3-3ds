@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..13bb7dd 100644
+index 25cbe5b..07fd687 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,48 @@
+@@ -44,6 +44,52 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -179,7 +179,10 @@ index 25cbe5b..13bb7dd 100644
 +#define PORT_FRAME_REPEAT 3
 +#define PORT_FRAME_MIRROR 4
 +#define PORT_FRAME_HV(h, v) ((h) | ((v) << 4)) // (text backgrounds: sideways, up and down)
-+extern unsigned short gPortFramedBgCnt[4];
++extern unsigned short gPortFramedBgCnt[5];
++extern short gPortFramedBgCopy[4][3]; // (text backgrounds, after the modes: flags [0], the column [1] and distance [2] below)
++#define PORT_FRAME_SHIFT  1 // (from GBA column [1] on, the line moved [2] columns right)
++#define PORT_FRAME_RCLAMP 2 // (the pixel at the GBA screen's right edge carried on past it)
 +extern short gPortFramedAffineSplit[2]; // (BG2, BG3, PORT_FRAME_WRAP: lines before this one mirrored sideways)
 +extern int gPortFramedOy;               // (the GBA screen's top on the wide one; -1: in the middle)
 +extern unsigned char gPortFramedDecor;  // (a thin picture frame around gPortFramedDecorRect: x, y, w, h)
@@ -196,7 +199,8 @@ index 25cbe5b..13bb7dd 100644
 +     gPortFramedDecorRect[3] = (h), gPortFramedDecorCnt = gBgCntRegs[0], gPortFramedDecor = 1)
 +// (a background's mode: for it while its BGxCNT stays as gBgCntRegs has it now)
 +#define PORT_FRAMED_BG(bg, mode) (gPortFramedBg[bg] = (mode), gPortFramedBgCnt[bg] = gBgCntRegs[bg])
-+#define PORT_FRAMED_OBJ(mode)    (gPortFramedBg[4] = (mode))
++#define PORT_FRAMED_OBJ(mode)    (gPortFramedBg[4] = (mode), gPortFramedBgCnt[4] = gBgCntRegs[0]) // (while BG0CNT stays)
++#define PORT_FRAMED_BG_EXTRA(bg, flags, from, by) (gPortFramedBgCopy[bg][0] = (flags), gPortFramedBgCopy[bg][1] = (from), gPortFramedBgCopy[bg][2] = (by))
 +#undef VRAM_SIZE
 +#define VRAM_SIZE (0x18000 + (0x800 * (12))) // (screen blocks 48-59: the wide view's level maps)
 +#define DISPLAY_WIDTH      gPortDisplayWidth
@@ -206,7 +210,7 @@ index 25cbe5b..13bb7dd 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +97,7 @@
+@@ -55,7 +101,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -215,7 +219,7 @@ index 25cbe5b..13bb7dd 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +175,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +179,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -231,7 +235,7 @@ index 25cbe5b..13bb7dd 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +195,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +199,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -2152,10 +2156,106 @@ index e362b62..2e9808c 100644
  {
      // Unfinished (see #else block)
 diff --git a/src/game/sa3/main_menu.c b/src/game/sa3/main_menu.c
-index 5a6d598..0d5c324 100644
+index 5a6d598..819d44b 100644
 --- a/src/game/sa3/main_menu.c
 +++ b/src/game/sa3/main_menu.c
-@@ -586,6 +586,12 @@ void sub_8087A48(MainMenu *menu)
+@@ -13,6 +13,14 @@
+ #include "constants/songs.h"
+ #include "constants/tilemaps.h"
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the framed view: the menu's buttons 24 pixels further right
++// (shown past the GBA screen's edge: main menu setup, PORT_FRAMED_OBJ)
++#define MENU_PORT_DX (gPortFramedView ? 24 : 0)
++#else
++#define MENU_PORT_DX 0
++#endif
++
+ typedef struct {
+     /* 0x00 */ u8 language;
+     /* 0x04 */ u8 *initArg1;
+@@ -337,7 +345,7 @@ void sub_8087590(MainMenu *menu)
+         s->anim = gUnknown_080D6114[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D6114[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[0].x);
++        s->x = (I(menu->unk18[0].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[0].y);
+         s->oamFlags = 0;
+         s->animCursor = 0;
+@@ -355,7 +363,7 @@ void sub_8087590(MainMenu *menu)
+         s->anim = gUnknown_080D6174[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D6174[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[1].x);
++        s->x = (I(menu->unk18[1].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[1].y);
+         s->oamFlags = 0x40;
+         s->animCursor = 0;
+@@ -373,7 +381,7 @@ void sub_8087590(MainMenu *menu)
+         s->anim = gUnknown_080D61D4[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D61D4[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[2].x);
++        s->x = (I(menu->unk18[2].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[2].y);
+         s->oamFlags = 0x80;
+         s->animCursor = 0;
+@@ -391,7 +399,7 @@ void sub_8087590(MainMenu *menu)
+         s->anim = gUnknown_080D6234[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D6234[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[3].x);
++        s->x = (I(menu->unk18[3].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[3].y);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -409,7 +417,7 @@ void sub_8087590(MainMenu *menu)
+         s->anim = gUnknown_080D6354[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D6354[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk48);
++        s->x = (I(menu->unk48)) + MENU_PORT_DX;
+         s->y = I(menu->unk4C);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -439,7 +447,7 @@ void sub_80877F4(MainMenu *menu)
+         s->anim = gUnknown_080D63B4[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D63B4[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[0].x);
++        s->x = (I(menu->unk18[0].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[0].y);
+         s->oamFlags = 0;
+         s->animCursor = 0;
+@@ -461,7 +469,7 @@ void sub_80877F4(MainMenu *menu)
+         s->anim = gUnknown_080D6414[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D6414[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[1].x);
++        s->x = (I(menu->unk18[1].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[1].y);
+         s->oamFlags = 0x40;
+         s->animCursor = 0;
+@@ -485,7 +493,7 @@ void sub_80877F4(MainMenu *menu)
+             s->variant = gUnknown_080D64D4[i + menu->language * 2].variant;
+         }
+         s->prevVariant = -1;
+-        s->x = I(menu->unk18[2].x);
++        s->x = (I(menu->unk18[2].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk18[2].y);
+         s->oamFlags = 0x80;
+         s->animCursor = 0;
+@@ -507,7 +515,7 @@ void sub_80877F4(MainMenu *menu)
+         s->anim = gUnknown_080D6534[i + menu->language * 2].anim;
+         s->variant = gUnknown_080D6534[i + menu->language * 2].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk18[3].x >> 8);
++        s->x = ((s16)((s32)menu->unk18[3].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk18[3].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -586,6 +594,20 @@ void sub_8087A48(MainMenu *menu)
      bg2->paletteOffset = 0;
      bg2->flags = 6;
      DrawBackground(bg2);
@@ -2164,10 +2264,234 @@ index 5a6d598..0d5c324 100644
 +    // tiles wide but only 20 high: its top and bottom rows carried on)
 +    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_CLAMP));
 +    PORT_FRAMED_BG(1, PORT_FRAME_WRAP);
++    // (the scrolling strip on the right (BG1's columns 176-255) moved to the
++    // wide screen's right edge, over BG0's next page, whose place the orange
++    // stripes take: BG0's right edge carried on)
++    PORT_FRAMED_BG_EXTRA(0, PORT_FRAME_RCLAMP, 0, 0);
++    PORT_FRAMED_BG_EXTRA(1, PORT_FRAME_SHIFT, 176, 64);
++    // (its buttons, 24 pixels further right: MENU_PORT_DX, past the GBA
++    // screen's edge)
++    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
 +#endif
  }
  
  #if 01
+@@ -981,7 +1003,7 @@ void Task_3F0_8088440(void)
+         s->anim = gUnknown_080D6594[var_r5 + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6594[var_r5 + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = I(menu->unk38[0].x);
++        s->x = (I(menu->unk38[0].x)) + MENU_PORT_DX;
+         s->y = I(menu->unk38[0].y);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -999,7 +1021,7 @@ void Task_3F0_8088440(void)
+         s->anim = gUnknown_080D65F4[var_r5 + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D65F4[var_r5 + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[1].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[1].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1061,7 +1083,7 @@ void Task_3F0_80885CC(void)
+         s->anim = gUnknown_080D6654[var_r6 + (temp_r0 * 2)].anim;
+         s->variant = gUnknown_080D6654[var_r6 + (temp_r0 * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[0].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[0].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[0].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1083,7 +1105,7 @@ void Task_3F0_80885CC(void)
+         s->anim = gUnknown_080D6674[var_r6 + (temp_r0 * 2)].anim;
+         s->variant = gUnknown_080D6674[var_r6 + (temp_r0 * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[1].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[1].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1137,7 +1159,7 @@ void Task_3F0_8088770(void)
+         s->anim = gUnknown_080D6294[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6294[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[0].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[0].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[0].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1155,7 +1177,7 @@ void Task_3F0_8088770(void)
+         s->anim = gUnknown_080D62F4[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D62F4[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[1].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[1].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1327,7 +1349,7 @@ void Task_3F0_8088BD0(void)
+         s->anim = gUnknown_080D6114[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6114[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk18[0].x >> 8);
++        s->x = ((s16)((s32)menu->unk18[0].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk18[0].y >> 8);
+         s->oamFlags = 0;
+         s->animCursor = 0;
+@@ -1345,7 +1367,7 @@ void Task_3F0_8088BD0(void)
+         s->anim = gUnknown_080D6174[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6174[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk18[1].x >> 8);
++        s->x = ((s16)((s32)menu->unk18[1].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk18[1].y >> 8);
+         s->oamFlags = 0x40;
+         s->animCursor = 0;
+@@ -1363,7 +1385,7 @@ void Task_3F0_8088BD0(void)
+         s->anim = gUnknown_080D61D4[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D61D4[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk18[2].x >> 8);
++        s->x = ((s16)((s32)menu->unk18[2].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk18[2].y >> 8);
+         s->oamFlags = 0x80;
+         s->animCursor = 0;
+@@ -1381,7 +1403,7 @@ void Task_3F0_8088BD0(void)
+         s->anim = gUnknown_080D6234[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6234[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk18[3].x >> 8);
++        s->x = ((s16)((s32)menu->unk18[3].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk18[3].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1399,7 +1421,7 @@ void Task_3F0_8088BD0(void)
+         s->anim = gUnknown_080D6354[i + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6354[i + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk48 >> 8);
++        s->x = ((s16)((s32)menu->unk48 >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk4C >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1443,7 +1465,7 @@ void Task_3F0_8088E74(void)
+         s->anim = gUnknown_080D6294[var_r6 + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D6294[var_r6 + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[0].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[0].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[0].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1461,7 +1483,7 @@ void Task_3F0_8088E74(void)
+         s->anim = gUnknown_080D62F4[var_r6 + (menu->language * 2)].anim;
+         s->variant = gUnknown_080D62F4[var_r6 + (menu->language * 2)].variant;
+         s->prevVariant = -1;
+-        s->x = (s16)((s32)menu->unk38[1].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[1].y >> 8);
+         s->oamFlags = 0xC0;
+         s->animCursor = 0;
+@@ -1670,7 +1692,7 @@ void sub_8089308(MainMenu *menu)
+         } else {
+             temp_r4->palId = 0;
+         }
+-        temp_r4->x = (s16)((s32)menu->unk18[0].x >> 8);
++        temp_r4->x = ((s16)((s32)menu->unk18[0].x >> 8)) + MENU_PORT_DX;
+         temp_r4->y = (s16)((s32)menu->unk18[0].y >> 8);
+         if (menu->highlitButton == 0) {
+             temp_r4->frameFlags |= 0x61;
+@@ -1707,7 +1729,7 @@ void sub_8089398(MainMenu *menu)
+         } else {
+             temp_r4->palId = 0;
+         }
+-        temp_r4->x = (s16)((s32)menu->unk18[1].x >> 8);
++        temp_r4->x = ((s16)((s32)menu->unk18[1].x >> 8)) + MENU_PORT_DX;
+         temp_r4->y = (s16)((s32)menu->unk18[1].y >> 8);
+         if (menu->highlitButton == 1) {
+             temp_r4->frameFlags |= 0x61;
+@@ -1743,7 +1765,7 @@ void sub_8089428(MainMenu *menu)
+         } else {
+             temp_r4->palId = 0;
+         }
+-        temp_r4->x = (s16)((s32)menu->unk18[2].x >> 8);
++        temp_r4->x = ((s16)((s32)menu->unk18[2].x >> 8)) + MENU_PORT_DX;
+         temp_r4->y = (s16)((s32)menu->unk18[2].y >> 8);
+         if (menu->highlitButton == 2) {
+             temp_r4->frameFlags |= 0x61;
+@@ -1781,7 +1803,7 @@ void sub_80894BC(MainMenu *menu)
+         } else {
+             temp_r4->palId = 0;
+         }
+-        temp_r4->x = (s16)((s32)menu->unk18[3].x >> 8);
++        temp_r4->x = ((s16)((s32)menu->unk18[3].x >> 8)) + MENU_PORT_DX;
+         temp_r4->y = (s16)((s32)menu->unk18[3].y >> 8);
+         if (menu->highlitButton == 3) {
+             temp_r4->frameFlags |= 0x61;
+@@ -1817,7 +1839,7 @@ void sub_8089550(MainMenu *menu)
+         } else {
+             s->palId = 0;
+         }
+-        s->x = (s16)((s32)menu->unk38[0].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[0].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[0].y >> 8);
+         if (menu->unkC == 0) {
+             s->frameFlags |= 0x61;
+@@ -1855,7 +1877,7 @@ void sub_80895E0(MainMenu *menu)
+         } else {
+             s->palId = 0;
+         }
+-        s->x = (s16)((s32)menu->unk38[1].x >> 8);
++        s->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk38[1].y >> 8);
+         if (menu->unkC == 1) {
+             s->frameFlags |= 0x61;
+@@ -1892,7 +1914,7 @@ void sub_8089670(MainMenu *menu)
+         } else {
+             s->palId = 0;
+         }
+-        s->x = (s16)((s32)menu->unk48 >> 8);
++        s->x = ((s16)((s32)menu->unk48 >> 8)) + MENU_PORT_DX;
+         s->y = (s16)((s32)menu->unk4C >> 8);
+         if ((s32)menu->highlitButton > 9) {
+             s->frameFlags |= 0x61;
+@@ -1980,7 +2002,7 @@ void Task_3F0_80897BC(void)
+         temp_r1->anim = gUnknown_080D6594[var_r6 + (menu->language * 2)].anim;
+         temp_r1->variant = gUnknown_080D6594[var_r6 + (menu->language * 2)].variant;
+         temp_r1->prevVariant = -1;
+-        temp_r1->x = (s16)((s32)menu->unk38[0].x >> 8);
++        temp_r1->x = ((s16)((s32)menu->unk38[0].x >> 8)) + MENU_PORT_DX;
+         temp_r1->y = (s16)((s32)menu->unk38[0].y >> 8);
+         temp_r1->oamFlags = 0xC0;
+         temp_r1->animCursor = 0;
+@@ -1998,7 +2020,7 @@ void Task_3F0_80897BC(void)
+         temp_r1->anim = gUnknown_080D65F4[var_r6 + (menu->language * 2)].anim;
+         temp_r1->variant = gUnknown_080D65F4[var_r6 + (menu->language * 2)].variant;
+         temp_r1->prevVariant = -1;
+-        temp_r1->x = (s16)((s32)menu->unk38[1].x >> 8);
++        temp_r1->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         temp_r1->y = (s16)((s32)menu->unk38[1].y >> 8);
+         temp_r1->oamFlags = 0xC0;
+         temp_r1->animCursor = 0;
+@@ -2056,7 +2078,7 @@ void Task_3F0_8089970(void)
+         temp_r2_2->anim = gUnknown_080D6654[var_r7 + (temp_r4 * 2)].anim;
+         temp_r2_2->variant = gUnknown_080D6654[var_r7 + (temp_r4 * 2)].variant;
+         temp_r2_2->prevVariant = -1;
+-        temp_r2_2->x = (s16)((s32)menu->unk38[0].x >> 8);
++        temp_r2_2->x = ((s16)((s32)menu->unk38[0].x >> 8)) + MENU_PORT_DX;
+         temp_r2_2->y = (s16)((s32)menu->unk38[0].y >> 8);
+         temp_r2_2->oamFlags = 0xC0;
+         temp_r2_2->animCursor = 0;
+@@ -2078,7 +2100,7 @@ void Task_3F0_8089970(void)
+         temp_r2_2->anim = gUnknown_080D6674[var_r7 + (temp_r4 * 2)].anim;
+         temp_r2_2->variant = gUnknown_080D6674[var_r7 + (temp_r4 * 2)].variant;
+         temp_r2_2->prevVariant = -1;
+-        temp_r2_2->x = (s16)((s32)menu->unk38[1].x >> 8);
++        temp_r2_2->x = ((s16)((s32)menu->unk38[1].x >> 8)) + MENU_PORT_DX;
+         temp_r2_2->y = (s16)((s32)menu->unk38[1].y >> 8);
+         temp_r2_2->oamFlags = 0xC0;
+         temp_r2_2->animCursor = 0;
 diff --git a/src/game/sa3/options/name_entry_screen.c b/src/game/sa3/options/name_entry_screen.c
 index b4d12b2..81de1f1 100644
 --- a/src/game/sa3/options/name_entry_screen.c

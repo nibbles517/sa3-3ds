@@ -71,7 +71,15 @@ extern uint8_t gPortTitleView;
 extern uint8_t gPortFramedBg[5];
 // ... a background's mode applies while its BGxCNT is the one it was set
 // with (a screen that follows without setting its own: PORT_FRAME_CLIP)
-extern uint16_t gPortFramedBgCnt[4];
+extern uint16_t gPortFramedBgCnt[5]; // ([4]: the sprites' mode, while BG0CNT is this)
+// ... and then, for a text background, [0]'s flags: PORT_FRAME_SHIFT: from
+// the GBA screen's column [1] on, its line moved [2] columns right (nothing
+// left behind); PORT_FRAME_RCLAMP: its pixel at the GBA screen's right edge
+// carried on past it (applies while its BGxCNT is the one its mode was set
+// with)
+#define PORT_FRAME_SHIFT  1
+#define PORT_FRAME_RCLAMP 2
+extern int16_t gPortFramedBgCopy[4][3];
 // ... an affine background (BG2, BG3) as the hardware draws it but, on the
 // game's lines before this one, mirrored sideways at the GBA screen's edges
 extern int16_t gPortFramedAffineSplit[2];
