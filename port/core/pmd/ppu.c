@@ -1572,9 +1572,13 @@ static void FramedObjClip(int line)
     }
 }
 
+int gPortRenderNoObj; // (sa3-3ds: lines drawn without the sprites: ppu_frame.c's zoom)
+
 void Ppu_RenderLine(int line, uint16_t *dst)
 {
     uint16_t dispcnt = R16(0x00);
+    if (gPortRenderNoObj)
+        dispcnt &= ~0x1000;
     sPalTBuilt = 0;
     int mode = dispcnt & 7;
 

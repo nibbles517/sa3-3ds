@@ -1217,7 +1217,7 @@ index 3a02712..79cb26a 100644
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..18604bf 100644
+index 77c1491..80ec913 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -2764,6 +2764,9 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
@@ -1235,15 +1235,15 @@ index 77c1491..18604bf 100644
      bg->flags = 4;
      DrawBackground(bg);
 +#if PLATFORM_3DS
-+    // sa3-3ds: the framed view: the credits' pictures, 3 times as big (128x80:
-+    // the wide screen's height); the last one, the band the credits roll
-+    // over (240x80, its map 45 tiles wide), twice as big: its left 200
-+    // columns, where the names are, across the wide screen
++    // sa3-3ds: the framed view: the credits' pictures (128x80) twice as big;
++    // the last one, the band the credits roll over (240x80, its map 45
++    // tiles wide), too: 200 of its columns across the wide screen, 18 cut
++    // off on its right, 22 on its left (the names stay their own size)
 +    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
 +    if (bg->xTiles >= 45) {
-+        PORT_FRAMED_ZOOM(2, 0, 40, 200, 80);
++        PORT_FRAMED_ZOOM(2, 22, 40, 200, 80);
 +    } else {
-+        PORT_FRAMED_ZOOM(3, 56, 40, 128, 80);
++        PORT_FRAMED_ZOOM(2, 56, 40, 128, 80);
 +    }
 +#endif
  }
@@ -1294,7 +1294,7 @@ index 77c1491..18604bf 100644
 +    // picture (the band: CreateCredRelatedStrc90), still twice as big (the
 +    // tasks were all destroyed before this: the view chosen again)
 +    if (a != 0) {
-+        PORT_FRAMED_ZOOM(2, 0, 40, 200, 80);
++        PORT_FRAMED_ZOOM(2, 22, 40, 200, 80);
 +    }
 +#endif
  

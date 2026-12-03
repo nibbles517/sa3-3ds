@@ -191,17 +191,31 @@ static void DrawDecor(uint16_t *out, int outW, int outH, int ox, int oy)
 
 // The framed view's zoom (view.c, gPortFramedZoom): a part of the GBA
 // screen (GBA coordinates) drawn that many times as big in the middle of the
-// wide screen, black around it
-static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy)
+// wide screen, black around it. With the GBA screen's lines drawn without
+// the sprites (noObj: in mode 0), only the backgrounds are made bigger: the
+// sprites (the credits' names) are put back at their own size and place.
+extern int gPortRenderNoObj;
+static uint16_t sNoObj[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
+
+static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const uint16_t *noObj)
 {
     static uint16_t src[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
+    static uint16_t obj[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
+    static uint8_t objAt[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
     int n = gPortFramedZoom;
     int sx = ox + gPortFramedZoomRect[0], sy = oy + gPortFramedZoomRect[1];
     int sw = gPortFramedZoomRect[2], sh = gPortFramedZoomRect[3];
     int dw = sw * n, dh = sh * n, dx = (outW - dw) / 2, dy = (outH - dh) / 2;
+    const uint16_t *from = noObj ? noObj : out;
     for (int y = 0; y < sh; y++)
         for (int x = 0; x < sw; x++)
-            src[y * sw + x] = out[(sy + y) * outW + sx + x];
+            src[y * sw + x] = from[(sy + y) * outW + sx + x];
+    if (noObj) {
+        for (int i = 0; i < outW * outH; i++) {
+            objAt[i] = out[i] != noObj[i];
+            obj[i] = out[i];
+        }
+    }
     memset(out, 0, outW * outH * sizeof(uint16_t));
     for (int y = 0; y < dh; y++) {
         int oyy = dy + y;
@@ -215,6 +229,10 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy)
                 d[oxx] = s[x / n];
         }
     }
+    if (noObj)
+        for (int i = 0; i < outW * outH; i++)
+            if (objAt[i])
+                out[i] = obj[i];
 }
 
 void Ppu_DrawFramePmd(uint16_t *out)
@@ -243,6 +261,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
     uint64_t t1 = ticks ? ticks() : 0;
     sProf[PROF_PREPARE] += t1 - t0;
 
+    // (the zoom, decided by the frame's first registers; without the
+    // sprites only in mode 0: a line drawn twice there changes nothing)
+    int zoom = framed && gPortFramedZoom > 1 && *(u16 *)&REG_BASE[0x08] == gPortFramedZoomCnt;
+    int zoomNoObj = zoom && (*(u16 *)&REG_BASE[0] & 7) == 0;
+    if (zoomNoObj)
+        memset(sNoObj, 0, sizeof(sNoObj));
     for (int s = 0; s < oy; s++)
         Ppu_RenderLine(s - oy, &out[s * outW]);
     for (int line = 0; line < DISPLAY_HEIGHT; line++) {
@@ -253,14 +277,19 @@ void Ppu_DrawFramePmd(uint16_t *out)
             memcpy(sDump.regs[line], REG_BASE, DUMP_REGS);
         if (gPortWideView)
             SetWideMaps();
+        if (zoomNoObj) {
+            gPortRenderNoObj = 1;
+            Ppu_RenderLine(line, &sNoObj[(line + oy) * outW]);
+            gPortRenderNoObj = 0;
+        }
         Ppu_RenderLine(line, &out[(line + oy) * outW]);
         if (line == DISPLAY_HEIGHT - 1) {
             for (int s = DISPLAY_HEIGHT + oy; s < outH; s++)
                 Ppu_RenderLine(s - oy, &out[s * outW]);
             if (framed && gPortFramedDecor && (*(u16 *)&REG_BASE[0] & 0x100) && *(u16 *)&REG_BASE[0x08] == gPortFramedDecorCnt)
                 DrawDecor(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
-            if (framed && gPortFramedZoom > 1 && *(u16 *)&REG_BASE[0x08] == gPortFramedZoomCnt)
-                DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
+            if (zoom)
+                DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy, zoomNoObj ? sNoObj : NULL);
         }
         uint64_t c = ticks ? ticks() : 0;
         LineEnd();
