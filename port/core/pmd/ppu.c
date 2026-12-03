@@ -54,6 +54,7 @@ uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is thi
 int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
 int16_t gPortFramedBgDy[4]; // (... a background moved down that many lines, while its BGxCNT is the one its mode was set with)
+int16_t gPortFramedBgPeriod[4]; // (... PORT_FRAME_PERIOD's pattern size)
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
 static int sViewW = 256, sViewH = 192, sViewOx = 8;
@@ -1584,6 +1585,34 @@ static int FramedTextBg(int b, int line)
     int hm = mode & 15, vm = mode >> 4;
     if (R16(0x08 + b * 2) == gPortFramedBgCnt[b])
         line -= gPortFramedBgDy[b]; // (moved down)
+    if (mode == PORT_FRAME_PERIOD) {
+        // (a pattern P pixels square: the whole line from its map's square at
+        // (P, P), wherever the scroll would show: never its map's edges)
+        int P = gPortFramedBgPeriod[b];
+        uint16_t *out = sBg[b];
+        uint16_t hofs = R16(0x10 + b * 4) & 0x1FF, vofs = R16(0x12 + b * 4) & 0x1FF;
+        static uint16_t tmp[W];
+        int my = ((((vofs + line) % P) + P) % P) + P;
+        // (its scroll set to that square, in a copy of the registers)
+        static uint8_t regs[0x60];
+        const uint8_t *keep = sRegs;
+        memcpy(regs, sRegs, sizeof(regs));
+        regs[0x10 + b * 4] = (uint8_t)(P + sOx); regs[0x11 + b * 4] = (uint8_t)((P + sOx) >> 8);
+        regs[0x12 + b * 4] = 0; regs[0x13 + b * 4] = 0;
+        sRegs = regs;
+        sWantPtr = 0;
+        RenderTextBg(b, my, tmp);
+        sRegs = keep;
+        int any = 0;
+        for (int x = 0; x < sW; x++) {
+            out[x] = tmp[(((hofs + x - sOx) % P) + P) % P];
+            any |= !(out[x] & TRANSPARENT);
+        }
+        sBgSrc[b] = out;
+        sBgMask[b] = any ? ALL_GROUPS : 0;
+        sBgFull[b] = 0;
+        return any;
+    }
     int gy = line;
     uint16_t *out = sBg[b];
     if (vm == 0)

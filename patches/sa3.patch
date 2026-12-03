@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..9d5c7ba 100644
+index 25cbe5b..c166cee 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,66 @@
+@@ -44,6 +44,68 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -178,6 +178,8 @@ index 25cbe5b..9d5c7ba 100644
 +#define PORT_FRAME_CLAMP  2
 +#define PORT_FRAME_REPEAT 3
 +#define PORT_FRAME_MIRROR 4
++#define PORT_FRAME_PERIOD 5 // (the whole mode: a pattern gPortFramedBgPeriod[bg] pixels square, from its map's square at (P, P))
++extern short gPortFramedBgPeriod[4];
 +#define PORT_FRAME_HV(h, v) ((h) | ((v) << 4)) // (text backgrounds: sideways, up and down)
 +extern unsigned short gPortFramedBgCnt[5];
 +extern short gPortFramedBgCopy[4][3]; // (text backgrounds, after the modes: flags [0], the column [1] and distance [2] below)
@@ -224,7 +226,7 @@ index 25cbe5b..9d5c7ba 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +115,7 @@
+@@ -55,7 +117,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -233,7 +235,7 @@ index 25cbe5b..9d5c7ba 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +193,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +195,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -249,7 +251,7 @@ index 25cbe5b..9d5c7ba 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +213,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +215,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -2598,10 +2600,10 @@ index b4d12b2..81de1f1 100644
      gHBlankCopyTarget = (void *)&REG_WIN0H;
      gHBlankCopySize = sizeof(winreg_t);
 diff --git a/src/game/sa3/options/options_menu.c b/src/game/sa3/options/options_menu.c
-index 86fd92c..81e6d09 100644
+index 86fd92c..cf34f99 100644
 --- a/src/game/sa3/options/options_menu.c
 +++ b/src/game/sa3/options/options_menu.c
-@@ -405,6 +405,32 @@ void sub_808B4EC(OptionsMenu *options)
+@@ -405,6 +405,36 @@ void sub_808B4EC(OptionsMenu *options)
      bg1->paletteOffset = 0;
      bg1->flags = BACKGROUND_FLAGS_BG_ID(1);
      DrawBackground(bg1);
@@ -2627,6 +2629,10 @@ index 86fd92c..81e6d09 100644
 +        gPortObjZoom[3] = 16 - (DISPLAY_HEIGHT_MAX - DISPLAY_HEIGHT) / 2;
 +        Port_SpriteFx(&options->spr34C, PORT_OBJFX_ZOOM2, 0, FALSE);
 +        PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
++        // (the checkerboard: 64-pixel squares, its map not repeating at its
++        // edges: drawn from one of its squares wherever it scrolls)
++        gPortFramedBgPeriod[0] = 64;
++        PORT_FRAMED_BG(0, PORT_FRAME_PERIOD);
 +        PORT_FRAMED_BG(1, PORT_FRAME_CLIP);
 +        PORT_FRAMED_BG_EXTRA(1, PORT_FRAME_SHIFT, -((DISPLAY_WIDTH_MAX - DISPLAY_WIDTH) / 2), 79);
 +    }
@@ -2634,7 +2640,7 @@ index 86fd92c..81e6d09 100644
  }
  
  void Task_OptionsInit(void)
-@@ -872,7 +898,11 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -872,7 +902,11 @@ void sub_808BEEC(OptionsMenu *options)
              options->unk12 += 1;
              var_r5 += 1;
          } else {
@@ -2647,7 +2653,7 @@ index 86fd92c..81e6d09 100644
              *offsets = gUnknown_080D6E54[0][0];
  #else
              // BUG: Pointer gets downcast to s16!
-@@ -881,6 +911,14 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -881,6 +915,14 @@ void sub_808BEEC(OptionsMenu *options)
              offsets += 1;
          }
      }

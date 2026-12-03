@@ -81,6 +81,7 @@ extern uint8_t gPortTitleView;
 #define PORT_FRAME_CLAMP  2 // its edge pixels carried on (text backgrounds)
 #define PORT_FRAME_REPEAT 3 // the GBA screen's part of it repeated (text backgrounds)
 #define PORT_FRAME_MIRROR 4 // the GBA screen's part of it mirrored at its edges (text backgrounds)
+#define PORT_FRAME_PERIOD 5 // (a whole mode, not sideways/up-down) a pattern gPortFramedBgPeriod[] pixels square, drawn everywhere from its map's square at (P, P) (text backgrounds)
 // (text backgrounds: low 4 bits sideways, high 4 bits up and down; 0 there: the same)
 #define PORT_FRAME_HV(h, v) ((h) | ((v) << 4))
 extern uint8_t gPortFramedBg[5];
@@ -102,6 +103,7 @@ extern int16_t gPortFramedAffineSplit[2];
 // ... a background moved down that many lines (while its BGxCNT is the one
 // its mode was set with)
 extern int16_t gPortFramedBgDy[4];
+extern int16_t gPortFramedBgPeriod[4];
 // ... the GBA screen's top on the wide screen (-1: in the middle)
 extern int gPortFramedOy;
 
