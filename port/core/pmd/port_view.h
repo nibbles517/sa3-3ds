@@ -36,6 +36,11 @@ extern int16_t gPortOamY[128];
 // (x, y) taken to gPortObjZoom[2] + (x - [0]) * 2, [3] + (y - [1]) * 2
 #define PORT_OBJFX_STRETCH 1
 #define PORT_OBJFX_ZOOM2   2
+// PORT_OBJFX_HSPLIT: its OAM entries left of GBA column gPortObjSplit[0]
+// moved [1] columns left, the others [1] right, and the gap between filled
+// with the sprites' pixel at (moved) column [2], where nothing else is
+#define PORT_OBJFX_HSPLIT  4
+extern int16_t gPortObjSplit[3];
 extern uint8_t gPortOamFx[128];
 extern int16_t gPortObjZoom[4];
 extern int16_t gPortObjStretch[2];
@@ -93,6 +98,9 @@ extern int16_t gPortFramedBgCopy[4][3];
 // ... an affine background (BG2, BG3) as the hardware draws it but, on the
 // game's lines before this one, mirrored sideways at the GBA screen's edges
 extern int16_t gPortFramedAffineSplit[2];
+// ... a background moved down that many lines (while its BGxCNT is the one
+// its mode was set with)
+extern int16_t gPortFramedBgDy[4];
 // ... the GBA screen's top on the wide screen (-1: in the middle)
 extern int gPortFramedOy;
 

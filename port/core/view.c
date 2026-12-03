@@ -58,6 +58,7 @@ static void SetView(bool8 wide)
     memset(gPortFramedBgCopy, 0, sizeof(gPortFramedBgCopy));
     Port_SpriteFxClear(); // (sprite.c)
     gPortFramedAffineSplit[0] = gPortFramedAffineSplit[1] = 0;
+    memset(gPortFramedBgDy, 0, sizeof(gPortFramedBgDy));
     gPortFramedOy = -1;
     gPortFramedDecor = 0;
     gPortFramedZoom = 0;

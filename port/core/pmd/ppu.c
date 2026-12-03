@@ -53,6 +53,7 @@ uint8_t gPortFramedBg[5];
 uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is this, the sprites while BG0CNT is: port_view.h)
 int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
+int16_t gPortFramedBgDy[4]; // (... a background moved down that many lines, while its BGxCNT is the one its mode was set with)
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
 static int sViewW = 256, sViewH = 192, sViewOx = 8;
@@ -205,9 +206,13 @@ void Ppu_BeginFrame(void)
         sAffLatchY[i] = R32(0x2C + i * 0x10);
         sAffX[i] = Sext28(sAffLatchX[i]);
         sAffY[i] = Sext28(sAffLatchY[i]);
-        // (sa3-3ds: the framed view's lines above the GBA screen's first)
-        sAffX[i] -= sOy * (int16_t)R16(0x22 + i * 0x10);
-        sAffY[i] -= sOy * (int16_t)R16(0x26 + i * 0x10);
+        // (sa3-3ds: the framed view's lines above the GBA screen's first;
+        // a background moved down: gPortFramedBgDy)
+        int down = sOy;
+        if (sFramed && R16(0x0C + i * 2) == gPortFramedBgCnt[2 + i])
+            down += gPortFramedBgDy[2 + i];
+        sAffX[i] -= down * (int16_t)R16(0x22 + i * 0x10);
+        sAffY[i] -= down * (int16_t)R16(0x26 + i * 0x10);
     }
 }
 
@@ -886,6 +891,7 @@ static void RenderObjects(int line, uint16_t dispcnt)
     sObjPrioMask = 0;
     if (!(dispcnt & 0x1000))
         return;
+    int splitLine = 0; // (sa3-3ds: a PORT_OBJFX_HSPLIT sprite on this line)
 
     for (int k = 0; k < sObjCount; k++) {
         const uint8_t *o = &gPortOam[sObjList[k] * 8];
@@ -937,6 +943,10 @@ static void RenderObjects(int line, uint16_t dispcnt)
         if (x >= sObjXWrap) x -= 512;
         if (fx & PORT_OBJFX_ZOOM2)
             x = gPortObjZoom[2] + (x - gPortObjZoom[0]) * 2;
+        if (fx & PORT_OBJFX_HSPLIT) {
+            x += (x < gPortObjSplit[0]) ? -gPortObjSplit[1] : gPortObjSplit[1];
+            splitLine = 1;
+        }
         x += sOx;
         if (x >= sW || x + boundW <= 0)
             continue;
@@ -1082,7 +1092,27 @@ static void RenderObjects(int line, uint16_t dispcnt)
                 sObjSemiAny = 1;
         }
     }
+    if (splitLine) {
+        // (the gap a PORT_OBJFX_HSPLIT sprite's halves left: its pixel at
+        // gPortObjSplit[2] where nothing else is)
+        int src = sOx + gPortObjSplit[2];
+        int x0 = sOx + gPortObjSplit[0] - gPortObjSplit[1], x1 = sOx + gPortObjSplit[0] + gPortObjSplit[1];
+        if (x0 < 0) x0 = 0;
+        if (x1 > sW) x1 = sW;
+        if (src >= 0 && src < sW && sObj.prio[src] < 4) {
+            for (int x = x0; x < x1; x++) {
+                if (sObj.prio[x] < 4)
+                    continue;
+                sObj.color[x] = sObj.color[src];
+                sObj.prio[x] = sObj.prio[src];
+                sObj.semi[x] = sObj.semi[src];
+                if (x < sObjMinX) sObjMinX = x;
+                if (x > sObjMaxX) sObjMaxX = x;
+            }
+        }
+    }
 }
+
 
 // --- Compositing -----------------------------------------------------------
 
@@ -1536,6 +1566,8 @@ static int FramedTextBg(int b, int line)
 {
     int mode = FramedMode(b);
     int hm = mode & 15, vm = mode >> 4;
+    if (R16(0x08 + b * 2) == gPortFramedBgCnt[b])
+        line -= gPortFramedBgDy[b]; // (moved down)
     int gy = line;
     uint16_t *out = sBg[b];
     if (vm == 0)

@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..3f1611c 100644
+index 25cbe5b..09fa1d2 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,61 @@
+@@ -44,6 +44,65 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -204,11 +204,15 @@ index 25cbe5b..3f1611c 100644
 +// renderer's port_view.h)
 +#define PORT_OBJFX_STRETCH 1 // (4 lines taller: rows gPortObjStretch[0] and [1] drawn 3 times each)
 +#define PORT_OBJFX_ZOOM2   2 // (twice as big: GBA (x, y) taken to gPortObjZoom[2] + (x - [0]) * 2, [3] + (y - [1]) * 2)
++#define PORT_OBJFX_HSPLIT  4 // (pieces left of column gPortObjSplit[0] moved [1] left, the rest [1] right, the gap filled from column [2])
++extern short gPortObjSplit[3];
++extern short gPortFramedBgDy[4]; // (a background moved down that many lines, while its BGxCNT stays as it was set with)
 +extern short gPortObjZoom[4];
 +extern short gPortObjStretch[2];
 +extern short gPortSpriteYMap[3]; // (Port_SpriteFx's ymap: y' = [1] + (y - [0]) * [2] / 2)
 +void Port_SpriteFx(void *sprite, unsigned char fx, short dx, unsigned char ymap); // (a Sprite)
 +void Port_SpriteFxClear(void);
++void Port_SpriteFxMove(void *sprite, unsigned char fx, short dx, short dy); // (sprite NULL: every other sprite)
 +#define PORT_FRAMED_BG_EXTRA(bg, flags, from, by) (gPortFramedBgCopy[bg][0] = (flags), gPortFramedBgCopy[bg][1] = (from), gPortFramedBgCopy[bg][2] = (by))
 +#undef VRAM_SIZE
 +#define VRAM_SIZE (0x18000 + (0x800 * (12))) // (screen blocks 48-59: the wide view's level maps)
@@ -219,7 +223,7 @@ index 25cbe5b..3f1611c 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +110,7 @@
+@@ -55,7 +114,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -228,7 +232,7 @@ index 25cbe5b..3f1611c 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +188,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +192,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -244,7 +248,7 @@ index 25cbe5b..3f1611c 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +208,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +212,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1226,10 +1230,42 @@ index d892581..97f2bd3 100644
  
  void ChaoMap_InitSprites(ChaoMap *chaomap)
 diff --git a/src/game/sa3/character_select.c b/src/game/sa3/character_select.c
-index 3a02712..79cb26a 100644
+index 3a02712..edfc4d6 100644
 --- a/src/game/sa3/character_select.c
 +++ b/src/game/sa3/character_select.c
-@@ -590,6 +590,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+@@ -563,6 +563,31 @@ static void InitSprites(CharacterSelect *cs)
+     cs->tilesCharacters[CS_CHARID_ACTIVE] = vram;
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the framed view: the "please select" banner (sprC4) and its text
++// (spr9C) 24 lines higher, the banner's halves pushed to the wide screen's
++// edges with its stripes between; every other sprite, and the name and its
++// ring (BG1, BG2), 16 lines lower (set again whenever BG1 and BG2 are)
++static void Port_CharSelectFramed(CharacterSelect *cs)
++{
++    if (!gPortFramedView) {
++        return;
++    }
++    Port_SpriteFxClear();
++    Port_SpriteFxMove(NULL, 0, 0, 16);
++    Port_SpriteFxMove(&cs->sprC4, PORT_OBJFX_HSPLIT, 0, -24);
++    Port_SpriteFxMove(&cs->spr9C, 0, 0, -24);
++    gPortObjSplit[0] = 120; // (its halves: x 0-119, 120-239)
++    gPortObjSplit[1] = (DISPLAY_WIDTH_MAX - DISPLAY_WIDTH) / 2;
++    gPortObjSplit[2] = 24 - gPortObjSplit[1]; // (a plain column of its stripes, past its left end)
++    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
++    PORT_FRAMED_BG(1, PORT_FRAME_CLIP);
++    gPortFramedBgDy[1] = 16;
++    PORT_FRAMED_BG(2, PORT_FRAME_CLIP);
++    gPortFramedBgDy[2] = 16;
++}
++#endif
++
+ static void InitBackgrounds(CharacterSelect *cs)
+ {
+     Background *bgA;
+@@ -590,6 +615,9 @@ static void InitBackgrounds(CharacterSelect *cs)
      cs->bg1B4.paletteOffset = 0;
      bgA->flags = BACKGROUND_FLAGS_BG_ID(0);
      DrawBackground(bgA);
@@ -1239,6 +1275,44 @@ index 3a02712..79cb26a 100644
  
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
+@@ -630,6 +658,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+     bgC->paletteOffset = 0;
+     bgC->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(2);
+     DrawBackground(bgC);
++#if PLATFORM_3DS
++    Port_CharSelectFramed(cs);
++#endif
+ }
+ 
+ void Task_80981A8(void)
+@@ -1750,6 +1781,9 @@ void Task_8099C9C()
+     cs->bg234.paletteOffset = 0;
+     bg->flags = BACKGROUND_FLAGS_BG_ID(2);
+     DrawBackground(bg);
++#if PLATFORM_3DS
++    Port_CharSelectFramed(cs);
++#endif
+     sub_809B69C(cs);
+     sub_809B6C0(cs);
+ 
+@@ -2116,6 +2150,9 @@ void sub_809A50C(CharacterSelect *cs)
+     bg->paletteOffset = 0;
+     bg->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(2);
+     DrawBackground(bg);
++#if PLATFORM_3DS
++    Port_CharSelectFramed(cs);
++#endif
+ }
+ 
+ void sub_809A644(CharacterSelect *cs)
+@@ -3221,4 +3258,7 @@ void TaskDestructor_CharacterSelect(Task *t)
+ {
+     CharacterSelect *cs = TASK_DATA(t);
+     VramFree(cs->sprC4.tiles);
++#if PLATFORM_3DS
++    Port_SpriteFxClear(); // (sa3-3ds: Port_CharSelectFramed's)
++#endif
+ }
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
 index 77c1491..80ec913 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
@@ -3969,10 +4043,10 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..f4a67b5 100644
+index 01961e2..f6ec6d6 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
-@@ -11,6 +11,59 @@
+@@ -11,6 +11,73 @@
  #include "constants/anim_commands.h"
  #include "constants/move_states.h"
  
@@ -3993,9 +4067,9 @@ index 01961e2..f4a67b5 100644
 +// (fx: PORT_OBJFX_*, kept with each of their OAM entries: gPortOamFx)
 +#define PORT_SPRITE_FX_MAX 16
 +static struct {
-+    Sprite *s;
++    Sprite *s; // (NULL: every sprite not given its own)
 +    u8 fx, ymap;
-+    s16 dx;
++    s16 dx, dy;
 +} sPortSpriteFx[PORT_SPRITE_FX_MAX];
 +static u8 sPortSpriteFxCount;
 +s16 gPortSpriteYMap[3];
@@ -4011,6 +4085,20 @@ index 01961e2..f4a67b5 100644
 +        sPortSpriteFx[sPortSpriteFxCount].fx = fx;
 +        sPortSpriteFx[sPortSpriteFxCount].dx = dx;
 +        sPortSpriteFx[sPortSpriteFxCount].ymap = ymap;
++        sPortSpriteFx[sPortSpriteFxCount].dy = 0;
++        sPortSpriteFxCount++;
++    }
++}
++
++// ... moved by (dx, dy)
++void Port_SpriteFxMove(void *sprite, u8 fx, s16 dx, s16 dy)
++{
++    if (sPortSpriteFxCount < PORT_SPRITE_FX_MAX) {
++        sPortSpriteFx[sPortSpriteFxCount].s = sprite;
++        sPortSpriteFx[sPortSpriteFxCount].fx = fx;
++        sPortSpriteFx[sPortSpriteFxCount].dx = dx;
++        sPortSpriteFx[sPortSpriteFxCount].dy = dy;
++        sPortSpriteFx[sPortSpriteFxCount].ymap = 0;
 +        sPortSpriteFxCount++;
 +    }
 +}
@@ -4032,7 +4120,7 @@ index 01961e2..f4a67b5 100644
  extern const AnimationCommandFunc animCmdTable[];
  
  #define ReadInstruction(script, cursor) ((void *)(script) + (cursor * sizeof(s32)))
-@@ -720,6 +773,9 @@ void sa2__sub_8004E14(Sprite *s, SpriteTransform *transform)
+@@ -720,6 +787,9 @@ void sa2__sub_8004E14(Sprite *s, SpriteTransform *transform)
  
  void DisplaySprite(Sprite *s)
  {
@@ -4042,7 +4130,7 @@ index 01961e2..f4a67b5 100644
      OamData *oam;
      s32 x;
      s32 y;
-@@ -773,6 +829,26 @@ void DisplaySprite(Sprite *s)
+@@ -773,6 +843,34 @@ void DisplaySprite(Sprite *s)
      s->numSubFrames = (u8)dimensions->base.numSubframes;
      x = s->x;
      y = s->y;
@@ -4051,17 +4139,25 @@ index 01961e2..f4a67b5 100644
 +    y += gPortSceneOffsetY;
 +    {
 +        // (a sprite with effects: Port_SpriteFx; moved after the culling below)
-+        s32 k;
++        s32 k, found = -1;
 +        portFxDx = portFxDy = 0;
 +        sPortCurFx = 0;
 +        for (k = 0; k < sPortSpriteFxCount; k++) {
 +            if (sPortSpriteFx[k].s == s) {
-+                sPortCurFx = sPortSpriteFx[k].fx;
-+                portFxDx = sPortSpriteFx[k].dx;
-+                if (sPortSpriteFx[k].ymap) {
-+                    portFxDy = gPortSpriteYMap[1] + ((s->y - gPortSpriteYMap[0]) * gPortSpriteYMap[2]) / 2 - s->y;
-+                }
++                found = k;
 +                break;
++            }
++            if (sPortSpriteFx[k].s == NULL && found < 0) {
++                found = k;
++            }
++        }
++        if (found >= 0) {
++            k = found;
++            sPortCurFx = sPortSpriteFx[k].fx;
++            portFxDx = sPortSpriteFx[k].dx;
++            portFxDy = sPortSpriteFx[k].dy;
++            if (sPortSpriteFx[k].ymap) {
++                portFxDy = gPortSpriteYMap[1] + ((s->y - gPortSpriteYMap[0]) * gPortSpriteYMap[2]) / 2 - s->y;
 +            }
 +        }
 +    }
@@ -4069,7 +4165,7 @@ index 01961e2..f4a67b5 100644
      if (s->frameFlags & SPRITE_FLAG_MASK_17) {
          x -= gSpriteOffset.x;
          y -= gSpriteOffset.y;
-@@ -833,6 +909,9 @@ void DisplaySprite(Sprite *s)
+@@ -833,6 +931,9 @@ void DisplaySprite(Sprite *s)
          for (i = 0; i < dimensions->base.numSubframes; i++) {
              oam = OamMalloc(GET_SPRITE_OAM_ORDER(s));
              if (iwram_end == oam) {
@@ -4079,7 +4175,7 @@ index 01961e2..f4a67b5 100644
                  return;
              }
  
-@@ -893,9 +972,21 @@ void DisplaySprite(Sprite *s)
+@@ -893,9 +994,21 @@ void DisplaySprite(Sprite *s)
                      sprX = (sprWidth - gOamShapesSizes[shapeAndSize][0]) - sprX;
                  }
              }
@@ -4101,7 +4197,7 @@ index 01961e2..f4a67b5 100644
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -939,6 +1030,9 @@ void DisplaySprite(Sprite *s)
+@@ -939,6 +1052,9 @@ void DisplaySprite(Sprite *s)
              }
          }
      }
@@ -4111,7 +4207,7 @@ index 01961e2..f4a67b5 100644
  }
  
  NONMATCH("asm/non_matching/engine/sub_80C07E0.inc", void sub_80C07E0(Sprite *sprite)) { }
-@@ -963,6 +1057,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -963,6 +1079,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
          sprite->numSubFrames = sprDims->numSubframes;
          x = sprite->x;
          y = sprite->y;
@@ -4122,7 +4218,7 @@ index 01961e2..f4a67b5 100644
  
          if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
              x -= gSpriteOffset.x;
-@@ -1077,6 +1175,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -1077,6 +1197,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -4130,7 +4226,7 @@ index 01961e2..f4a67b5 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1199,10 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1221,10 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -4141,7 +4237,7 @@ index 01961e2..f4a67b5 100644
      }
  
      return result;
-@@ -1123,6 +1226,11 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1248,11 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;
