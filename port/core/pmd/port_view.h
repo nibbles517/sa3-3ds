@@ -94,6 +94,7 @@ extern uint16_t gPortFramedBgCnt[5]; // ([4]: the sprites' mode, while BG0CNT is
 // with)
 #define PORT_FRAME_SHIFT  1
 #define PORT_FRAME_RCLAMP 2
+#define PORT_FRAME_MAPW   4 // (with PORT_FRAME_WRAP: past the GBA screen's edges, where the map's columns [1] on (not drawn) or before 0 would show, mirrored at its edges)
 extern int16_t gPortFramedBgCopy[4][3];
 // ... an affine background (BG2, BG3) as the hardware draws it but, on the
 // game's lines before this one, mirrored sideways at the GBA screen's edges

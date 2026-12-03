@@ -1550,6 +1550,22 @@ static int FramedCopy(int b, int any)
     }
     if (c[0] & PORT_FRAME_RCLAMP)
         for (int x = sOx + GBA_W; x < sW; x++) out[x] = out[sOx + GBA_W - 1];
+    if (c[0] & PORT_FRAME_MAPW) {
+        // (past the GBA screen's edges, where the map isn't drawn, [1]
+        // columns on from its left: mirrored at the GBA screen's edges)
+        uint16_t cnt = R16(0x08 + b * 2);
+        int mapW = (cnt & 0x4000) ? 512 : 256;
+        int hofs = R16(0x10 + b * 4) & 0x1FF;
+        int l = sOx, r = sOx + GBA_W;
+        for (int x = 0; x < l; x++) {
+            int mx = (((hofs + x - sOx) % mapW) + mapW) % mapW;
+            if (hofs + x - sOx < 0 || mx >= c[1]) out[x] = out[l + (l - 1 - x)];
+        }
+        for (int x = r; x < sW; x++) {
+            int mx = (hofs + x - sOx) % mapW;
+            if (hofs + x - sOx >= mapW || mx >= c[1]) out[x] = out[r - 1 - (x - r)];
+        }
+    }
     any = 0;
     for (int x = 0; x < sW && !any; x++) any = !(out[x] & TRANSPARENT);
     sBgSrc[b] = out;

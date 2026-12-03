@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..09fa1d2 100644
+index 25cbe5b..9d5c7ba 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,65 @@
+@@ -44,6 +44,66 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -183,6 +183,7 @@ index 25cbe5b..09fa1d2 100644
 +extern short gPortFramedBgCopy[4][3]; // (text backgrounds, after the modes: flags [0], the column [1] and distance [2] below)
 +#define PORT_FRAME_SHIFT  1 // (from GBA column [1] on, the line moved [2] columns right)
 +#define PORT_FRAME_RCLAMP 2 // (the pixel at the GBA screen's right edge carried on past it)
++#define PORT_FRAME_MAPW   4 // (with PORT_FRAME_WRAP: where the map's columns [1] on, or before 0, would show past the edges: mirrored)
 +extern short gPortFramedAffineSplit[2]; // (BG2, BG3, PORT_FRAME_WRAP: lines before this one mirrored sideways)
 +extern int gPortFramedOy;               // (the GBA screen's top on the wide one; -1: in the middle)
 +extern unsigned char gPortFramedDecor;  // (a thin picture frame around gPortFramedDecorRect: x, y, w, h)
@@ -223,7 +224,7 @@ index 25cbe5b..09fa1d2 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +114,7 @@
+@@ -55,7 +115,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -232,7 +233,7 @@ index 25cbe5b..09fa1d2 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +192,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +193,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -248,7 +249,7 @@ index 25cbe5b..09fa1d2 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +212,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +213,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1230,52 +1231,50 @@ index d892581..97f2bd3 100644
  
  void ChaoMap_InitSprites(ChaoMap *chaomap)
 diff --git a/src/game/sa3/character_select.c b/src/game/sa3/character_select.c
-index 3a02712..edfc4d6 100644
+index 3a02712..8bd9ed0 100644
 --- a/src/game/sa3/character_select.c
 +++ b/src/game/sa3/character_select.c
-@@ -563,6 +563,31 @@ static void InitSprites(CharacterSelect *cs)
+@@ -563,6 +563,25 @@ static void InitSprites(CharacterSelect *cs)
      cs->tilesCharacters[CS_CHARID_ACTIVE] = vram;
  }
  
 +#if PLATFORM_3DS
 +// sa3-3ds: the framed view: the "please select" banner (sprC4) and its text
 +// (spr9C) 24 lines higher, the banner's halves pushed to the wide screen's
-+// edges with its stripes between; every other sprite, and the name and its
-+// ring (BG1, BG2), 16 lines lower (set again whenever BG1 and BG2 are)
++// edges with its stripes between
 +static void Port_CharSelectFramed(CharacterSelect *cs)
 +{
 +    if (!gPortFramedView) {
 +        return;
 +    }
 +    Port_SpriteFxClear();
-+    Port_SpriteFxMove(NULL, 0, 0, 16);
 +    Port_SpriteFxMove(&cs->sprC4, PORT_OBJFX_HSPLIT, 0, -24);
 +    Port_SpriteFxMove(&cs->spr9C, 0, 0, -24);
 +    gPortObjSplit[0] = 120; // (its halves: x 0-119, 120-239)
 +    gPortObjSplit[1] = (DISPLAY_WIDTH_MAX - DISPLAY_WIDTH) / 2;
 +    gPortObjSplit[2] = 24 - gPortObjSplit[1]; // (a plain column of its stripes, past its left end)
 +    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
-+    PORT_FRAMED_BG(1, PORT_FRAME_CLIP);
-+    gPortFramedBgDy[1] = 16;
-+    PORT_FRAMED_BG(2, PORT_FRAME_CLIP);
-+    gPortFramedBgDy[2] = 16;
 +}
 +#endif
 +
  static void InitBackgrounds(CharacterSelect *cs)
  {
      Background *bgA;
-@@ -590,6 +615,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+@@ -590,6 +609,13 @@ static void InitBackgrounds(CharacterSelect *cs)
      cs->bg1B4.paletteOffset = 0;
      bgA->flags = BACKGROUND_FLAGS_BG_ID(0);
      DrawBackground(bgA);
 +#if PLATFORM_3DS
-+    PORT_FRAMED_BG(0, PORT_FRAME_MIRROR); // (sa3-3ds: the framed view: the backdrop mirrored at the edges)
++    // sa3-3ds: the framed view: the backdrop as its map has it past the GBA
++    // screen's edges (the partner's panel beside the player's), mirrored
++    // where the map isn't drawn (past its 360 columns, or before its first)
++    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_MIRROR));
++    PORT_FRAMED_BG_EXTRA(0, PORT_FRAME_MAPW, 360, 0);
 +#endif
  
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
-@@ -630,6 +658,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+@@ -630,6 +656,9 @@ static void InitBackgrounds(CharacterSelect *cs)
      bgC->paletteOffset = 0;
      bgC->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(2);
      DrawBackground(bgC);
@@ -1285,7 +1284,7 @@ index 3a02712..edfc4d6 100644
  }
  
  void Task_80981A8(void)
-@@ -1750,6 +1781,9 @@ void Task_8099C9C()
+@@ -1750,6 +1779,9 @@ void Task_8099C9C()
      cs->bg234.paletteOffset = 0;
      bg->flags = BACKGROUND_FLAGS_BG_ID(2);
      DrawBackground(bg);
@@ -1295,7 +1294,7 @@ index 3a02712..edfc4d6 100644
      sub_809B69C(cs);
      sub_809B6C0(cs);
  
-@@ -2116,6 +2150,9 @@ void sub_809A50C(CharacterSelect *cs)
+@@ -2116,6 +2148,9 @@ void sub_809A50C(CharacterSelect *cs)
      bg->paletteOffset = 0;
      bg->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(2);
      DrawBackground(bg);
@@ -1305,7 +1304,7 @@ index 3a02712..edfc4d6 100644
  }
  
  void sub_809A644(CharacterSelect *cs)
-@@ -3221,4 +3258,7 @@ void TaskDestructor_CharacterSelect(Task *t)
+@@ -3221,4 +3256,7 @@ void TaskDestructor_CharacterSelect(Task *t)
  {
      CharacterSelect *cs = TASK_DATA(t);
      VramFree(cs->sprC4.tiles);
@@ -2599,34 +2598,28 @@ index b4d12b2..81de1f1 100644
      gHBlankCopyTarget = (void *)&REG_WIN0H;
      gHBlankCopySize = sizeof(winreg_t);
 diff --git a/src/game/sa3/options/options_menu.c b/src/game/sa3/options/options_menu.c
-index 86fd92c..3ec7aa8 100644
+index 86fd92c..81e6d09 100644
 --- a/src/game/sa3/options/options_menu.c
 +++ b/src/game/sa3/options/options_menu.c
-@@ -405,6 +405,38 @@ void sub_808B4EC(OptionsMenu *options)
+@@ -405,6 +405,32 @@ void sub_808B4EC(OptionsMenu *options)
      bg1->paletteOffset = 0;
      bg1->flags = BACKGROUND_FLAGS_BG_ID(1);
      DrawBackground(bg1);
 +#if PLATFORM_3DS
 +    // sa3-3ds: the framed view: the options' rows at the wide screen's right
-+    // edge (79 columns further right, BG1's panel with them), each 4 lines
-+    // thicker and 24 lines apart instead of 16 (their y: 29 + 16i taken to
-+    // 10 + 24i); the OPTIONS title twice as big, at the screen's left edge,
-+    // 16 lines from its top (the sprites' effects: Port_SpriteFx)
++    // edge (79 columns further right, BG1's panel with them); the OPTIONS
++    // title twice as big, at the screen's left edge, 16 lines from its top
++    // (the sprites' effects: Port_SpriteFx)
 +    if (gPortFramedView) {
 +        u8 i;
 +        Port_SpriteFxClear();
-+        gPortSpriteYMap[0] = 29;
-+        gPortSpriteYMap[1] = 10;
-+        gPortSpriteYMap[2] = 3;
-+        gPortObjStretch[0] = 4; // (rows 4 and 12: the bars' plain lines, above and below their text)
-+        gPortObjStretch[1] = 12;
 +        for (i = 0; i < ARRAY_COUNT(options->spr16C); i++) {
-+            Port_SpriteFx(&options->spr16C[i], PORT_OBJFX_STRETCH, 79, TRUE);
++            Port_SpriteFx(&options->spr16C[i], 0, 79, FALSE);
 +        }
-+        Port_SpriteFx(&options->spr2AC, PORT_OBJFX_STRETCH, 79, TRUE);
-+        Port_SpriteFx(&options->spr2D4, PORT_OBJFX_STRETCH, 79, TRUE);
-+        Port_SpriteFx(&options->spr2FC, PORT_OBJFX_STRETCH, 79, TRUE);
-+        Port_SpriteFx(&options->spr324, PORT_OBJFX_STRETCH, 79, TRUE);
++        Port_SpriteFx(&options->spr2AC, 0, 79, FALSE);
++        Port_SpriteFx(&options->spr2D4, 0, 79, FALSE);
++        Port_SpriteFx(&options->spr2FC, 0, 79, FALSE);
++        Port_SpriteFx(&options->spr324, 0, 79, FALSE);
 +        // (the title's top left, GBA (0, 9), at the screen's (0, 16): GBA (-80, -24))
 +        gPortObjZoom[0] = 0;
 +        gPortObjZoom[1] = 9;
@@ -2634,14 +2627,14 @@ index 86fd92c..3ec7aa8 100644
 +        gPortObjZoom[3] = 16 - (DISPLAY_HEIGHT_MAX - DISPLAY_HEIGHT) / 2;
 +        Port_SpriteFx(&options->spr34C, PORT_OBJFX_ZOOM2, 0, FALSE);
 +        PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
-+        PORT_FRAMED_BG(1, PORT_FRAME_HV(PORT_FRAME_CLIP, PORT_FRAME_CLAMP)); // (its stripe down to the screen's bottom, past the rows)
++        PORT_FRAMED_BG(1, PORT_FRAME_CLIP);
 +        PORT_FRAMED_BG_EXTRA(1, PORT_FRAME_SHIFT, -((DISPLAY_WIDTH_MAX - DISPLAY_WIDTH) / 2), 79);
 +    }
 +#endif
  }
  
  void Task_OptionsInit(void)
-@@ -872,7 +904,11 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -872,7 +898,11 @@ void sub_808BEEC(OptionsMenu *options)
              options->unk12 += 1;
              var_r5 += 1;
          } else {
@@ -2654,7 +2647,7 @@ index 86fd92c..3ec7aa8 100644
              *offsets = gUnknown_080D6E54[0][0];
  #else
              // BUG: Pointer gets downcast to s16!
-@@ -881,6 +917,14 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -881,6 +911,14 @@ void sub_808BEEC(OptionsMenu *options)
              offsets += 1;
          }
      }
