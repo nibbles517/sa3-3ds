@@ -48,12 +48,15 @@ int gPortSceneOffsetX, gPortSceneOffsetY;
 
 static bool8 sWideWanted = TRUE;
 
+extern void Port_SpriteFxClear(void);
+
 static void SetView(bool8 wide)
 {
     gPortWideView = wide;
     gPortFramedView = !wide && sWideWanted;
     memset(gPortFramedBg, PORT_FRAME_CLIP, sizeof(gPortFramedBg));
     memset(gPortFramedBgCopy, 0, sizeof(gPortFramedBgCopy));
+    Port_SpriteFxClear(); // (sprite.c)
     gPortFramedAffineSplit[0] = gPortFramedAffineSplit[1] = 0;
     gPortFramedOy = -1;
     gPortFramedDecor = 0;

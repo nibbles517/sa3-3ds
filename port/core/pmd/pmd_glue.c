@@ -15,6 +15,9 @@ uint64_t (*gPpuTicks)(void);
 uint64_t gPpuProf[3];
 uint32_t gPpuStat[PPU_ST_COUNT];
 int16_t gPortOamY[128];
+uint8_t gPortOamFx[128];   // (sa3-3ds: each OAM entry's effect in the framed view: port_view.h)
+int16_t gPortObjZoom[4];   // (... PORT_OBJFX_ZOOM2's anchors)
+int16_t gPortObjStretch[2]; // (... PORT_OBJFX_STRETCH's rows)
 struct PortWinX gPortWin1X[SCREEN_H_MAX];
 
 // Drawing list: not used (yet)

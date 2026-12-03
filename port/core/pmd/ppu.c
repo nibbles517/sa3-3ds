@@ -901,12 +901,17 @@ static void RenderObjects(int line, uint16_t dispcnt)
         int w = sObjW[shape][size], h = sObjH[shape][size];
         int boundW = w, boundH = h;
         if (affine && (a0 & 0x200)) { boundW *= 2; boundH *= 2; }
+        int fx = (sFramed && !affine) ? gPortOamFx[sObjList[k]] : 0; // (sa3-3ds: port_view.h)
+        if (fx & PORT_OBJFX_ZOOM2) { boundW = w * 2; boundH = h * 2; }
+        else if (fx & PORT_OBJFX_STRETCH) boundH = h + 4;
 
         int y = a0 & 0xFF;
         int wholeY = gPortOamY[sObjList[k]];
         if (sWide && (wholeY & 0xFF) == y)
             y = wholeY; // the game's y, whole (port_view.h)
         else if (y + boundH > 256) y -= 256;
+        if (fx & PORT_OBJFX_ZOOM2)
+            y = gPortObjZoom[3] + (y - gPortObjZoom[1]) * 2;
         if (line < y || line >= y + boundH)
             continue;
         gPpuStat[PPU_ST_OBJ_ROWS]++; // (sa3-3ds: the profile)
@@ -930,6 +935,8 @@ static void RenderObjects(int line, uint16_t dispcnt)
             continue;
         int x = a1 & 0x1FF;
         if (x >= sObjXWrap) x -= 512;
+        if (fx & PORT_OBJFX_ZOOM2)
+            x = gPortObjZoom[2] + (x - gPortObjZoom[0]) * 2;
         x += sOx;
         if (x >= sW || x + boundW <= 0)
             continue;
@@ -985,6 +992,27 @@ static void RenderObjects(int line, uint16_t dispcnt)
 
         int hflip = (a1 >> 12) & 1;
         int vflip = (a1 >> 13) & 1;
+        if (fx & PORT_OBJFX_ZOOM2) {
+            // (twice as big: each texel 2x2 pixels)
+            int zty = row >> 1;
+            if (vflip) zty = h - 1 - zty;
+            unsigned zRowTile = tileNum + (zty >> 3) * rowStride;
+            int zbx0 = x < 0 ? -x : 0, zbx1 = (x + boundW > sW) ? sW - x : boundW;
+            for (int bx = zbx0; bx < zbx1; bx++) {
+                int tx = bx >> 1;
+                if (hflip) tx = w - 1 - tx;
+                unsigned idx = ObjTexel(zRowTile + (tx >> 3) * tileStep, tx, zty, color256);
+                if (idx)
+                    ObjPlot(x + bx, idx, mode, prio, color256, palBank);
+            }
+            continue;
+        }
+        if (fx & PORT_OBJFX_STRETCH) {
+            // (4 lines taller: rows s1 and s2 drawn 3 times each)
+            int s1 = gPortObjStretch[0], s2 = gPortObjStretch[1];
+            if (row > s1 + 2) row = (row - 2 > s2 + 2) ? row - 4 : (row - 2 > s2) ? s2 : row - 2;
+            else if (row > s1) row = s1;
+        }
         int ty = vflip ? h - 1 - row : row;
         unsigned rowTile = tileNum + (ty >> 3) * rowStride;
         int bx0 = x < 0 ? -x : 0;

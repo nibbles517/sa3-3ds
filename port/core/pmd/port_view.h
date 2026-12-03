@@ -29,6 +29,16 @@ void Port_UpdateScreenSize(void);
 // with OAM by the game (sprite.c); used for an entry while its low 8 bits
 // still match the entry's y.
 extern int16_t gPortOamY[128];
+// sa3-3ds: each OAM entry's effect in the framed view (copied with OAM:
+// core.c; set by a screen through sprite.c's Port_SpriteFx):
+// PORT_OBJFX_STRETCH: 4 lines taller, its rows gPortObjStretch[0] and [1]
+// drawn 3 times each; PORT_OBJFX_ZOOM2: twice as big, its GBA position
+// (x, y) taken to gPortObjZoom[2] + (x - [0]) * 2, [3] + (y - [1]) * 2
+#define PORT_OBJFX_STRETCH 1
+#define PORT_OBJFX_ZOOM2   2
+extern uint8_t gPortOamFx[128];
+extern int16_t gPortObjZoom[4];
+extern int16_t gPortObjStretch[2];
 
 // Window 1's edges in screen x (wide view) for lines where the game worked
 // them out from positions past the GBA screen's edges, which WIN1H cannot
