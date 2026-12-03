@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..9986097 100644
+index 25cbe5b..13bb7dd 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,42 @@
+@@ -44,6 +44,48 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -185,6 +185,12 @@ index 25cbe5b..9986097 100644
 +extern unsigned char gPortFramedDecor;  // (a thin picture frame around gPortFramedDecorRect: x, y, w, h)
 +extern short gPortFramedDecorRect[4];
 +extern unsigned short gPortFramedDecorCnt; // (... while BG0 is on with this BG0CNT)
++extern unsigned char gPortFramedZoom; // (a part of the GBA screen drawn this many times as big: x, y, w, h)
++extern short gPortFramedZoomRect[4];
++extern unsigned short gPortFramedZoomCnt; // (... while BG0CNT is this)
++#define PORT_FRAMED_ZOOM(n, x, y, w, h)                                                                               \
++    (gPortFramedZoomRect[0] = (x), gPortFramedZoomRect[1] = (y), gPortFramedZoomRect[2] = (w),                        \
++     gPortFramedZoomRect[3] = (h), gPortFramedZoomCnt = gBgCntRegs[0], gPortFramedZoom = (n))
 +#define PORT_FRAMED_DECOR(x, y, w, h)                                                                                 \
 +    (gPortFramedDecorRect[0] = (x), gPortFramedDecorRect[1] = (y), gPortFramedDecorRect[2] = (w),                     \
 +     gPortFramedDecorRect[3] = (h), gPortFramedDecorCnt = gBgCntRegs[0], gPortFramedDecor = 1)
@@ -200,7 +206,7 @@ index 25cbe5b..9986097 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +91,7 @@
+@@ -55,7 +97,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -209,7 +215,7 @@ index 25cbe5b..9986097 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +169,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +175,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -225,7 +231,7 @@ index 25cbe5b..9986097 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +189,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +195,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1211,7 +1217,7 @@ index 3a02712..79cb26a 100644
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..cf8adea 100644
+index 77c1491..18604bf 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -2764,6 +2764,9 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
@@ -1224,17 +1230,26 @@ index 77c1491..cf8adea 100644
  }
  
  void sub_80A6F34(CreditsRelated12C *strc12C)
-@@ -4084,6 +4087,9 @@ void CreateCredRelatedStrc90(u8 arg0)
+@@ -4084,6 +4087,18 @@ void CreateCredRelatedStrc90(u8 arg0)
  #endif
      bg->flags = 4;
      DrawBackground(bg);
 +#if PLATFORM_3DS
-+    PORT_FRAMED_BG(0, PORT_FRAME_CLIP); // (sa3-3ds: the framed view: the credits' pictures, as on the GBA)
++    // sa3-3ds: the framed view: the credits' pictures, 3 times as big (128x80:
++    // the wide screen's height); the last one, the band the credits roll
++    // over (240x80, its map 45 tiles wide), twice as big: its left 200
++    // columns, where the names are, across the wide screen
++    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
++    if (bg->xTiles >= 45) {
++        PORT_FRAMED_ZOOM(2, 0, 40, 200, 80);
++    } else {
++        PORT_FRAMED_ZOOM(3, 56, 40, 128, 80);
++    }
 +#endif
  }
  
  void Task_90_80A8858()
-@@ -4348,6 +4354,13 @@ void sub_80A8C80(void)
+@@ -4348,6 +4363,13 @@ void sub_80A8C80(void)
          bg->flags = 4;
          DrawBackground(bg);
      }
@@ -1248,6 +1263,43 @@ index 77c1491..cf8adea 100644
  }
  
  void Task_48_A_80A8D24(void)
+@@ -4725,11 +4747,21 @@ void Task_E04_80A94EC(void)
+         return;
+     }
+     if (strcE04->unk1 == 0x10) {
++#if PLATFORM_3DS
++        // (sa3-3ds: read before the task, and its data, is gone)
++        u8 which = strcE04->unk0;
++        TasksDestroyAll();
++        PAUSE_BACKGROUNDS_QUEUE();
++        gBgSpritesCount = 0;
++        PAUSE_GRAPHICS_QUEUE();
++        sub_80ABD44(which);
++#else
+         TasksDestroyAll();
+         PAUSE_BACKGROUNDS_QUEUE();
+         gBgSpritesCount = 0;
+         PAUSE_GRAPHICS_QUEUE();
+         sub_80ABD44(strcE04->unk0);
++#endif
+         return;
+     }
+ 
+@@ -6720,6 +6752,14 @@ void sub_80ABD44(u8 a)
+     strc62C->unkC = 0;
+     strc62C->unk2 = 0;
+     strc62C->unk0 = a;
++#if PLATFORM_3DS
++    // sa3-3ds: the framed view: the true ending's credits roll over its last
++    // picture (the band: CreateCredRelatedStrc90), still twice as big (the
++    // tasks were all destroyed before this: the view chosen again)
++    if (a != 0) {
++        PORT_FRAMED_ZOOM(2, 0, 40, 200, 80);
++    }
++#endif
+ 
+     if (FLAGS_20000 & gFlags) {
+         CopyObjPaletteMasked(gUnknown_080DB824, 0x70U, 0x10U);
 diff --git a/src/game/sa3/cutscenes/new_game_opening.c b/src/game/sa3/cutscenes/new_game_opening.c
 index 157ba26..9d6829d 100644
 --- a/src/game/sa3/cutscenes/new_game_opening.c

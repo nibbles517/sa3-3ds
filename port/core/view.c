@@ -35,6 +35,12 @@ int gPortFramedOy = -1;
 unsigned char gPortFramedDecor;
 short gPortFramedDecorRect[4];
 unsigned short gPortFramedDecorCnt; // (... while BG0 is on with this BG0CNT: the picture's)
+// ... a part of the GBA screen (x, y, w, h) drawn this many times as big in
+// the middle of the wide screen while BG0CNT is gPortFramedZoomCnt (the
+// credits' pictures)
+unsigned char gPortFramedZoom;
+short gPortFramedZoomRect[4];
+unsigned short gPortFramedZoomCnt;
 // Where a scene laid out for the GBA's screen is drawn in the wide view
 // (centered: Port_ChooseCenteredSceneView), added to sprites' positions by
 // DisplaySprite (sprite.c). 0 in every other view.
@@ -50,6 +56,7 @@ static void SetView(bool8 wide)
     gPortFramedAffineSplit[0] = gPortFramedAffineSplit[1] = 0;
     gPortFramedOy = -1;
     gPortFramedDecor = 0;
+    gPortFramedZoom = 0;
     gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
     gPortSceneOffsetX = gPortSceneOffsetY = 0;

@@ -189,6 +189,34 @@ static void DrawDecor(uint16_t *out, int outW, int outH, int ox, int oy)
     }
 }
 
+// The framed view's zoom (view.c, gPortFramedZoom): a part of the GBA
+// screen (GBA coordinates) drawn that many times as big in the middle of the
+// wide screen, black around it
+static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy)
+{
+    static uint16_t src[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
+    int n = gPortFramedZoom;
+    int sx = ox + gPortFramedZoomRect[0], sy = oy + gPortFramedZoomRect[1];
+    int sw = gPortFramedZoomRect[2], sh = gPortFramedZoomRect[3];
+    int dw = sw * n, dh = sh * n, dx = (outW - dw) / 2, dy = (outH - dh) / 2;
+    for (int y = 0; y < sh; y++)
+        for (int x = 0; x < sw; x++)
+            src[y * sw + x] = out[(sy + y) * outW + sx + x];
+    memset(out, 0, outW * outH * sizeof(uint16_t));
+    for (int y = 0; y < dh; y++) {
+        int oyy = dy + y;
+        if (oyy < 0 || oyy >= outH)
+            continue;
+        const uint16_t *s = &src[(y / n) * sw];
+        uint16_t *d = &out[oyy * outW];
+        for (int x = 0; x < dw; x++) {
+            int oxx = dx + x;
+            if (oxx >= 0 && oxx < outW)
+                d[oxx] = s[x / n];
+        }
+    }
+}
+
 void Ppu_DrawFramePmd(uint16_t *out)
 {
     uint64_t (*ticks)(void) = gPpuTicks;
@@ -231,6 +259,8 @@ void Ppu_DrawFramePmd(uint16_t *out)
                 Ppu_RenderLine(s - oy, &out[s * outW]);
             if (framed && gPortFramedDecor && (*(u16 *)&REG_BASE[0] & 0x100) && *(u16 *)&REG_BASE[0x08] == gPortFramedDecorCnt)
                 DrawDecor(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
+            if (framed && gPortFramedZoom > 1 && *(u16 *)&REG_BASE[0x08] == gPortFramedZoomCnt)
+                DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
         }
         uint64_t c = ticks ? ticks() : 0;
         LineEnd();

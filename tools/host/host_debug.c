@@ -158,7 +158,9 @@ void HostDebug_MovePlayer(int x, int y)
 void HostDebug_PrintRegs(void)
 {
     int b;
-    printf("dispcnt %04X wide %d framed %d oy %d\n", gDispCnt, gPortWideView, gPortFramedView, gPortFramedOy);
+    printf("dispcnt %04X wide %d framed %d oy %d zoom %d (%d,%d %dx%d) for cnt %04X decor %d\n", gDispCnt, gPortWideView,
+           gPortFramedView, gPortFramedOy, gPortFramedZoom, gPortFramedZoomRect[0], gPortFramedZoomRect[1],
+           gPortFramedZoomRect[2], gPortFramedZoomRect[3], gPortFramedZoomCnt, gPortFramedDecor);
     printf("player %d,%d cam %d,%d unk6A %d level %d\n", I(gPlayers[gStageData.playerIndex].qWorldX),
            I(gPlayers[gStageData.playerIndex].qWorldY), gCamera.x, gCamera.y, gCamera.unk6A, gStageData.currentLevel);
     for (b = 0; b < 4; b++) {
