@@ -829,10 +829,10 @@ index 32caf61..f12a98e 100644
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
 diff --git a/src/game/code_1_3.c b/src/game/code_1_3.c
-index 18e6048..1acea83 100644
+index 18e6048..c260e84 100644
 --- a/src/game/code_1_3.c
 +++ b/src/game/code_1_3.c
-@@ -22,6 +22,20 @@
+@@ -22,6 +22,61 @@
  #include "constants/songs.h"
  #include "constants/tilemaps.h"
  
@@ -850,10 +850,51 @@ index 18e6048..1acea83 100644
 +#define SCENE_H DISPLAY_HEIGHT
 +#endif
 +
++#if PLATFORM_3DS
++// sa3-3ds: the act clear results (the Strc_2A4 task) laid out as the boss
++// clear scene's: the GBA's layout centered in the wide view, its band across
++// the whole screen. The stage keeps running behind it, so the offset is
++// only for the results' own sprites.
++#define ACT_RES_OX ((DISPLAY_WIDTH - 240) / 2)
++#define ACT_RES_OY ((DISPLAY_HEIGHT - 160) / 2)
++static void PortActResults_Display(Sprite *s)
++{
++    int ox = gPortSceneOffsetX, oy = gPortSceneOffsetY;
++    if (ox == 0 && oy == 0) {
++        gPortSceneOffsetX = ACT_RES_OX;
++        gPortSceneOffsetY = ACT_RES_OY;
++    }
++    DisplaySprite(s);
++    gPortSceneOffsetX = ox;
++    gPortSceneOffsetY = oy;
++}
++// The band's window (WIN1), its values in the GBA's lines: while it closes
++// from the whole screen to the band (68-92), from the screen's edges
++static void PortActResults_SetWindow(u8 left, u8 right, s32 top, s32 bottom, bool32 closing)
++{
++    s32 oy = ACT_RES_OY;
++    if (oy != 0) {
++        if (closing && top < 68 && bottom > 92) {
++            top = top * (68 + oy) / 68;
++            bottom = DISPLAY_HEIGHT - (160 - bottom) * (68 + oy) / 68;
++        } else {
++            top += oy;
++            bottom += oy;
++        }
++    }
++    gWinRegs[1] = WIN_RANGE(left, right);
++    gWinRegs[3] = WIN_RANGE(top, bottom);
++}
++#define ACT_RES_WINDOW(strc, closing) PortActResults_SetWindow((strc)->unk28C, (strc)->unk28E, (strc)->unk28D, (strc)->unk28F, closing)
++#else
++#define ACT_RES_WINDOW(strc, closing)                                                                                                      \
++    (gWinRegs[1] = WIN_RANGE((strc)->unk28C, (strc)->unk28E), gWinRegs[3] = WIN_RANGE((strc)->unk28D, (strc)->unk28F))
++#endif
++
  /* TODO: Cleanup declarations and *possibly* split this module.
           (but not before documenting what all this is!) */
  
-@@ -257,6 +271,9 @@ void sub_8053128(s16 character1, s16 character2)
+@@ -257,6 +312,9 @@ void sub_8053128(s16 character1, s16 character2)
      Strc_220_sub_8053128 *strc220;
      ScreenFade *fade;
  
@@ -863,7 +904,7 @@ index 18e6048..1acea83 100644
      strc220 = TASK_DATA(TaskCreate(Task_220_8053904, sizeof(Strc_220_sub_8053128), 0x100U, 0U, NULL));
  
      if (character1 == CREAM) {
-@@ -564,6 +581,33 @@ void Task_220_805374C(void)
+@@ -564,6 +622,33 @@ void Task_220_805374C(void)
      gBgScrollRegs[0][0] = (strc->unk176 >> 4) & 0xFF;
      gBgScrollRegs[0][1] = (strc->unk178 >> 4) & 0xFF;
  
@@ -897,7 +938,7 @@ index 18e6048..1acea83 100644
      for (line = 0; line < 160; line++, ioData++) {
          diff = ABS(line - strc->unk166);
  
-@@ -582,6 +626,7 @@ void Task_220_805374C(void)
+@@ -582,6 +667,7 @@ void Task_220_805374C(void)
          ioData->bg2x_l = ((u32)(strc->data160[diff] * strc->unk164) / 4) + (strc->unk168 * 0x10);
          ioData->bg2y_l = (s16)var_r4;
      }
@@ -905,7 +946,7 @@ index 18e6048..1acea83 100644
  }
  
  void Task_220_8053904(void)
-@@ -985,6 +1030,9 @@ void Task_220_80543F8(void)
+@@ -985,6 +1071,9 @@ void Task_220_80543F8(void)
      strc->unk174 = 0x10;
  
      if (++strc->unk16C >= 60) {
@@ -915,7 +956,7 @@ index 18e6048..1acea83 100644
          sub_8000414(gStageData.currentLevel);
          if (gStageData.zone != 6) {
              StageIntro_ShowZoneName(gStageData.zone + 1, 0U, 0U);
-@@ -1055,6 +1103,22 @@ static inline void Strc274_SetWindowRange()
+@@ -1055,6 +1144,22 @@ static inline void Strc274_SetWindowRange()
  {
      Strc_274_8053284 *strc = TASK_DATA(gCurTask);
      gWinRegs[WINREG_WIN0H] = WIN_RANGE(strc->unk6, strc->unk8);
@@ -938,7 +979,7 @@ index 18e6048..1acea83 100644
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(strc->unk7, strc->unk9);
  }
  
-@@ -1073,7 +1137,7 @@ void sub_80545E0(u8 paramA, u8 paramB)
+@@ -1073,7 +1178,7 @@ void sub_80545E0(u8 paramA, u8 paramB)
      strc->fade->bldAlpha = 0;
      strc->someXA = 0x12C;
      strc->someX0 = 80;
@@ -947,7 +988,7 @@ index 18e6048..1acea83 100644
      strc->paramA = paramA;
      strc->paramB = paramB;
      Task_274_80548E0(strc);
-@@ -1090,8 +1154,8 @@ void Task_274_8054678()
+@@ -1090,8 +1195,8 @@ void Task_274_8054678()
          gWinRegs[5] = 0x1F;
          strc->unk6 = 0;
          strc->unk7 = 0;
@@ -958,6 +999,100 @@ index 18e6048..1acea83 100644
  
          Strc274_SetWindowRange();
  
+@@ -1517,14 +1622,19 @@ void Task_2A4_8054EB8(void)
+     if (UpdateScreenFade(&strc->fade) != SCREEN_FADE_RUNNING) {
+         strc->unk28C = 0;
+         strc->unk28D = 0;
++#if PLATFORM_3DS
++        // (the GBA's screen: these are u8; the wide one's from them)
++        strc->unk28E = 240;
++        strc->unk28F = 160;
++#else
+         strc->unk28E = DISPLAY_WIDTH;
+         strc->unk28F = DISPLAY_HEIGHT;
++#endif
+         gDispCnt |= DISPCNT_WIN1_ON;
+         gDispCnt &= ~DISPCNT_WIN0_ON;
+         gWinRegs[4] = 0;
+         gWinRegs[5] = 0x1F;
+-        gWinRegs[1] = WIN_RANGE(strc->unk28C, strc->unk28E);
+-        gWinRegs[3] = WIN_RANGE(strc->unk28D, strc->unk28F);
++        ACT_RES_WINDOW(strc, TRUE);
+         gCurTask->main = Task_2A4_8054F5C;
+     }
+ }
+@@ -1535,8 +1645,7 @@ void Task_2A4_8054F5C(void)
+ 
+     strc->unk28D += 4;
+     strc->unk28F -= 4;
+-    gWinRegs[1] = WIN_RANGE(strc->unk28C, strc->unk28E);
+-    gWinRegs[3] = WIN_RANGE(strc->unk28D, strc->unk28F);
++    ACT_RES_WINDOW(strc, TRUE);
+ 
+     if (strc->unk28D >= 68) {
+         gWinRegs[4] = 0x3000;
+@@ -1575,8 +1684,7 @@ void Task_2A4_8055048(void)
+     strc->unk28F -= 2;
+     strc->unk294 -= 2;
+ 
+-    gWinRegs[1] = WIN_RANGE(strc->unk28C, strc->unk28E);
+-    gWinRegs[3] = WIN_RANGE(strc->unk28D, strc->unk28F);
++    ACT_RES_WINDOW(strc, FALSE);
+ 
+     Task_2A4_8055CA8();
+ 
+@@ -1689,8 +1797,7 @@ void Task_2A4_80552C8(void)
+ 
+     strc->unk28D += 4;
+     strc->unk28F -= 4;
+-    gWinRegs[1] = WIN_RANGE(strc->unk28C, strc->unk28E);
+-    gWinRegs[3] = WIN_RANGE(strc->unk28D, strc->unk28F);
++    ACT_RES_WINDOW(strc, FALSE);
+ 
+     if ((u32)strc->unk28D >= (u32)strc->unk28F) {
+         gWinRegs[4] = 0x10;
+@@ -2138,6 +2245,9 @@ void sub_8055614(Strc_2A4_8053284 *strc)
+     }
+ }
+ 
++#if PLATFORM_3DS
++#define DisplaySprite(s) PortActResults_Display(s) // (to Task_10_8055DA8)
++#endif
+ void Task_2A4_8055CA8(void)
+ {
+     Strc_2A4_8053284 *strc = TASK_DATA(gCurTask);
+@@ -2175,6 +2285,10 @@ void sub_2A4_8055D44(void)
+     }
+ }
+ 
++#if PLATFORM_3DS
++#undef DisplaySprite
++#endif
++
+ void Task_10_8055DA8(void)
+ {
+     Strc_10_8055DA8 *strc = TASK_DATA(gCurTask);
+@@ -2549,6 +2663,9 @@ void Task_2A4_8056538(void)
+     }
+ }
+ 
++#if PLATFORM_3DS
++#define DisplaySprite(s) PortActResults_Display(s) // (to Task_64_8056660)
++#endif
+ void sub_8056564(void)
+ {
+     Strc_2A4_8053284 *strc = TASK_DATA(gCurTask);
+@@ -2600,6 +2717,10 @@ void sub_8056620(void)
+     }
+ }
+ 
++#if PLATFORM_3DS
++#undef DisplaySprite
++#endif
++
+ void Task_64_8056660(void)
+ {
+     Strc_64_8056090 *strc = TASK_DATA(gCurTask);
 diff --git a/src/game/gTask_03001CFC.c b/src/game/gTask_03001CFC.c
 index af6a7c8..04a2ff9 100644
 --- a/src/game/gTask_03001CFC.c
@@ -1759,7 +1894,7 @@ index b7ead1f..e5dd422 100644
              }
          } break;
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
-index 0b48bda..4bcf81b 100644
+index 0b48bda..b7eaaae 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 +++ b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 @@ -52,6 +52,9 @@ typedef struct {
@@ -1798,7 +1933,7 @@ index 0b48bda..4bcf81b 100644
          trig->qWorldX = Q(TO_WORLD_POS(trig->base.meX, trig->base.regionX));
          trig->qWorldY = Q(TO_WORLD_POS(me->y, trig->base.regionY));
  
-@@ -187,6 +202,42 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -187,6 +202,40 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
          {
              s32 dx = camState->qMaxX - camState->qMinX;
              s32 dy = camState->qMaxY - camState->qMinY;
@@ -1816,9 +1951,10 @@ index 0b48bda..4bcf81b 100644
 +                    camState->qMinX = 0;
 +                }
 +                camState->qMaxX = camState->qMinX + Q(DISPLAY_WIDTH);
-+
-+                trig->unk34 = gCamera.minX = I(camState->qMinX);
-+                trig->unk38 = gCamera.maxX = I(camState->qMaxX);
++                // (the camera's edges are left as they are: the camera
++                // eases into the area as on the GBA. Setting them here, when
++                // the trigger is first loaded, put the players at the
++                // area's edge at once: the snap at the end of acts)
 +
 +                // once the area is reached, the players still stay inside
 +                // the original area, as the camera's edges kept them on the
@@ -1833,15 +1969,12 @@ index 0b48bda..4bcf81b 100644
 +                    camState->qMinY = 0;
 +                    camState->qMaxY = Q(DISPLAY_HEIGHT);
 +                }
-+
-+                trig->unk36 = gCamera.minY = I(camState->qMinY);
-+                trig->unk3A = gCamera.maxY = I(camState->qMaxY);
 +            }
 +#else
              if (dx < DISPLAY_WIDTH) {
                  camState->qMinX = trig->qWorldX - Q(DISPLAY_WIDTH / 2);
                  camState->qMaxX = trig->qWorldX + Q(DISPLAY_WIDTH / 2);
-@@ -197,10 +248,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -197,10 +246,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
  
              if (dy < DISPLAY_HEIGHT) {
                  camState->qMinY = camState->qMaxX - Q(DISPLAY_HEIGHT);
@@ -1854,7 +1987,25 @@ index 0b48bda..4bcf81b 100644
          }
  #endif
  
-@@ -310,6 +363,10 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -283,6 +334,17 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+         gCamera.maxY = I(camState->qMaxY);
+     }
+ 
++#if PLATFORM_3DS
++    if (trig->portPlayerMaxX != 0) {
++        // sa3-3ds: while the camera eases into a widened area, the players
++        // are kept where the GBA's camera edges would keep them: the
++        // original area's place in the camera's edges, moving with them (it
++        // used to apply only once the camera was in: the players snapped)
++        gPortPlayerMinX = gCamera.minX + (trig->portPlayerMinX - I(camState->qMinX));
++        gPortPlayerMaxX = gCamera.maxX - (I(camState->qMaxX) - trig->portPlayerMaxX);
++    }
++#endif
++
+     {
+ #ifndef NON_MATCHING
+         register s32 x asm("r5") = I(camState->qMinX);
+@@ -310,6 +372,10 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
                  }
  #endif
                  trig->unk2F = 2;
@@ -1865,7 +2016,7 @@ index 0b48bda..4bcf81b 100644
  
                  gCurTask->main = Task_803E7DC;
              }
-@@ -342,6 +399,7 @@ void sub_803E700()
+@@ -342,6 +408,7 @@ void sub_803E700()
          gCamera.minY = trig->unk36;
          gCamera.maxX = trig->unk38;
          gCamera.maxY = trig->unk3A;
@@ -1873,7 +2024,7 @@ index 0b48bda..4bcf81b 100644
  
          if ((trig->bossId >= 3) && (trig->bossId < 13)) {
              gCurTask->main = Task_803E884;
-@@ -364,6 +422,7 @@ void sub_803E700()
+@@ -364,6 +431,7 @@ void sub_803E700()
  
  void TaskDestructor_TriggerBossAndGoalRing(struct Task *t)
  {
@@ -1881,7 +2032,7 @@ index 0b48bda..4bcf81b 100644
  #if DEBUG
      TriggerBossOrGoal *trig = TASK_DATA(t);
      TaskDestroy(trig->triggerZoneOutlineTask);
-@@ -392,6 +451,7 @@ void Task_803E818(void)
+@@ -392,6 +460,7 @@ void Task_803E818(void)
      TriggerBossOrGoal *trig = TASK_DATA(gCurTask);
      const TriggerConsts *tc = &gUnknown_080CFA58[trig->bossId];
  
@@ -1889,7 +2040,7 @@ index 0b48bda..4bcf81b 100644
      if (tc->minX != -1) {
          gCamera.minX = tc->minX;
      }
-@@ -446,6 +506,14 @@ void sub_803E900(TriggerCamState *camState)
+@@ -446,6 +515,14 @@ void sub_803E900(TriggerCamState *camState)
              camState->qCamY = Q(gCamera.y);
              camState->qMinY = Q(1304);
          }
@@ -3241,10 +3392,36 @@ index b47e73d..a76116c 100644
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
      gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5..9186af1 100644
+index 314b5e5..99b5379 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
-@@ -9484,8 +9484,11 @@ void sub_800FABC(Player *p)
+@@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
+     p->sprColliding = NULL;
+     p->qCamOffsetY = -0x320;
+     if (p->charFlags.someIndex == 2) {
++#if PLATFORM_3DS
++        // sa3-3ds: in a goal/boss area widened for the wide view (widened
++        // around its middle, grown upwards: trigger_boss_and_goal_ring.c),
++        // where the GBA's camera would put the partner: on the ground beside
++        // the player, not up in the screen. A partner already standing on
++        // the screen stays where it is (no snap to that place).
++        extern s32 gPortPlayerMaxX;
++        s32 dx = (gPortPlayerMaxX != 0) ? (DISPLAY_WIDTH - 240) / 2 : 0;
++        s32 dy = (gPortPlayerMaxX != 0) ? (DISPLAY_HEIGHT - 160) : 0;
++        s32 px = I(p->qWorldX) - gCamera.x, py = I(p->qWorldY) - gCamera.y;
++        if ((p->moveState & (MOVESTATE_IN_AIR | MOVESTATE_DEAD)) || px < 16 || px > DISPLAY_WIDTH - 16 || py < 0
++            || py > DISPLAY_HEIGHT) {
++            p->qWorldX = Q(gCamera.x + dx + 100);
++            p->qWorldY = Q(gCamera.y + dy + 120);
++        }
++#else
+         p->qWorldX = Q(gCamera.x + 100);
+         p->qWorldY = Q(gCamera.y + 120);
++#endif
+         p->layer = gPlayers[p->charFlags.partnerIndex].layer;
+     }
+ 
+@@ -9484,8 +9501,11 @@ void sub_800FABC(Player *p)
              var_r0 = gCamera.x + 8;
              goto block_15;
          }
@@ -3258,7 +3435,7 @@ index 314b5e5..9186af1 100644
          block_15:
              p->qWorldX = var_r0 << 8;
          }
-@@ -9494,7 +9497,7 @@ void sub_800FABC(Player *p)
+@@ -9494,7 +9514,7 @@ void sub_800FABC(Player *p)
              p->qWorldY = Q(gCamera.y + 8);
              return;
          }
@@ -3267,7 +3444,7 @@ index 314b5e5..9186af1 100644
              p->qWorldY = Q(gCamera.y + DISPLAY_HEIGHT);
          }
      }
-@@ -12895,6 +12898,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
+@@ -12895,6 +12915,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
      if (!(p->charFlags.character == CREAM || p->charFlags.character == TAILS)) {
          return;
      }
@@ -3283,7 +3460,7 @@ index 314b5e5..9186af1 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -14011,6 +14023,26 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14040,50 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -3293,10 +3470,6 @@ index 314b5e5..9186af1 100644
 +        // the players inside the original area (trigger_boss_and_goal_ring.c)
 +        extern s32 gPortPlayerMinX, gPortPlayerMaxX;
 +        s32 lo = cam->minX, hi = cam->maxX;
-+        if (gPortPlayerMaxX != 0) {
-+            lo = MAX(lo, gPortPlayerMinX);
-+            hi = MIN(hi, gPortPlayerMaxX);
-+        }
 +        var_r0_2 = Q(lo + 12);
 +        if (qWorldX >= var_r0_2) {
 +            temp_r1 = Q(hi) - Q(11) - 1;
@@ -3305,12 +3478,40 @@ index 314b5e5..9186af1 100644
 +                var_r0_2 = temp_r1;
 +            }
 +        }
++        if (gPortPlayerMaxX != 0) {
++            // (a player outside them, not just crossing them this frame, is
++            // brought back a few pixels a frame, as the GBA's camera edge
++            // would push them, never put back at once)
++            s32 qLo = Q(gPortPlayerMinX + 12), qHi = Q(gPortPlayerMaxX) - Q(11) - 1;
++            s32 crossing = ABS(p->qSpeedAirX) + Q(1);
++            if (var_r0_2 < qLo) {
++                if (qLo - var_r0_2 <= crossing) {
++                    var_r0_2 = qLo;
++                } else {
++                    var_r0_2 += Q(4);
++                    if (p->qSpeedAirX < 0) {
++                        p->qSpeedAirX = 0;
++                        p->qSpeedGround = 0;
++                    }
++                }
++            } else if (var_r0_2 > qHi) {
++                if (var_r0_2 - qHi <= crossing) {
++                    var_r0_2 = qHi;
++                } else {
++                    var_r0_2 -= Q(4);
++                    if (p->qSpeedAirX > 0) {
++                        p->qSpeedAirX = 0;
++                        p->qSpeedGround = 0;
++                    }
++                }
++            }
++        }
 +    }
 +#else
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14052,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14093,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -3319,7 +3520,7 @@ index 314b5e5..9186af1 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22445,22 @@ void Task_801FCD8()
+@@ -22411,12 +22486,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -3344,7 +3545,7 @@ index 314b5e5..9186af1 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22541,22 @@ void Task_801FED0()
+@@ -22497,12 +22582,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -3369,7 +3570,7 @@ index 314b5e5..9186af1 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22623,22 @@ void Task_8020038(void)
+@@ -22569,12 +22664,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
