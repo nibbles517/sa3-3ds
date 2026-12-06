@@ -53,8 +53,6 @@ uint8_t gPortFramedBg[5];
 uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is this, the sprites while BG0CNT is: port_view.h)
 int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
-int16_t gPortFramedBgDy[4]; // (... a background moved down that many lines, while its BGxCNT is the one its mode was set with)
-int16_t gPortFramedBgPeriod[4]; // (... PORT_FRAME_PERIOD's pattern size)
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
 static int sViewW = 256, sViewH = 192, sViewOx = 8;
@@ -207,13 +205,9 @@ void Ppu_BeginFrame(void)
         sAffLatchY[i] = R32(0x2C + i * 0x10);
         sAffX[i] = Sext28(sAffLatchX[i]);
         sAffY[i] = Sext28(sAffLatchY[i]);
-        // (sa3-3ds: the framed view's lines above the GBA screen's first;
-        // a background moved down: gPortFramedBgDy)
-        int down = sOy;
-        if (sFramed && R16(0x0C + i * 2) == gPortFramedBgCnt[2 + i])
-            down += gPortFramedBgDy[2 + i];
-        sAffX[i] -= down * (int16_t)R16(0x22 + i * 0x10);
-        sAffY[i] -= down * (int16_t)R16(0x26 + i * 0x10);
+        // (sa3-3ds: the framed view's lines above the GBA screen's first)
+        sAffX[i] -= sOy * (int16_t)R16(0x22 + i * 0x10);
+        sAffY[i] -= sOy * (int16_t)R16(0x26 + i * 0x10);
     }
 }
 
@@ -892,7 +886,6 @@ static void RenderObjects(int line, uint16_t dispcnt)
     sObjPrioMask = 0;
     if (!(dispcnt & 0x1000))
         return;
-    int splitLine = 0; // (sa3-3ds: a PORT_OBJFX_HSPLIT sprite on this line)
 
     for (int k = 0; k < sObjCount; k++) {
         const uint8_t *o = &gPortOam[sObjList[k] * 8];
@@ -908,17 +901,12 @@ static void RenderObjects(int line, uint16_t dispcnt)
         int w = sObjW[shape][size], h = sObjH[shape][size];
         int boundW = w, boundH = h;
         if (affine && (a0 & 0x200)) { boundW *= 2; boundH *= 2; }
-        int fx = (sFramed && !affine) ? gPortOamFx[sObjList[k]] : 0; // (sa3-3ds: port_view.h)
-        if (fx & PORT_OBJFX_ZOOM2) { boundW = w * 2; boundH = h * 2; }
-        else if (fx & PORT_OBJFX_STRETCH) boundH = h + 4;
 
         int y = a0 & 0xFF;
         int wholeY = gPortOamY[sObjList[k]];
         if (sWide && (wholeY & 0xFF) == y)
             y = wholeY; // the game's y, whole (port_view.h)
         else if (y + boundH > 256) y -= 256;
-        if (fx & PORT_OBJFX_ZOOM2)
-            y = gPortObjZoom[3] + (y - gPortObjZoom[1]) * 2;
         if (line < y || line >= y + boundH)
             continue;
         gPpuStat[PPU_ST_OBJ_ROWS]++; // (sa3-3ds: the profile)
@@ -942,12 +930,6 @@ static void RenderObjects(int line, uint16_t dispcnt)
             continue;
         int x = a1 & 0x1FF;
         if (x >= sObjXWrap) x -= 512;
-        if (fx & PORT_OBJFX_ZOOM2)
-            x = gPortObjZoom[2] + (x - gPortObjZoom[0]) * 2;
-        if (fx & PORT_OBJFX_HSPLIT) {
-            x += (x < gPortObjSplit[0]) ? -gPortObjSplit[1] : gPortObjSplit[1];
-            splitLine = 1;
-        }
         x += sOx;
         if (x >= sW || x + boundW <= 0)
             continue;
@@ -1003,27 +985,6 @@ static void RenderObjects(int line, uint16_t dispcnt)
 
         int hflip = (a1 >> 12) & 1;
         int vflip = (a1 >> 13) & 1;
-        if (fx & PORT_OBJFX_ZOOM2) {
-            // (twice as big: each texel 2x2 pixels)
-            int zty = row >> 1;
-            if (vflip) zty = h - 1 - zty;
-            unsigned zRowTile = tileNum + (zty >> 3) * rowStride;
-            int zbx0 = x < 0 ? -x : 0, zbx1 = (x + boundW > sW) ? sW - x : boundW;
-            for (int bx = zbx0; bx < zbx1; bx++) {
-                int tx = bx >> 1;
-                if (hflip) tx = w - 1 - tx;
-                unsigned idx = ObjTexel(zRowTile + (tx >> 3) * tileStep, tx, zty, color256);
-                if (idx)
-                    ObjPlot(x + bx, idx, mode, prio, color256, palBank);
-            }
-            continue;
-        }
-        if (fx & PORT_OBJFX_STRETCH) {
-            // (4 lines taller: rows s1 and s2 drawn 3 times each)
-            int s1 = gPortObjStretch[0], s2 = gPortObjStretch[1];
-            if (row > s1 + 2) row = (row - 2 > s2 + 2) ? row - 4 : (row - 2 > s2) ? s2 : row - 2;
-            else if (row > s1) row = s1;
-        }
         int ty = vflip ? h - 1 - row : row;
         unsigned rowTile = tileNum + (ty >> 3) * rowStride;
         int bx0 = x < 0 ? -x : 0;
@@ -1093,27 +1054,7 @@ static void RenderObjects(int line, uint16_t dispcnt)
                 sObjSemiAny = 1;
         }
     }
-    if (splitLine) {
-        // (the gap a PORT_OBJFX_HSPLIT sprite's halves left: its pixel at
-        // gPortObjSplit[2] where nothing else is)
-        int src = sOx + gPortObjSplit[2];
-        int x0 = sOx + gPortObjSplit[0] - gPortObjSplit[1], x1 = sOx + gPortObjSplit[0] + gPortObjSplit[1];
-        if (x0 < 0) x0 = 0;
-        if (x1 > sW) x1 = sW;
-        if (src >= 0 && src < sW && sObj.prio[src] < 4) {
-            for (int x = x0; x < x1; x++) {
-                if (sObj.prio[x] < 4)
-                    continue;
-                sObj.color[x] = sObj.color[src];
-                sObj.prio[x] = sObj.prio[src];
-                sObj.semi[x] = sObj.semi[src];
-                if (x < sObjMinX) sObjMinX = x;
-                if (x > sObjMaxX) sObjMaxX = x;
-            }
-        }
-    }
 }
-
 
 // --- Compositing -----------------------------------------------------------
 
@@ -1551,22 +1492,6 @@ static int FramedCopy(int b, int any)
     }
     if (c[0] & PORT_FRAME_RCLAMP)
         for (int x = sOx + GBA_W; x < sW; x++) out[x] = out[sOx + GBA_W - 1];
-    if (c[0] & PORT_FRAME_MAPW) {
-        // (past the GBA screen's edges, where the map isn't drawn, [1]
-        // columns on from its left: mirrored at the GBA screen's edges)
-        uint16_t cnt = R16(0x08 + b * 2);
-        int mapW = (cnt & 0x4000) ? 512 : 256;
-        int hofs = R16(0x10 + b * 4) & 0x1FF;
-        int l = sOx, r = sOx + GBA_W;
-        for (int x = 0; x < l; x++) {
-            int mx = (((hofs + x - sOx) % mapW) + mapW) % mapW;
-            if (hofs + x - sOx < 0 || mx >= c[1]) out[x] = out[l + (l - 1 - x)];
-        }
-        for (int x = r; x < sW; x++) {
-            int mx = (hofs + x - sOx) % mapW;
-            if (hofs + x - sOx >= mapW || mx >= c[1]) out[x] = out[r - 1 - (x - r)];
-        }
-    }
     any = 0;
     for (int x = 0; x < sW && !any; x++) any = !(out[x] & TRANSPARENT);
     sBgSrc[b] = out;
@@ -1583,36 +1508,6 @@ static int FramedTextBg(int b, int line)
 {
     int mode = FramedMode(b);
     int hm = mode & 15, vm = mode >> 4;
-    if (R16(0x08 + b * 2) == gPortFramedBgCnt[b])
-        line -= gPortFramedBgDy[b]; // (moved down)
-    if (mode == PORT_FRAME_PERIOD) {
-        // (a pattern P pixels square: the whole line from its map's square at
-        // (P, P), wherever the scroll would show: never its map's edges)
-        int P = gPortFramedBgPeriod[b];
-        uint16_t *out = sBg[b];
-        uint16_t hofs = R16(0x10 + b * 4) & 0x1FF, vofs = R16(0x12 + b * 4) & 0x1FF;
-        static uint16_t tmp[W];
-        int my = ((((vofs + line) % P) + P) % P) + P;
-        // (its scroll set to that square, in a copy of the registers)
-        static uint8_t regs[0x60];
-        const uint8_t *keep = sRegs;
-        memcpy(regs, sRegs, sizeof(regs));
-        regs[0x10 + b * 4] = (uint8_t)(P + sOx); regs[0x11 + b * 4] = (uint8_t)((P + sOx) >> 8);
-        regs[0x12 + b * 4] = 0; regs[0x13 + b * 4] = 0;
-        sRegs = regs;
-        sWantPtr = 0;
-        RenderTextBg(b, my, tmp);
-        sRegs = keep;
-        int any = 0;
-        for (int x = 0; x < sW; x++) {
-            out[x] = tmp[(((hofs + x - sOx) % P) + P) % P];
-            any |= !(out[x] & TRANSPARENT);
-        }
-        sBgSrc[b] = out;
-        sBgMask[b] = any ? ALL_GROUPS : 0;
-        sBgFull[b] = 0;
-        return any;
-    }
     int gy = line;
     uint16_t *out = sBg[b];
     if (vm == 0)

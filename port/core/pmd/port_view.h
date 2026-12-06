@@ -29,21 +29,6 @@ void Port_UpdateScreenSize(void);
 // with OAM by the game (sprite.c); used for an entry while its low 8 bits
 // still match the entry's y.
 extern int16_t gPortOamY[128];
-// sa3-3ds: each OAM entry's effect in the framed view (copied with OAM:
-// core.c; set by a screen through sprite.c's Port_SpriteFx):
-// PORT_OBJFX_STRETCH: 4 lines taller, its rows gPortObjStretch[0] and [1]
-// drawn 3 times each; PORT_OBJFX_ZOOM2: twice as big, its GBA position
-// (x, y) taken to gPortObjZoom[2] + (x - [0]) * 2, [3] + (y - [1]) * 2
-#define PORT_OBJFX_STRETCH 1
-#define PORT_OBJFX_ZOOM2   2
-// PORT_OBJFX_HSPLIT: its OAM entries left of GBA column gPortObjSplit[0]
-// moved [1] columns left, the others [1] right, and the gap between filled
-// with the sprites' pixel at (moved) column [2], where nothing else is
-#define PORT_OBJFX_HSPLIT  4
-extern int16_t gPortObjSplit[3];
-extern uint8_t gPortOamFx[128];
-extern int16_t gPortObjZoom[4];
-extern int16_t gPortObjStretch[2];
 
 // Window 1's edges in screen x (wide view) for lines where the game worked
 // them out from positions past the GBA screen's edges, which WIN1H cannot
@@ -81,7 +66,6 @@ extern uint8_t gPortTitleView;
 #define PORT_FRAME_CLAMP  2 // its edge pixels carried on (text backgrounds)
 #define PORT_FRAME_REPEAT 3 // the GBA screen's part of it repeated (text backgrounds)
 #define PORT_FRAME_MIRROR 4 // the GBA screen's part of it mirrored at its edges (text backgrounds)
-#define PORT_FRAME_PERIOD 5 // (a whole mode, not sideways/up-down) a pattern gPortFramedBgPeriod[] pixels square, drawn everywhere from its map's square at (P, P) (text backgrounds)
 // (text backgrounds: low 4 bits sideways, high 4 bits up and down; 0 there: the same)
 #define PORT_FRAME_HV(h, v) ((h) | ((v) << 4))
 extern uint8_t gPortFramedBg[5];
@@ -95,15 +79,10 @@ extern uint16_t gPortFramedBgCnt[5]; // ([4]: the sprites' mode, while BG0CNT is
 // with)
 #define PORT_FRAME_SHIFT  1
 #define PORT_FRAME_RCLAMP 2
-#define PORT_FRAME_MAPW   4 // (with PORT_FRAME_WRAP: past the GBA screen's edges, where the map's columns [1] on (not drawn) or before 0 would show, mirrored at its edges)
 extern int16_t gPortFramedBgCopy[4][3];
 // ... an affine background (BG2, BG3) as the hardware draws it but, on the
 // game's lines before this one, mirrored sideways at the GBA screen's edges
 extern int16_t gPortFramedAffineSplit[2];
-// ... a background moved down that many lines (while its BGxCNT is the one
-// its mode was set with)
-extern int16_t gPortFramedBgDy[4];
-extern int16_t gPortFramedBgPeriod[4];
 // ... the GBA screen's top on the wide screen (-1: in the middle)
 extern int gPortFramedOy;
 
