@@ -50,7 +50,8 @@ static int sOy = 0, sFramed = 0;
 // ... and how each background (and, [4], the sprites) shows past the GBA
 // screen's edges there: port_view.h, PORT_FRAME_*
 uint8_t gPortFramedBg[5];
-uint16_t gPortFramedBgCnt[4]; // (... for the background while its BGxCNT is this: port_view.h)
+uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is this, the sprites while BG0CNT is: port_view.h)
+int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
@@ -115,7 +116,7 @@ void Ppu_SetFramedView(int ox, int oy)
     sViewOx = sOx = ox;
     sOy = oy;
     sFramed = 1;
-    sObjXWrap = 256;
+    sObjXWrap = 256; // (Ppu_BeginFrame: 320 while a screen shows its sprites past the edges)
 }
 #define TRANSPARENT 0x8000u
 
@@ -187,8 +188,15 @@ static int32_t Sext28(uint32_t v) { return (int32_t)(v << 4) >> 4; }
 static uint8_t sObjList[128];
 static int sObjCount;
 
+static int FramedMode(int b);
+
 void Ppu_BeginFrame(void)
 {
+    // sa3-3ds: the framed view: sprites at x 256-319 shown past the GBA
+    // screen's right edge only on a screen that asked for its sprites to be
+    // shown past the edges (the main menu); elsewhere, as the GBA has them
+    if (sFramed)
+        sObjXWrap = FramedMode(4) != PORT_FRAME_CLIP ? 320 : 256;
     sObjCount = 0;
     for (int n = 0; n < 128; n++) {
         const uint8_t *o = &gPortOam[n * 8];
@@ -1468,9 +1476,35 @@ static void Compose(int line, uint16_t *dst, const int bgOn[4], const int bgPrio
 // The mode a background (or the sprites, 4) has now
 static int FramedMode(int b)
 {
-    if (b < 4 && R16(0x08 + b * 2) != gPortFramedBgCnt[b])
+    if (R16(0x08 + (b < 4 ? b : 0) * 2) != gPortFramedBgCnt[b])
         return PORT_FRAME_CLIP;
     return gPortFramedBg[b];
+}
+
+// ... a text background's line moved right from a column on, or its right
+// edge carried on (gPortFramedBgCopy), after its modes: returns whether it
+// has an opaque pixel
+static int FramedCopy(int b, int any)
+{
+    const int16_t *c = gPortFramedBgCopy[b];
+    if (!c[0] || R16(0x08 + b * 2) != gPortFramedBgCnt[b])
+        return any;
+    uint16_t *out = sBg[b];
+    if (sBgSrc[b] != out)
+        memcpy(out, sBgSrc[b], sW * sizeof(uint16_t));
+    if (c[0] & PORT_FRAME_SHIFT) {
+        int from = sOx + c[1];
+        for (int x = sW - 1; x >= from; x--)
+            out[x] = (x - c[2] >= from) ? out[x - c[2]] : TRANSPARENT;
+    }
+    if (c[0] & PORT_FRAME_RCLAMP)
+        for (int x = sOx + GBA_W; x < sW; x++) out[x] = out[sOx + GBA_W - 1];
+    any = 0;
+    for (int x = 0; x < sW && !any; x++) any = !(out[x] & TRANSPARENT);
+    sBgSrc[b] = out;
+    sBgMask[b] = any ? ALL_GROUPS : 0;
+    sBgFull[b] = 0;
+    return any;
 }
 
 // sa3-3ds: the framed view: a text background's line (game line `line`) as
@@ -1602,7 +1636,7 @@ void Ppu_RenderLine(int line, uint16_t *dst)
             if (dispcnt & (0x100 << b)) {
                 bgOn[b] = 1;
                 if (sFramed) {
-                    sBgAny[b] = FramedTextBg(b, line);
+                    sBgAny[b] = FramedCopy(b, FramedTextBg(b, line));
                     continue;
                 }
                 sLastSrc = sBg[b];
@@ -1619,7 +1653,7 @@ void Ppu_RenderLine(int line, uint16_t *dst)
             if (dispcnt & (0x100 << b)) {
                 bgOn[b] = 1;
                 if (sFramed) {
-                    sBgAny[b] = FramedTextBg(b, line);
+                    sBgAny[b] = FramedCopy(b, FramedTextBg(b, line));
                     continue;
                 }
                 sLastSrc = sBg[b];
