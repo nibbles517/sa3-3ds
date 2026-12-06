@@ -53,7 +53,6 @@ static void SetView(bool8 wide)
     gPortWideView = wide;
     gPortFramedView = !wide && sWideWanted;
     memset(gPortFramedBg, PORT_FRAME_CLIP, sizeof(gPortFramedBg));
-    memset(gPortFramedBgCopy, 0, sizeof(gPortFramedBgCopy));
     gPortFramedAffineSplit[0] = gPortFramedAffineSplit[1] = 0;
     gPortFramedOy = -1;
     gPortFramedDecor = 0;
