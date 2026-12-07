@@ -3290,7 +3290,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..0a23f51 100644
+index ebcd6e1..d819bf2 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3599,14 +3599,14 @@ index ebcd6e1..0a23f51 100644
 +                    Background *back = &gStageBackgroundsRam[0];
 +                    u16 *map = (u16 *)back->layoutVram;
 +                    s32 row, col, w = back->xTiles ? back->xTiles : 32;
-+                    // Sunset Hill's boss shows its picture 48 lines higher,
++                    // Sunset Hill's boss shows its picture 56 lines higher,
 +                    // carried on below and sideways as in its acts
 +                    // (sub_80514C0); Ocean Base's 72 lines higher, its bottom
 +                    // row carried on below; Toy Kingdom's as in its acts
 +                    // (lower, on a plain sky, its checkerboard below:
 +                    // sub_8050A0C). (Route 99's has its acts' background
 +                    // instead: Port_Route99BossBackground.)
-+                    s32 up = (gStageData.zone == ZONE_2)   ? 48
++                    s32 up = (gStageData.zone == ZONE_2)   ? 56
 +                        : (gStageData.zone == ZONE_3) ? 72
 +                        : (gStageData.zone == ZONE_4) ? (DISPLAY_HEIGHT - 160) - 32
 +                                                      : 0;
@@ -4079,7 +4079,7 @@ index ebcd6e1..0a23f51 100644
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
 +#if PLATFORM_3DS
-+    // sa3-3ds: in the wide view, the sunset as in the boss (InitCamera): 32
++    // sa3-3ds: in the wide view, the sunset as in the boss (InitCamera): 24
 +    // lines down (both layers), its top row above it and its last two rows
 +    // (the waterfall's two-row pattern, and the walls' and palms') carried
 +    // on below it, mirrored past its right edge (240 wide, unscrolled), not
@@ -4098,8 +4098,8 @@ index ebcd6e1..0a23f51 100644
 +                }
 +            }
 +        }
-+        gBgScrollRegs[3][1] = (u16)(-32) & 0xFF;
-+        gBgScrollRegs[0][1] = (u16)(-32) & 0xFF;
++        gBgScrollRegs[3][1] = (u16)(-24) & 0xFF;
++        gBgScrollRegs[0][1] = (u16)(-24) & 0xFF;
 +    }
 +    Port_BgWideMirrorUpdate(3, 0x1C0A, 0, 240 / TILE_WIDTH, PORT_BG_WIDE_SB);
 +#endif
