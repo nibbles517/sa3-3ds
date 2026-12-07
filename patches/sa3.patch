@@ -3290,7 +3290,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..d819bf2 100644
+index ebcd6e1..e10cb3c 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3309,7 +3309,7 @@ index ebcd6e1..d819bf2 100644
  #define CAM_SCREENBASE_MAP_FRONT     30
  #define CAM_SCREENBASE_MAP_BACK      31
  
-@@ -492,6 +501,242 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
+@@ -492,6 +501,246 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
  const s8 gUnknown_080D098C[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03,
                                   0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 };
  
@@ -3461,15 +3461,19 @@ index ebcd6e1..d819bf2 100644
 +
 +// Camera edges a boss sets eased into, not snapped to (Cyber Track's:
 +// boss_6.c): each frame (sub_8051778) an eighth of the way, at least a pixel.
-+// The vertical ones start at the camera's place, so it moves at once.
++// The vertical ones start at the camera's place, so it moves at once. The
++// camera's x stays in the middle of the edges while they're these (the arena
++// is all in view: UpdateCamera); the players still go by the edges.
 +static struct {
 +    bool8 on;
++    bool8 lockX;
 +    s32 minX, maxX, minY, maxY;
 +} sPortCamEase;
 +
 +void Port_CamEaseTo(s32 minX, s32 maxX, s32 minY, s32 maxY)
 +{
 +    sPortCamEase.on = TRUE;
++    sPortCamEase.lockX = TRUE;
 +    sPortCamEase.minX = minX;
 +    sPortCamEase.maxX = maxX;
 +    sPortCamEase.minY = minY;
@@ -3552,17 +3556,18 @@ index ebcd6e1..d819bf2 100644
  void InitCamera(s32 level, u8 UNUSED entryIndex)
  {
      s16 layer;
-@@ -499,6 +744,9 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -499,6 +748,10 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
  
      struct Camera *cam = &gCamera;
      StageData *sd = &gStageData;
 +#if PLATFORM_3DS
 +    sPortCamEase.on = FALSE;
++    sPortCamEase.lockX = FALSE;
 +#endif
  
      gDispCnt = DISPCNT_OBJ_1D_MAP | DISPCNT_MODE_0;
      sd->unk10 = 0x1600;
-@@ -628,14 +876,80 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -628,14 +881,80 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
                  gStageBackgroundsRam[0].flags = 0x10;
                  gStageBackgroundsRam[1].flags = 0x61;
                  gStageBackgroundsRam[2].flags = 0x16;
@@ -3645,7 +3650,7 @@ index ebcd6e1..d819bf2 100644
              } break;
  
              case ZONE_5: {
-@@ -783,6 +1097,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +1102,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
          cam->maxX = (DISPLAY_CENTER_X << 4);
      }
@@ -3668,7 +3673,7 @@ index ebcd6e1..d819bf2 100644
      cam->SA2_LABEL(qUnk8) = Q(16);
      cam->SA2_LABEL(unkC) = 0xC;
      cam->SA2_LABEL(unk10) = cam->x;
-@@ -810,6 +1140,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -810,6 +1145,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -3690,7 +3695,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +1196,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +1201,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3701,7 +3706,7 @@ index ebcd6e1..d819bf2 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +1246,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +1251,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -3710,7 +3715,7 @@ index ebcd6e1..d819bf2 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +1277,14 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1282,23 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -3726,10 +3731,19 @@ index ebcd6e1..d819bf2 100644
 -    newY = CLAMP(newY, cam->minY, cam->maxY - DISPLAY_HEIGHT);
 +    newX = CAM_CLAMP(newX, cam->minX, cam->maxX - DISPLAY_WIDTH);
 +    newY = CAM_CLAMP(newY, cam->minY, cam->maxY - DISPLAY_HEIGHT);
++#if PLATFORM_3DS
++    if (sPortCamEase.lockX) {
++        if (sPortCamEase.on || ((cam->minX == sPortCamEase.minX) && (cam->maxX == sPortCamEase.maxX))) {
++            newX = CAM_CLAMP((sPortCamEase.minX + sPortCamEase.maxX - DISPLAY_WIDTH) / 2, cam->minX, cam->maxX - DISPLAY_WIDTH);
++        } else {
++            sPortCamEase.lockX = FALSE; // (other edges: the camera's free again)
++        }
++    }
++#endif
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1326,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1340,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3740,7 +3754,7 @@ index ebcd6e1..d819bf2 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1379,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1393,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -3749,7 +3763,7 @@ index ebcd6e1..d819bf2 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1408,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1422,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -3764,7 +3778,7 @@ index ebcd6e1..d819bf2 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1459,51 @@ void sub_8050440(void)
+@@ -1114,10 +1473,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -3816,7 +3830,7 @@ index ebcd6e1..d819bf2 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1517,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1531,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -3824,7 +3838,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1533,7 @@ void sub_8050518(void)
+@@ -1146,6 +1547,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -3832,7 +3846,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_8050570(void)
-@@ -1226,6 +1614,15 @@ void sub_80506E8(void)
+@@ -1226,6 +1628,15 @@ void sub_80506E8(void)
      if (gBgScrollRegs[0][1] > 0x160) {
          gBgScrollRegs[0][1] = 0x160;
      }
@@ -3848,7 +3862,7 @@ index ebcd6e1..d819bf2 100644
  
      sub_8050748();
  }
-@@ -1368,6 +1765,15 @@ void sub_8050A0C(void)
+@@ -1368,6 +1779,15 @@ void sub_8050A0C(void)
      temp_r1->x = (temp_r1->x + 1) & 0xFF;
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
@@ -3864,7 +3878,7 @@ index ebcd6e1..d819bf2 100644
      sub_8050A78();
  }
  
-@@ -1429,6 +1835,23 @@ void sub_8050B84(void)
+@@ -1429,6 +1849,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -3888,7 +3902,7 @@ index ebcd6e1..d819bf2 100644
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1608,6 +2031,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
+@@ -1608,6 +2045,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
  
          var_r3++;
      }
@@ -3900,7 +3914,7 @@ index ebcd6e1..d819bf2 100644
  }
  END_NONMATCH
  
-@@ -1749,6 +2177,32 @@ void sub_805129C(void)
+@@ -1749,6 +2191,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3933,7 +3947,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2224,77 @@ void sub_80512D8(void)
+@@ -1770,12 +2238,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -4012,7 +4026,7 @@ index ebcd6e1..d819bf2 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +2307,7 @@ void sub_805130C(void)
+@@ -1788,6 +2321,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -4020,7 +4034,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2322,10 @@ void sub_8051344(void)
+@@ -1802,6 +2336,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -4031,7 +4045,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2338,10 @@ void sub_805137C(void)
+@@ -1814,6 +2352,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -4042,7 +4056,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2356,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2370,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -4074,7 +4088,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2415,31 @@ void sub_80514C0(void)
+@@ -1880,6 +2429,31 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -4106,7 +4120,7 @@ index ebcd6e1..d819bf2 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2545,36 @@ void sub_8051634(void)
+@@ -1985,7 +2559,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -4143,7 +4157,7 @@ index ebcd6e1..d819bf2 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2622,23 @@ void Task_8051748(void)
+@@ -2033,7 +2636,23 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
