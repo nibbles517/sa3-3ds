@@ -307,7 +307,7 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..e8c77a4 100644
+index 8e7aa2c..40c6203 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -33,8 +33,32 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -451,7 +451,19 @@ index 8e7aa2c..e8c77a4 100644
                          if ((affine & 1) && (bytesPerTileIndex == 2) && ((32 - bg->unk22) > 0)
                              && ((bg->targetTilesX + bg->unk22 - 32) > 0)) {
                              s32 vR2;
-@@ -575,6 +673,20 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -570,11 +668,32 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+ 
+                     // _080034DC
+                     sp10 = (bg->scrollX / 8) + bg->unk1E;
++#if PLATFORM_3DS
++                    // (a camera above the map's top: its y is negative, the
++                    // field's 16 bits; rounded down, as the BG's fine scroll
++                    // (y & 7) is)
++                    sp14 = ((s16)bg->scrollY >> 3) + bg->unk20;
++#else
+                     sp14 = (bg->scrollY / 8) + bg->unk20;
++#endif
+ 
                      for (i = 0; i < bg->targetTilesX;) {
                          // _08003500
                          s32 r4 = sp10 + i;
@@ -472,7 +484,32 @@ index 8e7aa2c..e8c77a4 100644
                          s32 sp24 = Div(r4, bg->xTiles);
                          s32 r1 = bg->xTiles;
                          s32 sp28 = r4 - (sp24 * r1);
-@@ -936,6 +1048,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -592,10 +711,24 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+ 
+                         for (j = 0; j < bg->targetTilesY;) {
+                             // _08003542
++#if PLATFORM_3DS
++                            s32 divident = (s16)sp14 + j; // (sp14's 16 bits: negative above the map)
++#else
+                             s32 divident = sp14 + j;
++#endif
+                             s32 yPos = Div(divident, bg->yTiles);
+                             s32 new_r4 = divident - (yPos * bg->yTiles);
+                             s32 r5 = bg->yTiles - new_r4;
++#if PLATFORM_3DS
++                            // sa3-3ds: rows above the map's top (a camera
++                            // above it: Altar Emerald's in the wide view,
++                            // boss_final.c): its top metatile row again
++                            if (divident < 0) {
++                                new_r4 = ((divident % bg->yTiles) + bg->yTiles) % bg->yTiles;
++                                yPos = 0;
++                                r5 = MIN(bg->yTiles - new_r4, -divident);
++                            }
++#endif
+                             yPos *= bg->mapWidth;
+ 
+                             { // _0800355C
+@@ -936,6 +1069,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -713,7 +750,7 @@ index 8e7aa2c..e8c77a4 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1502,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1523,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -721,7 +758,7 @@ index 8e7aa2c..e8c77a4 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1533,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1554,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -802,7 +839,7 @@ index 8e7aa2c..e8c77a4 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1693,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1714,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -1611,35 +1648,260 @@ index ba3910e..e3b37df 100644
          DmaFill16(3, arg0, gBgOffsetsBuffer[0], 0x280);
      } else {
 diff --git a/src/game/sa3/bosses/boss_final.c b/src/game/sa3/bosses/boss_final.c
-index 77e7c62..7a0405f 100644
+index 77e7c62..2bc8373 100644
 --- a/src/game/sa3/bosses/boss_final.c
 +++ b/src/game/sa3/bosses/boss_final.c
-@@ -370,7 +370,13 @@ void Task_358_807B808(void)
+@@ -17,6 +17,41 @@
+ #include "constants/songs.h"
+ #include "constants/tilemaps.h"
+ 
++#if PLATFORM_3DS
++void Port_CamEaseTo(s32 minX, s32 maxX, s32 minY, s32 maxY); // (camera.c)
++// sa3-3ds: where the GBA's camera would be: its screen's middle at the wide
++// one's, its bottom at the wide one's (the wide camera is bottom-aligned to
++// the GBA's here: line 216). For the cutscenes' places, made for the GBA's
++// 240x160 from the camera's corner.
++#define PORT_GBA_CAM_X (gCamera.x + (DISPLAY_WIDTH - 240) / 2)
++#define PORT_GBA_CAM_Y (gCamera.y + (DISPLAY_HEIGHT - 160))
++// The light on Gemerl (window 0, GBA x): in the wide view, from the screen's
++// middle, its edges at the GBA screen's edges at the wide one's (WIN0H's 8
++// bits can't hold those: gPortWin0X, per line). The frame drawn next shows
++// the registers the last call set (gWinRegs reaches them after it), so the
++// lines get that call's edges.
++static void Port_AltarLightWindow(s32 lo, s32 hi)
++{
++    static u16 sPrevReg;
++    static s16 sPrevLo, sPrevHi;
++    s32 line, ox = (DISPLAY_WIDTH - 240) / 2;
++    u16 reg = WIN_RANGE(lo, hi);
++
++    gWinRegs[WINREG_WIN0H] = reg;
++    if (gPortWideView) {
++        for (line = 0; line < DISPLAY_HEIGHT; line++) {
++            Port_SetWin0X(line, sPrevReg, sPrevLo, sPrevHi);
++        }
++        sPrevReg = reg;
++        sPrevLo = (lo <= 0) ? 0 : lo + ox;
++        sPrevHi = (hi >= 240) ? DISPLAY_WIDTH : hi + ox;
++    }
++}
++#else
++#define PORT_GBA_CAM_X gCamera.x
++#define PORT_GBA_CAM_Y gCamera.y
++#endif
++
+ #define BOSS_F_PLATFORM_COUNT 4
+ #define CHAOS_EMERALD_COUNT   7
+ 
+@@ -370,7 +405,18 @@ void Task_358_807B808(void)
              }
              break;
          case 200:
 +#if PLATFORM_3DS
-+            // sa3-3ds: the wide view's camera is above row 16 here (its
-+            // screen is taller): it stays where it is, not snapping down
-+            gCamera.minY = MIN(0x10, gCamera.y);
++            // sa3-3ds: the wide view's camera, eased (not snapped) to where
++            // its bottom is the GBA's in the fight (line 216: the GBA's
++            // camera sits at 56): above the map's top (background.c)
++            if (gPortWideView) {
++                Port_CamEaseTo(gCamera.minX, gCamera.maxX, 216 - DISPLAY_HEIGHT, 216);
++            } else {
++                gCamera.minY = 0x10;
++            }
 +#else
              gCamera.minY = 0x10;
 +#endif
              sub_358_807BCCC(boss);
              sub_358_807BEF0(boss);
              sub_358_807D6C4(boss);
-@@ -4634,7 +4640,11 @@ void sub_8081898(void)
+@@ -1109,7 +1155,7 @@ void sub_807CA38(HyperEggRobo *boss)
+             }
+             if (boss->unk8 == 0xA) {
+                 if (boss->unkE == 0) {
+-                    if ((s32)(((s32)boss->players[0]->qWorldX >> 8) - gCamera.x) <= 0x77) {
++                    if ((s32)(((s32)boss->players[0]->qWorldX >> 8) - PORT_GBA_CAM_X) <= 0x77) {
+                         boss->unk2 = 0;
+                     } else {
+                         boss->unk2 = 1;
+@@ -3145,7 +3191,11 @@ void Task_358_807F568(void)
+             boss->unk8 -= 1;
+             if (boss->unk8 == 0) {
+                 gDispCnt |= 0x2000;
++#if PLATFORM_3DS
++                Port_AltarLightWindow(0x77, 0x78);
++#else
+                 gWinRegs[WINREG_WIN0H] = 0x7778;
++#endif
+                 gWinRegs[2] = WIN_RANGE(0, DISPLAY_HEIGHT);
+                 gWinRegs[4] = 0x3C;
+                 gWinRegs[5] = 0x1C;
+@@ -3179,7 +3229,11 @@ void Task_358_807F568(void)
+                 var_r3 = 240;
+             }
+ 
++#if PLATFORM_3DS
++            Port_AltarLightWindow(var_r4_2, var_r3);
++#else
+             gWinRegs[WINREG_WIN0H] = WIN_RANGE(var_r4_2, var_r3);
++#endif
+         } break;
+ 
+         case 2035:
+@@ -3198,7 +3252,11 @@ void Task_358_807F568(void)
+                     }
+                 }
+             }
++#if PLATFORM_3DS
++            Port_AltarLightWindow(var_r4_2, var_r3);
++#else
+             gWinRegs[WINREG_WIN0H] = WIN_RANGE(var_r4_2, var_r3);
++#endif
+             break;
+         case 2040: {
+             s32 r0;
+@@ -3220,7 +3278,11 @@ void Task_358_807F568(void)
+                 var_r3 = 240;
+             }
+ 
++#if PLATFORM_3DS
++            Port_AltarLightWindow(var_r4_2, var_r3);
++#else
+             gWinRegs[WINREG_WIN0H] = WIN_RANGE(var_r4_2, var_r3);
++#endif
+         } break;
+         case 2050: {
+             boss->unk8 -= 1;
+@@ -3605,7 +3667,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+             emeraldsCut->unk14 |= 0x10;
+             if (I(player->qWorldX) >= (gCamera.x + DISPLAY_CENTER_X)) {
+                 sub_807FB7C(0x64U);
+-                player->qWorldX = (gCamera.x + 0x78) << 8;
++                player->qWorldX = (PORT_GBA_CAM_X + 0x78) << 8;
+                 emeraldsCut->unk10 = 0x3CU;
+                 emeraldsCut->unk12 = 530;
+                 m4aSongNumStart(0x73U);
+@@ -3639,7 +3701,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+ 
+         case 172:
+             player->qWorldY += player->qSpeedAirY;
+-            if ((player->qWorldY >> 8) > (s32)(gCamera.y + 0x64)) {
++            if ((player->qWorldY >> 8) > (s32)(PORT_GBA_CAM_Y + 0x64)) {
+                 return;
+             }
+             emeraldsCut->unk10 = 1U;
+@@ -3835,8 +3897,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
+             arg0->unk2 = 0;
+             arg0->unk8 = 0x7800;
+             arg0->unk4 = arg0->unk8 * 4;
+-            arg0->unk1C[0].unk8 = Q(gCamera.x + 120);
+-            arg0->unk1C[0].unkC = Q(gCamera.y + 104);
++            arg0->unk1C[0].unk8 = Q(PORT_GBA_CAM_X + 120);
++            arg0->unk1C[0].unkC = Q(PORT_GBA_CAM_Y + 104);
+             for (var_r5 = 0, var_r7 = 0; var_r5 < ARRAY_COUNT(arg0->unk1C); var_r5++) {
+                 var_r0_2 = (COS(var_r7) * arg0->unk4) / 0x4000;
+                 var_r0_3 = (SIN(var_r7) * arg0->unk8) / 0x4000;
+@@ -3903,10 +3965,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
+     for (var_r4 = 0; var_r4 < ARRAY_COUNT(sceneEggman->unk14); var_r4++) {
+         if (var_r4 != 2) {
+             sceneEggman->unk14[var_r4].qWorld.x = Q(gCamera.x + DISPLAY_CENTER_X);
+-            sceneEggman->unk14[var_r4].qWorld.y = Q(gCamera.y + 180);
++            sceneEggman->unk14[var_r4].qWorld.y = Q(PORT_GBA_CAM_Y + 180);
+         } else {
+-            sceneEggman->unk14[var_r4].qWorld.x = Q(gCamera.x + 140);
+-            sceneEggman->unk14[var_r4].qWorld.y = Q(gCamera.y + 212);
++            sceneEggman->unk14[var_r4].qWorld.x = Q(PORT_GBA_CAM_X + 140);
++            sceneEggman->unk14[var_r4].qWorld.y = Q(PORT_GBA_CAM_Y + 212);
+         }
+         sceneEggman->unk14[var_r4].unk8 = 0;
+         sceneEggman->unk14[var_r4].unkC = 0;
+@@ -4219,7 +4281,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+         case 1110:
+             subStrc14_0->qWorld.x += subStrc14_0->unk8;
+             subStrc14_0->qWorld.y += subStrc14_0->unkC;
+-            if (I(subStrc14_0->qWorld.y) >= gCamera.y + 121) {
++            if (I(subStrc14_0->qWorld.y) >= PORT_GBA_CAM_Y + 121) {
+                 CreateScreenShake(0x800U, 0x40U, 0U, -1U, 0x91U);
+                 m4aSongNumStart(VOICE__EGGMAN__OW);
+                 subStrc14_0->unkC = -0x400;
+@@ -4232,7 +4294,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+             if (arg0->unk2 != 0x300) {
+                 arg0->unk2 -= 8;
+             }
+-            if ((I(subStrc14_0->qWorld.y) >= (s32)(gCamera.y + 0x79)) && ((s32)subStrc14_0->unkC > 0)) {
++            if ((I(subStrc14_0->qWorld.y) >= (s32)(PORT_GBA_CAM_Y + 0x79)) && ((s32)subStrc14_0->unkC > 0)) {
+                 subStrc14_0->unkC = 0;
+                 subStrc14_0->unk18 = 1130;
+             }
+@@ -4634,7 +4696,15 @@ void sub_8081898(void)
      sub_358_807C14C(boss);
      sub_80816C0(boss);
      if (I(p->qWorldX) > 1644) {
 +#if PLATFORM_3DS
-+        gCamera.minY = MIN(0x10, gCamera.y); // (as above)
++        if (gPortWideView) { // (as above)
++            Port_CamEaseTo(gCamera.minX, gCamera.maxX, 216 - DISPLAY_HEIGHT, 216);
++        } else {
++            gCamera.minY = 0x10;
++        }
 +#else
          gCamera.minY = 0x10;
 +#endif
          sub_358_807BCCC(boss);
          sub_358_807BEF0(boss);
          sub_358_807D6C4(boss);
+diff --git a/src/game/sa3/bosses/gemerl_states.c b/src/game/sa3/bosses/gemerl_states.c
+index c5b7e81..ed03f4b 100644
+--- a/src/game/sa3/bosses/gemerl_states.c
++++ b/src/game/sa3/bosses/gemerl_states.c
+@@ -67,6 +67,14 @@ extern const u32 gUnknown_080D573C[4];
+ extern const u32 gUnknown_080D574C[4];
+ 
+ // Called on init of Gmerl (in Boss 1 and Extra Boss)
++#if PLATFORM_3DS
++// sa3-3ds: an arena's left edge (GBA): in the wide view its area is widened
++// about its middle (trigger_boss_and_goal_ring.c), the players allowed in all
++// of it, so the fight starts once they're in that
++#define GEMERL_ARENA_X(x) ((x) - (DISPLAY_WIDTH - 240) / 2)
++#else
++#define GEMERL_ARENA_X(x) (x)
++#endif
+ // struct Task CreateGemerl(u8 *param0, s32 worldX, s32 worldY);
+ Task *CreateGemerl(u8 *param0, s32 worldX, s32 worldY)
+ {
+@@ -209,31 +217,31 @@ void Task_Gemerl_80663F0()
+             Player *p = &gPlayers[i];
+             switch (gStageData.zone) {
+                 case ZONE_1: {
+-                    if (!IS_BETWEEN(I(p->qWorldX), 1184, DISPLAY_WIDTH)) {
++                    if (!IS_BETWEEN(I(p->qWorldX), GEMERL_ARENA_X(1184), DISPLAY_WIDTH)) {
+                         return;
+                     }
+                 } break;
+ 
+                 case ZONE_2: {
+-                    if (!(IS_BETWEEN_2(I(p->qWorldX), I(p->qWorldY), 6856, 1602, DISPLAY_WIDTH, 139))) {
++                    if (!(IS_BETWEEN_2(I(p->qWorldX), I(p->qWorldY), GEMERL_ARENA_X(6856), 1602, DISPLAY_WIDTH, 139))) {
+                         return;
+                     }
+                 } break;
+ 
+                 case ZONE_4: {
+-                    if (!(IS_BETWEEN_2(I(p->qWorldX), I(p->qWorldY), 7528, 640, DISPLAY_WIDTH, 131))) {
++                    if (!(IS_BETWEEN_2(I(p->qWorldX), I(p->qWorldY), GEMERL_ARENA_X(7528), 640, DISPLAY_WIDTH, 131))) {
+                         return;
+                     }
+                 } break;
+ 
+                 case ZONE_6: {
+-                    if (!IS_BETWEEN_2(I(p->qWorldX), I(p->qWorldY), 11944, 349, DISPLAY_WIDTH, 152)) {
++                    if (!IS_BETWEEN_2(I(p->qWorldX), I(p->qWorldY), GEMERL_ARENA_X(11944), 349, DISPLAY_WIDTH, 152)) {
+                         return;
+                     }
+                 } break;
+ 
+                 case ZONE_FINAL: {
+-                    if (!IS_BETWEEN(I(p->qWorldX), 1104, DISPLAY_WIDTH)) {
++                    if (!IS_BETWEEN(I(p->qWorldX), GEMERL_ARENA_X(1104), DISPLAY_WIDTH)) {
+                         return;
+                     }
+                 } break;
 diff --git a/src/game/sa3/chao_map.c b/src/game/sa3/chao_map.c
 index d892581..97f2bd3 100644
 --- a/src/game/sa3/chao_map.c
@@ -2330,7 +2592,7 @@ index b7ead1f..e5dd422 100644
              }
          } break;
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
-index 0b48bda..cf36fc5 100644
+index 0b48bda..7a55325 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 +++ b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 @@ -52,6 +52,9 @@ typedef struct {
@@ -2374,7 +2636,7 @@ index 0b48bda..cf36fc5 100644
          trig->qWorldX = Q(TO_WORLD_POS(trig->base.meX, trig->base.regionX));
          trig->qWorldY = Q(TO_WORLD_POS(me->y, trig->base.regionY));
  
-@@ -187,6 +207,53 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -187,6 +207,59 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
          {
              s32 dx = camState->qMaxX - camState->qMinX;
              s32 dy = camState->qMaxY - camState->qMinY;
@@ -2415,6 +2677,12 @@ index 0b48bda..cf36fc5 100644
 +                // GBA (bosses wait for them to be in it, e.g. Zone 5's)
 +                trig->portPlayerMinX = I(trig->qWorldX + Q(me->d.sData[0] * TILE_WIDTH));
 +                trig->portPlayerMaxX = trig->portPlayerMinX + me->d.uData[2] * TILE_WIDTH;
++                // (Gemerl's fights, bosses 0-3, use the whole widened area:
++                // Gemerl goes by the camera's edges, gemerl_states.c)
++                if (bossId <= 3) {
++                    trig->portPlayerMinX = I(camState->qMinX);
++                    trig->portPlayerMaxX = I(camState->qMaxX);
++                }
 +            }
 +
 +            if (dy < Q(DISPLAY_HEIGHT)) {
@@ -2428,7 +2696,7 @@ index 0b48bda..cf36fc5 100644
              if (dx < DISPLAY_WIDTH) {
                  camState->qMinX = trig->qWorldX - Q(DISPLAY_WIDTH / 2);
                  camState->qMaxX = trig->qWorldX + Q(DISPLAY_WIDTH / 2);
-@@ -197,10 +264,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -197,10 +270,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
  
              if (dy < DISPLAY_HEIGHT) {
                  camState->qMinY = camState->qMaxX - Q(DISPLAY_HEIGHT);
@@ -2441,7 +2709,7 @@ index 0b48bda..cf36fc5 100644
          }
  #endif
  
-@@ -283,6 +352,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -283,6 +358,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
          gCamera.maxY = I(camState->qMaxY);
      }
  
@@ -2460,7 +2728,7 @@ index 0b48bda..cf36fc5 100644
      {
  #ifndef NON_MATCHING
          register s32 x asm("r5") = I(camState->qMinX);
-@@ -310,6 +391,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -310,6 +397,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
                  }
  #endif
                  trig->unk2F = 2;
@@ -2475,7 +2743,7 @@ index 0b48bda..cf36fc5 100644
  
                  gCurTask->main = Task_803E7DC;
              }
-@@ -342,6 +431,7 @@ void sub_803E700()
+@@ -342,6 +437,7 @@ void sub_803E700()
          gCamera.minY = trig->unk36;
          gCamera.maxX = trig->unk38;
          gCamera.maxY = trig->unk3A;
@@ -2483,7 +2751,7 @@ index 0b48bda..cf36fc5 100644
  
          if ((trig->bossId >= 3) && (trig->bossId < 13)) {
              gCurTask->main = Task_803E884;
-@@ -364,6 +454,7 @@ void sub_803E700()
+@@ -364,6 +460,7 @@ void sub_803E700()
  
  void TaskDestructor_TriggerBossAndGoalRing(struct Task *t)
  {
@@ -2491,7 +2759,7 @@ index 0b48bda..cf36fc5 100644
  #if DEBUG
      TriggerBossOrGoal *trig = TASK_DATA(t);
      TaskDestroy(trig->triggerZoneOutlineTask);
-@@ -392,6 +483,7 @@ void Task_803E818(void)
+@@ -392,6 +489,7 @@ void Task_803E818(void)
      TriggerBossOrGoal *trig = TASK_DATA(gCurTask);
      const TriggerConsts *tc = &gUnknown_080CFA58[trig->bossId];
  
@@ -2499,7 +2767,7 @@ index 0b48bda..cf36fc5 100644
      if (tc->minX != -1) {
          gCamera.minX = tc->minX;
      }
-@@ -446,6 +538,14 @@ void sub_803E900(TriggerCamState *camState)
+@@ -446,6 +544,14 @@ void sub_803E900(TriggerCamState *camState)
              camState->qCamY = Q(gCamera.y);
              camState->qMinY = Q(1304);
          }
@@ -3290,7 +3558,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..7761954 100644
+index ebcd6e1..fd971e9 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -4126,9 +4394,17 @@ index ebcd6e1..7761954 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2565,36 @@ void sub_8051634(void)
+@@ -1983,9 +2563,43 @@ void sub_8051634(void)
+     gBgCntRegs[3] = 0x9D0A;
+ }
  
- void sub_8051660(void) { }
+-void sub_8051660(void) { }
++void sub_8051660(void)
++{
++#if PLATFORM_3DS
++    Port_CamEaseStep(); // (Altar Emerald's camera: boss_final.c)
++#endif
++}
  
 +#if PLATFORM_3DS
 +// sa3-3ds: Nonaggression's space backdrop (BG3) is a 256x160 picture: in the
@@ -4163,7 +4439,7 @@ index ebcd6e1..7761954 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2642,23 @@ void Task_8051748(void)
+@@ -2033,7 +2647,23 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -4189,7 +4465,7 @@ index ebcd6e1..7761954 100644
  void sub_805178C(s32 camX, s32 camY)
  {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d..3fd8830 100644
+index b47e73d..c051cd0 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
 @@ -66,6 +66,21 @@ typedef struct {
@@ -4200,10 +4476,10 @@ index b47e73d..3fd8830 100644
 +#if PLATFORM_3DS
 +// sa3-3ds: in the wide view (port/core/view.c) the act's title card keeps
 +// its GBA layout (the names stop by the strip, as on the GBA's 240x160),
-+// all of it CARD_OY lower (in the letterboxed view, Cyber Track's boss: 32
-+// lines higher on the screen than that would put it, inside the game's
-+// lines; they start DISPLAY_HEIGHT - 160 above the GBA's centred 160: view.c)
-+#define CARD_OY (gPortWideView ? (gPortLetterbox ? (64 - 32 + (DISPLAY_HEIGHT - 160)) : 64) : 0)
++// all of it CARD_OY lower (in the letterboxed view, Cyber Track's boss: the
++// GBA's 160 lines of it ending at the game's last line, so all of it stays
++// in view, its strip's last place after sliding down too: view.c)
++#define CARD_OY (gPortWideView ? (gPortLetterbox ? (DISPLAY_HEIGHT - 160) : 64) : 0)
 +#define CARD_W  240
 +#define CARD_H  160
 +#else
