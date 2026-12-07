@@ -1472,6 +1472,39 @@ index 16ef24f..a2a0707 100644
      strc94_A->unk0 = param0;
      strc94_A->unk10 = 0x3000;
      strc94_A->unk8 = 0x4000;
+diff --git a/src/game/sa3/enemies/enemy_unknown_code.c b/src/game/sa3/enemies/enemy_unknown_code.c
+index ddefda9..e6e63e2 100644
+--- a/src/game/sa3/enemies/enemy_unknown_code.c
++++ b/src/game/sa3/enemies/enemy_unknown_code.c
+@@ -200,7 +200,12 @@ NONMATCH("asm/non_matching/game/enemies/euc__Task_40_805C198.inc", void Task_40_
+ 
+         strc40->unk5 = 1;
+     } else if ((gStageData.act == 9) && (strc40->unk4 == 0 && strc40->unk5 == 0)) {
++#if PLATFORM_3DS
++        // (the character isn't used; p may be NULL: the GBA read low memory)
++        CreateBonusFlower(qWorldX, qWorldY, strc40->p ? strc40->p->charFlags.character : 0);
++#else
+         CreateBonusFlower(qWorldX, qWorldY, strc40->p->charFlags.character);
++#endif
+         strc40->unk5 = 1;
+     }
+ 
+@@ -249,9 +254,15 @@ NONMATCH("asm/non_matching/game/enemies/euc__sub_805C280.inc", bool32 sub_805C28
+         if (gStageData.act != 9) {
+             sub_805CEBC__inline(Q(qWorldX), Q(qWorldY), zero, zero, 0, arg0->p);
+         } else {
++#if PLATFORM_3DS
++            // sa3-3ds: the position in Q, kept in 32 bits (the s16 here cut
++            // it: the enemies bonus game's flowers appeared far off-screen)
++            sub_805CEBC__inline(Q((s32)(s->x + gCamera.x)), Q((s32)(s->y + gCamera.y)), zero, zero, 0, arg0->p);
++#else
+             qWorldX = Q(s->x + gCamera.x);
+             qWorldY = Q(s->y + gCamera.y);
+             sub_805CEBC__inline(qWorldX, qWorldY, zero, zero, 0, arg0->p);
++#endif
+         }
+         if (GAME_MODE_IS_MULTI_PLAYER(CURRENT_GAME_MODE)) {
+             sub_8027578(arg0->me);
 diff --git a/src/game/sa3/enemies/muukaden.c b/src/game/sa3/enemies/muukaden.c
 index 9944a09..1034e41 100644
 --- a/src/game/sa3/enemies/muukaden.c
@@ -1689,10 +1722,47 @@ index ed171fe..66cd227 100644
  u32 sub_803B070(Capsule *cap)
  {
 diff --git a/src/game/sa3/interactables/bonus_game_enemies.c b/src/game/sa3/interactables/bonus_game_enemies.c
-index a4c57dc..2e7290f 100644
+index a4c57dc..1e6fab4 100644
 --- a/src/game/sa3/interactables/bonus_game_enemies.c
 +++ b/src/game/sa3/interactables/bonus_game_enemies.c
-@@ -356,6 +356,67 @@ void Task_BonusGameUIInit(void)
+@@ -26,16 +26,26 @@
+ // NOTE: Technically this is offset by (ANIM_BONUS_UI_BAR_WIDTH / 2)
+ #define FIRST_ELEM_X ((DISPLAY_CENTER_X - (BAR_WIDTH / 2)) + ANIM_BONUS_UI_BAR_WIDTH)
+ 
+-#define LIFE_ICON_P1_X      95
+-#define LIFE_ICON_P1_Y      78
+-#define LIFE_ICON_P2_X      105
+-#define LIFE_ICON_P2_Y      78
+-#define LIFE_BACKDROP_X     108
+-#define LIFE_BACKDROP_Y     85
+-#define EXTRALIFE_COUNTER_X 150
+-#define EXTRALIFE_COUNTER_Y 85
+-#define LIFE_COUNT_X_X      138
+-#define LIFE_COUNT_X_Y      86
++#if PLATFORM_3DS
++// sa3-3ds: the GBA screen's layout centered in the wide view (timer, banner,
++// "CLEAR!"/"TIME UP", the lives won)
++#define BONUS_OX ((DISPLAY_WIDTH - 240) / 2)
++#define BONUS_OY ((DISPLAY_HEIGHT - 160) / 2)
++#else
++#define BONUS_OX 0
++#define BONUS_OY 0
++#endif
++
++#define LIFE_ICON_P1_X      (95 + BONUS_OX)
++#define LIFE_ICON_P1_Y      (78 + BONUS_OY)
++#define LIFE_ICON_P2_X      (105 + BONUS_OX)
++#define LIFE_ICON_P2_Y      (78 + BONUS_OY)
++#define LIFE_BACKDROP_X     (108 + BONUS_OX)
++#define LIFE_BACKDROP_Y     (85 + BONUS_OY)
++#define EXTRALIFE_COUNTER_X (150 + BONUS_OX)
++#define EXTRALIFE_COUNTER_Y (85 + BONUS_OY)
++#define LIFE_COUNT_X_X      (138 + BONUS_OX)
++#define LIFE_COUNT_X_Y      (86 + BONUS_OY)
+ #define COUNTDOWN_DIGIT_X   DISPLAY_CENTER_X
+ #define COUNTDOWN_DIGIT_Y   DISPLAY_CENTER_Y
+ 
+@@ -356,6 +366,87 @@ void Task_BonusGameUIInit(void)
      sub_803D4C8();
  }
  
@@ -1727,7 +1797,10 @@ index a4c57dc..2e7290f 100644
 +    gHBlankCopyTarget = (void *)&REG_BG0VOFS;
 +    gHBlankCopySize = 2;
 +
-+    base = (u16 *)gBgOffsetsHBlankPrimary;
++    // (built for the GBA's 160 lines, then placed in the middle of the
++    // screen; the banner centered sideways with BG0's scroll)
++    static u16 sGbaLines[320]; // (its fill below can run past line 159, as on the GBA)
++    base = sGbaLines;
 +    buf = base;
 +    for (i = 0; i <= 159; i += 2) {
 +        *buf++ = -i;
@@ -1755,12 +1828,29 @@ index a4c57dc..2e7290f 100644
 +            *buf++ = sl - 80;
 +        }
 +    }
++
++    // line L of the screen shows what the GBA's line L - BONUS_OY did (the
++    // lines above and below, its first and last lines' rows)
++    gBgScrollRegs[0][0] = (u16)-BONUS_OX;
++    {
++        u16 *out = (u16 *)gBgOffsetsHBlankPrimary;
++        s32 L;
++        for (L = 0; L < DISPLAY_HEIGHT; L++) {
++            s32 src = L - BONUS_OY;
++            if (src < 0) {
++                src = 0;
++            } else if (src > 159) {
++                src = 159;
++            }
++            out[L] = (u16)(sGbaLines[src] + src - L);
++        }
++    }
 +}
 +#else
  // VERY unfinished.
  // Maybe close to sub_803A3B4 ?
  NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__unfinished_sub_803C6F4.inc", void sub_803C6F4(s16 param0))
-@@ -414,6 +475,7 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__unfinished_sub_803C
+@@ -414,6 +505,7 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__unfinished_sub_803C
      }
  }
  END_NONMATCH
@@ -1768,7 +1858,25 @@ index a4c57dc..2e7290f 100644
  
  void Task_803C898(void)
  {
-@@ -996,7 +1058,8 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__sub_803D4C8.inc", v
+@@ -532,7 +624,7 @@ void Task_803CA28(void)
+             s->variant = gUnknown_080CF770[1].variant;
+             s->prevVariant = -1;
+ 
+-            s->y = 60;
++            s->y = 60 + BONUS_OY;
+             sub_803D4C8();
+ 
+             ui->unk12 = 100;
+@@ -748,7 +840,7 @@ void Task_803CF84(void)
+             s->variant = gUnknown_080CF770[1].variant;
+             s->prevVariant = -1;
+ 
+-            s->y = 60;
++            s->y = 60 + BONUS_OY;
+             sub_803D4C8();
+ 
+             ui->unk12 = 100;
+@@ -996,36 +1088,37 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__sub_803D4C8.inc", v
      u8 i;
  
      r4 = ui->timer;
@@ -1777,26 +1885,44 @@ index a4c57dc..2e7290f 100644
 +    r4 -= sFrameCountPerSecond[r9];
  
      s = &ui->sprTimer[ARRAY_COUNT(ui->sprTimer) - 1];
-     s->x = 128;
-@@ -1016,15 +1079,15 @@ NONMATCH("asm/non_matching/game/interactables/bonus_game_ui__sub_803D4C8.inc", v
+-    s->x = 128;
++    s->x = 128 + BONUS_OX;
+     s->y = 22;
+     UpdateSpriteAnimation(s);
+     DisplaySprite(s);
+ 
+     s = &ui->sprTimer[gUnknown_080CF936[(r4 * 2) + 0]];
+-    s->x = 134;
++    s->x = 134 + BONUS_OX;
+     s->y = 18;
+     UpdateSpriteAnimation(s);
+     DisplaySprite(s);
+ 
+     s = &ui->sprTimer[gUnknown_080CF936[(r4 * 2) + 1]];
+-    s->x = 140;
++    s->x = 140 + BONUS_OX;
+     s->y = 18;
      UpdateSpriteAnimation(s);
      DisplaySprite(s);
  
 -    if (gUnknown_080CF8BC[(r4 * 2) + 0]) {
 -        s = &ui->sprTimer[gUnknown_080CF8BC[(r4 * 2) + 0]];
+-        s->x = 112;
 +    if (gUnknown_080CF8BC[(r9 * 2) + 0]) {
 +        s = &ui->sprTimer[gUnknown_080CF8BC[(r9 * 2) + 0]];
-         s->x = 112;
++        s->x = 112 + BONUS_OX;
          s->y = 14;
          UpdateSpriteAnimation(s);
          DisplaySprite(s);
      }
  
 -    s = &ui->sprTimer[gUnknown_080CF8BC[(r4 * 2) + 1]];
+-    s->x = 120;
 +    s = &ui->sprTimer[gUnknown_080CF8BC[(r9 * 2) + 1]];
-     s->x = 120;
++    s->x = 120 + BONUS_OX;
      s->y = 14;
      UpdateSpriteAnimation(s);
+     DisplaySprite(s);
 diff --git a/src/game/sa3/interactables/breakable_wall.c b/src/game/sa3/interactables/breakable_wall.c
 index e7518cd..39621bd 100644
 --- a/src/game/sa3/interactables/breakable_wall.c

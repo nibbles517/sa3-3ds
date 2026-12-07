@@ -115,9 +115,17 @@ void HostDebug_StartStage(int zone, int act)
 // Every interactable placed in a level (zone * 10 + act): its type (the index
 // into gSpriteInits_Interactables, entities_manager.c) and world position.
 extern const RLCompressed *const gSpritePosData_interactables[];
+extern const RLCompressed *const gSpritePosData_enemies[];
+static void ListEntities(const RLCompressed *rl, const char *kind);
+
 void HostDebug_ListInteractables(int level)
 {
-    const RLCompressed *rl = gSpritePosData_interactables[level];
+    ListEntities(gSpritePosData_interactables[level], "interactable");
+    ListEntities(gSpritePosData_enemies[level], "enemy");
+}
+
+static void ListEntities(const RLCompressed *rl, const char *kind)
+{
     u32 *buf = malloc(rl->size), *data;
     u32 regionsX, regionsY, rx, ry;
 
@@ -134,7 +142,7 @@ void HostDebug_ListInteractables(int level)
             for (me = (MapEntity *)((u8 *)data + start - 8); (s8)me->x != -1; me++) {
                 if ((s8)me->x < -2)
                     continue;
-                printf("interactable %3d at %5u,%5u data %d %d %d %d %d\n", me->index, TO_WORLD_POS(me->x, rx),
+                printf("%s %3d at %5u,%5u data %d %d %d %d %d\n", kind, me->index, TO_WORLD_POS(me->x, rx),
                        TO_WORLD_POS(me->y, ry), me->d.sData[0], me->d.sData[1], me->d.sData[2], me->d.sData[3], me->d.sData[4]);
             }
         }
