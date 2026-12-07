@@ -16,6 +16,7 @@ uint64_t (*gPpuTicks)(void);
 uint64_t gPpuProf[3];
 uint32_t gPpuStat[PPU_ST_COUNT];
 int16_t gPortOamY[128];
+uint8_t gPortOamHud[128]; // (the HUD's sprites, drawn in the letterboxed view's bars: sprite.c)
 struct PortWinX gPortWin1X[SCREEN_H_MAX];
 struct PortWinX gPortWin0X[SCREEN_H_MAX];
 int16_t gPortBgLineEnd[4];      // (wide view: a text background not drawn from this line down, 0: off...

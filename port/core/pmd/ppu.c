@@ -919,7 +919,7 @@ static void RenderObjects(int line, uint16_t dispcnt)
         else if (y + boundH > 256) y -= 256;
         if (line < y || line >= y + boundH)
             continue;
-        if (sBarH && (y + boundH > 0) && (y < sBarH))
+        if (sBarH && (!gPortOamHud[sObjList[k]] || ((y + boundH > 0) && (y < sBarH))))
             continue;
         gPpuStat[PPU_ST_OBJ_ROWS]++; // (sa3-3ds: the profile)
         gPpuStat[PPU_ST_OBJ_PIXELS] += (uint32_t)boundW;

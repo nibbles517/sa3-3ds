@@ -29,6 +29,9 @@ void Port_UpdateScreenSize(void);
 // with OAM by the game (sprite.c); used for an entry while its low 8 bits
 // still match the entry's y.
 extern int16_t gPortOamY[128];
+// Each OAM entry: the stage's HUD (the only sprites drawn in the
+// letterboxed view's bars: Ppu_RenderObjBarLine)
+extern uint8_t gPortOamHud[128];
 
 // Window 1's edges in screen x (wide view) for lines where the game worked
 // them out from positions past the GBA screen's edges, which WIN1H cannot

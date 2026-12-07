@@ -811,7 +811,7 @@ index 8e7aa2c..e8c77a4 100644
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/core.c b/src/core.c
-index 32caf61..faec8e2 100644
+index 32caf61..0978431 100644
 --- a/src/core.c
 +++ b/src/core.c
 @@ -1,3 +1,4 @@
@@ -840,7 +840,7 @@ index 32caf61..faec8e2 100644
  
          DmaCopy16(3, gBgOffsetsHBlankPrimary, gHBlankCopyTarget, gHBlankCopySize);
      }
-@@ -674,6 +679,13 @@ void UpdateScreenDma(void)
+@@ -674,6 +679,15 @@ void UpdateScreenDma(void)
                    OAM_SIZE / 4);
          DmaCopy16(3, gOamBuffer + (OAM_ENTRY_COUNT / 4) * 3, (void *)OAM + (OAM_ENTRY_COUNT * (OAM_DATA_SIZE_AFFINE / 4) * 3),
                    OAM_SIZE / 4);
@@ -848,13 +848,15 @@ index 32caf61..faec8e2 100644
 +        {
 +            extern s16 gPortOamBufferY[OAM_ENTRY_COUNT];
 +            extern s16 gPortOamY[128]; // (the renderer's: port/core/pmd; sprite.c)
++            extern u8 gPortOamBufferHud[OAM_ENTRY_COUNT], gPortOamHud[128];
 +            memcpy(gPortOamY, gPortOamBufferY, sizeof(gPortOamBufferY));
++            memcpy(gPortOamHud, gPortOamBufferHud, sizeof(gPortOamBufferHud));
 +        }
 +#endif
      }
  
      for (i = 0; i < gNumVBlankIntrs; i++) {
-@@ -801,6 +813,13 @@ void UpdateScreenCpuSet(void)
+@@ -801,6 +815,15 @@ void UpdateScreenCpuSet(void)
      if (sLastCalledVblankFuncId == VBLANK_FUNC_ID_NONE) {
          ProcessOamBuffers();
          CpuFastCopy(gOamBuffer, (void *)OAM, OAM_SIZE);
@@ -862,13 +864,15 @@ index 32caf61..faec8e2 100644
 +        {
 +            extern s16 gPortOamBufferY[OAM_ENTRY_COUNT];
 +            extern s16 gPortOamY[128]; // (the renderer's: port/core/pmd)
++            extern u8 gPortOamBufferHud[OAM_ENTRY_COUNT], gPortOamHud[128];
 +            memcpy(gPortOamY, gPortOamBufferY, sizeof(gPortOamBufferY));
++            memcpy(gPortOamHud, gPortOamBufferHud, sizeof(gPortOamBufferHud));
 +        }
 +#endif
      }
  
      for (i = 0; i < gNumVBlankIntrs; i++) {
-@@ -840,7 +859,13 @@ void VBlankIntr(void)
+@@ -840,7 +863,13 @@ void VBlankIntr(void)
      INTR_CHECK |= 1;
      gExecSoundMain = TRUE;
  
@@ -882,7 +886,7 @@ index 32caf61..faec8e2 100644
          REG_IE |= INTR_FLAG_HBLANK;
          DmaWait(0);
  
-@@ -919,6 +944,15 @@ bool32 ProcessVramGraphicsCopyQueue(void)
+@@ -919,6 +948,15 @@ bool32 ProcessVramGraphicsCopyQueue(void)
          graphics = (void *)&gVramGraphicsCopyQueue[gVramGraphicsCopyCursor];
  #endif
  
@@ -1226,10 +1230,39 @@ index 0a88992..5ddc515 100644
 +#endif
  }
 diff --git a/src/game/sa3/bosses/boss_6.c b/src/game/sa3/bosses/boss_6.c
-index 4afd8bb..2be6fbe 100644
+index 4afd8bb..d0b7792 100644
 --- a/src/game/sa3/bosses/boss_6.c
 +++ b/src/game/sa3/bosses/boss_6.c
-@@ -429,11 +429,17 @@ NONMATCH("asm/non_matching/game/sa3/bosses/boss_6__Task_Boss_8073BE0.inc", void
+@@ -105,6 +105,9 @@ void sub_80740CC(EggPinball *boss);
+ void sub_8074148(EggPinball *boss);
+ void sub_807467C(EggPinballBall *ball, Player *inPlayer);
+ void CreateEggPinballBall(EggPinball *boss);
++#if PLATFORM_3DS
++void Port_CamEaseTo(s32 minX, s32 maxX, s32 minY, s32 maxY); // (camera.c)
++#endif
+ void sub_Boss_8074AF0(EggPinball *boss);
+ void CreateEggPinballOuterPlatform(s32 param0, s32 param1, EggPinball *boss, bool8 param3);
+ void sub_8074BA0(u8 *data);
+@@ -374,10 +377,18 @@ void Task_Boss_8073ACC(void)
+     }
+     sub_8074148(boss);
+     if (temp_r4->qWorldY > 0xF000) {
++#if PLATFORM_3DS
++        // sa3-3ds: the arena's camera edges eased into (the camera snapped
++        // to them). In the letterboxed view (port/core/view.c) its extra
++        // lines are above: the balls bounce at y 0xB8 (their middle), seen
++        // whole; the bottom stays at the GBA's (boss->unk64 below)
++        Port_CamEaseTo(gCamera.minX - 0x10, gCamera.maxX + 0x10, 0xB8 - (DISPLAY_HEIGHT - 160), 0xB8 + 160);
++#else
+         gCamera.minY = 0xB8;
+         gCamera.maxY = gCamera.minY + DISPLAY_HEIGHT;
+         gCamera.minX -= 0x10;
+         gCamera.maxX += 0x10;
++#endif
+         boss->unk64 = 0x158;
+         sub_80299D4(MUS_VS__BOSS);
+         gCurTask->main = (void (*)())Task_Boss_8073B5C;
+@@ -429,11 +440,17 @@ NONMATCH("asm/non_matching/game/sa3/bosses/boss_6__Task_Boss_8073BE0.inc", void
          }
      }
  
@@ -3257,7 +3290,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..e8acfd4 100644
+index ebcd6e1..0a23f51 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3276,7 +3309,7 @@ index ebcd6e1..e8acfd4 100644
  #define CAM_SCREENBASE_MAP_FRONT     30
  #define CAM_SCREENBASE_MAP_BACK      31
  
-@@ -492,6 +501,199 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
+@@ -492,6 +501,242 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
  const s8 gUnknown_080D098C[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03,
                                   0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 };
  
@@ -3426,6 +3459,49 @@ index ebcd6e1..e8acfd4 100644
 +    gPortMode1Bg3 = 1;
 +}
 +
++// Camera edges a boss sets eased into, not snapped to (Cyber Track's:
++// boss_6.c): each frame (sub_8051778) an eighth of the way, at least a pixel.
++// The vertical ones start at the camera's place, so it moves at once.
++static struct {
++    bool8 on;
++    s32 minX, maxX, minY, maxY;
++} sPortCamEase;
++
++void Port_CamEaseTo(s32 minX, s32 maxX, s32 minY, s32 maxY)
++{
++    sPortCamEase.on = TRUE;
++    sPortCamEase.minX = minX;
++    sPortCamEase.maxX = maxX;
++    sPortCamEase.minY = minY;
++    sPortCamEase.maxY = maxY;
++    gCamera.minY = MAX(gCamera.minY, MIN(gCamera.y, minY));
++    gCamera.maxY = MIN(gCamera.maxY, MAX(gCamera.y + DISPLAY_HEIGHT, maxY));
++}
++
++static s32 Port_CamApproach(s32 v, s32 target)
++{
++    s32 d = (target - v) / 8;
++
++    if (d == 0) {
++        d = (target > v) ? 1 : (target < v) ? -1 : 0;
++    }
++    return v + d;
++}
++
++static void Port_CamEaseStep(void)
++{
++    if (sPortCamEase.on) {
++        gCamera.minX = Port_CamApproach(gCamera.minX, sPortCamEase.minX);
++        gCamera.maxX = Port_CamApproach(gCamera.maxX, sPortCamEase.maxX);
++        gCamera.minY = Port_CamApproach(gCamera.minY, sPortCamEase.minY);
++        gCamera.maxY = Port_CamApproach(gCamera.maxY, sPortCamEase.maxY);
++        if ((gCamera.minX == sPortCamEase.minX) && (gCamera.maxX == sPortCamEase.maxX) && (gCamera.minY == sPortCamEase.minY)
++            && (gCamera.maxY == sPortCamEase.maxY)) {
++            sPortCamEase.on = FALSE;
++        }
++    }
++}
++
 +// A tile of one colour: the colour seen most along a map row's top line
 +// (sky with sparkles in it: Toy Kingdom), written over the last tile of the
 +// background's tiles (unused: theirs end well before it). Returns the map
@@ -3476,7 +3552,17 @@ index ebcd6e1..e8acfd4 100644
  void InitCamera(s32 level, u8 UNUSED entryIndex)
  {
      s16 layer;
-@@ -628,14 +830,80 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -499,6 +744,9 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+ 
+     struct Camera *cam = &gCamera;
+     StageData *sd = &gStageData;
++#if PLATFORM_3DS
++    sPortCamEase.on = FALSE;
++#endif
+ 
+     gDispCnt = DISPCNT_OBJ_1D_MAP | DISPCNT_MODE_0;
+     sd->unk10 = 0x1600;
+@@ -628,14 +876,80 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
                  gStageBackgroundsRam[0].flags = 0x10;
                  gStageBackgroundsRam[1].flags = 0x61;
                  gStageBackgroundsRam[2].flags = 0x16;
@@ -3559,7 +3645,7 @@ index ebcd6e1..e8acfd4 100644
              } break;
  
              case ZONE_5: {
-@@ -783,6 +1051,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +1097,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
          cam->maxX = (DISPLAY_CENTER_X << 4);
      }
@@ -3582,7 +3668,7 @@ index ebcd6e1..e8acfd4 100644
      cam->SA2_LABEL(qUnk8) = Q(16);
      cam->SA2_LABEL(unkC) = 0xC;
      cam->SA2_LABEL(unk10) = cam->x;
-@@ -810,6 +1094,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -810,6 +1140,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -3604,7 +3690,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +1150,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +1196,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3615,7 +3701,7 @@ index ebcd6e1..e8acfd4 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +1200,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +1246,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -3624,7 +3710,7 @@ index ebcd6e1..e8acfd4 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +1231,14 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1277,14 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -3643,7 +3729,7 @@ index ebcd6e1..e8acfd4 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1280,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1326,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3654,7 +3740,7 @@ index ebcd6e1..e8acfd4 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1333,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1379,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -3663,7 +3749,7 @@ index ebcd6e1..e8acfd4 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1362,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1408,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -3678,7 +3764,7 @@ index ebcd6e1..e8acfd4 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1413,51 @@ void sub_8050440(void)
+@@ -1114,10 +1459,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -3730,7 +3816,7 @@ index ebcd6e1..e8acfd4 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1471,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1517,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -3738,7 +3824,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1487,7 @@ void sub_8050518(void)
+@@ -1146,6 +1533,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -3746,7 +3832,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_8050570(void)
-@@ -1226,6 +1568,15 @@ void sub_80506E8(void)
+@@ -1226,6 +1614,15 @@ void sub_80506E8(void)
      if (gBgScrollRegs[0][1] > 0x160) {
          gBgScrollRegs[0][1] = 0x160;
      }
@@ -3762,7 +3848,7 @@ index ebcd6e1..e8acfd4 100644
  
      sub_8050748();
  }
-@@ -1368,6 +1719,15 @@ void sub_8050A0C(void)
+@@ -1368,6 +1765,15 @@ void sub_8050A0C(void)
      temp_r1->x = (temp_r1->x + 1) & 0xFF;
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
@@ -3778,7 +3864,7 @@ index ebcd6e1..e8acfd4 100644
      sub_8050A78();
  }
  
-@@ -1429,6 +1789,23 @@ void sub_8050B84(void)
+@@ -1429,6 +1835,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -3802,7 +3888,7 @@ index ebcd6e1..e8acfd4 100644
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1608,6 +1985,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
+@@ -1608,6 +2031,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
  
          var_r3++;
      }
@@ -3814,7 +3900,7 @@ index ebcd6e1..e8acfd4 100644
  }
  END_NONMATCH
  
-@@ -1749,6 +2131,32 @@ void sub_805129C(void)
+@@ -1749,6 +2177,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3847,7 +3933,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2178,77 @@ void sub_80512D8(void)
+@@ -1770,12 +2224,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -3926,7 +4012,7 @@ index ebcd6e1..e8acfd4 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +2261,7 @@ void sub_805130C(void)
+@@ -1788,6 +2307,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3934,7 +4020,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2276,10 @@ void sub_8051344(void)
+@@ -1802,6 +2322,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3945,7 +4031,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2292,10 @@ void sub_805137C(void)
+@@ -1814,6 +2338,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3956,7 +4042,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2310,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2356,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3988,7 +4074,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2369,31 @@ void sub_80514C0(void)
+@@ -1880,6 +2415,31 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -4020,7 +4106,7 @@ index ebcd6e1..e8acfd4 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2499,36 @@ void sub_8051634(void)
+@@ -1985,7 +2545,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -4057,7 +4143,7 @@ index ebcd6e1..e8acfd4 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2576,22 @@ void Task_8051748(void)
+@@ -2033,7 +2622,23 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -4066,6 +4152,7 @@ index ebcd6e1..e8acfd4 100644
 +{
 +    sub_805171C(gCamera.x, gCamera.y);
 +#if PLATFORM_3DS
++    Port_CamEaseStep();
 +    // sa3-3ds: Toy Kingdom's boss: its castle picture (BG0) shown as in the
 +    // acts in the wide view (scrolled at InitCamera; filled from the drawn
 +    // map and tiles, so every frame here rather than there)
@@ -4082,7 +4169,7 @@ index ebcd6e1..e8acfd4 100644
  void sub_805178C(s32 camX, s32 camY)
  {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d..16e3959 100644
+index b47e73d..3fd8830 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
 @@ -66,6 +66,21 @@ typedef struct {
@@ -4093,10 +4180,10 @@ index b47e73d..16e3959 100644
 +#if PLATFORM_3DS
 +// sa3-3ds: in the wide view (port/core/view.c) the act's title card keeps
 +// its GBA layout (the names stop by the strip, as on the GBA's 240x160),
-+// all of it CARD_OY lower (in the letterboxed view, Cyber Track's boss: 16
-+// lines higher on the screen than that would put it, its lines starting 4
-+// above the GBA's centred 160: view.c)
-+#define CARD_OY (gPortWideView ? (gPortLetterbox ? (64 - 16 + (DISPLAY_HEIGHT - 160)) : 64) : 0)
++// all of it CARD_OY lower (in the letterboxed view, Cyber Track's boss: 32
++// lines higher on the screen than that would put it, inside the game's
++// lines; they start DISPLAY_HEIGHT - 160 above the GBA's centred 160: view.c)
++#define CARD_OY (gPortWideView ? (gPortLetterbox ? (64 - 32 + (DISPLAY_HEIGHT - 160)) : 64) : 0)
 +#define CARD_W  240
 +#define CARD_H  160
 +#else
@@ -4464,7 +4551,7 @@ index 314b5e5..62a530c 100644
          sub_801ECAC(cheese->unk54);
      }
 diff --git a/src/game/sa3/stage/stage_ui.c b/src/game/sa3/stage/stage_ui.c
-index 010379a..1bbcddc 100644
+index 010379a..b556149 100644
 --- a/src/game/sa3/stage/stage_ui.c
 +++ b/src/game/sa3/stage/stage_ui.c
 @@ -13,38 +13,49 @@
@@ -4473,10 +4560,10 @@ index 010379a..1bbcddc 100644
  
 +#if PLATFORM_3DS
 +// sa3-3ds: the letterboxed wide view (Cyber Track's boss: port/core/view.c):
-+// the HUD's top row just above the game's lines, its bottom row just below
-+// (8 lines away)
-+#define UI_TOP_DY    (gPortLetterbox ? -32 : 0)
-+#define UI_BOTTOM_DY (gPortLetterbox ? 28 : 0)
++// the HUD where it is on the wide view's whole screen (the game's lines end
++// at its line 200: their line 0 is DISPLAY_HEIGHT - 200 lines below its top)
++#define UI_TOP_DY    (gPortLetterbox ? (DISPLAY_HEIGHT - 200) : 0)
++#define UI_BOTTOM_DY (gPortLetterbox ? 40 : 0)
 +#else
 +#define UI_TOP_DY    0
 +#define UI_BOTTOM_DY 0
@@ -5109,10 +5196,10 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..cdfc5ef 100644
+index 01961e2..dd155fa 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
-@@ -11,6 +11,29 @@
+@@ -11,6 +11,33 @@
  #include "constants/anim_commands.h"
  #include "constants/move_states.h"
  
@@ -5125,6 +5212,10 @@ index 01961e2..cdfc5ef 100644
 +static s16 sPortMallocY[OAM_ENTRY_COUNT];
 +static u8 sPortMallocYValid[OAM_ENTRY_COUNT];
 +s16 gPortOamBufferY[OAM_ENTRY_COUNT];
++// and whether it's the HUD's, drawn past the game's lines in the letterboxed
++// view (gPortHudOutside while it was displayed; the renderer: gPortOamHud)
++static u8 sPortMallocHud[OAM_ENTRY_COUNT];
++u8 gPortOamBufferHud[OAM_ENTRY_COUNT];
 +extern int gPortSceneOffsetX, gPortSceneOffsetY;
 +
 +// For code that fills in an OamMalloc entry itself (the rings manager)
@@ -5142,7 +5233,7 @@ index 01961e2..cdfc5ef 100644
  extern const AnimationCommandFunc animCmdTable[];
  
  #define ReadInstruction(script, cursor) ((void *)(script) + (cursor * sizeof(s32)))
-@@ -773,6 +796,10 @@ void DisplaySprite(Sprite *s)
+@@ -773,6 +800,10 @@ void DisplaySprite(Sprite *s)
      s->numSubFrames = (u8)dimensions->base.numSubframes;
      x = s->x;
      y = s->y;
@@ -5153,7 +5244,7 @@ index 01961e2..cdfc5ef 100644
      if (s->frameFlags & SPRITE_FLAG_MASK_17) {
          x -= gSpriteOffset.x;
          y -= gSpriteOffset.y;
-@@ -824,7 +851,12 @@ void DisplaySprite(Sprite *s)
+@@ -824,7 +855,12 @@ void DisplaySprite(Sprite *s)
          }
      }
  
@@ -5166,7 +5257,7 @@ index 01961e2..cdfc5ef 100644
          u32 palId = (sp1C + (s->palId << 12)) << 0x10;
          sp14 |= (SPRITE_FLAG_MASK_OBJ_MODE & s->frameFlags) << 3;
          sp1C = (((SPRITE_FLAG_MASK_PRIORITY & s->frameFlags) << 0xE) | palId) >> 0x10;
-@@ -895,7 +927,14 @@ void DisplaySprite(Sprite *s)
+@@ -895,7 +931,15 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -5177,11 +5268,12 @@ index 01961e2..cdfc5ef 100644
 +#if PLATFORM_3DS
 +            sPortMallocY[oam - gOamMallocBuffer] = y + sprY;
 +            sPortMallocYValid[oam - gOamMallocBuffer] = 1;
++            sPortMallocHud[oam - gOamMallocBuffer] = gPortHudOutside;
 +#endif
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -963,6 +1002,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -963,6 +1007,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
          sprite->numSubFrames = sprDims->numSubframes;
          x = sprite->x;
          y = sprite->y;
@@ -5192,7 +5284,7 @@ index 01961e2..cdfc5ef 100644
  
          if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
              x -= gSpriteOffset.x;
-@@ -995,7 +1038,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -995,7 +1043,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  
          centerOffsetX = x - sprite->x;
          centerOffsetY = y - sprite->y;
@@ -5204,7 +5296,7 @@ index 01961e2..cdfc5ef 100644
              for (subframe = 0; subframe < sprDims->numSubframes; ++subframe) {
                  const u16 *oamData = gRefSpriteTables->oamData[sprite->anim];
                  OamData *oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
-@@ -1077,6 +1124,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -1077,6 +1129,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -5212,23 +5304,25 @@ index 01961e2..cdfc5ef 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1148,9 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1153,10 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
 +#if PLATFORM_3DS
 +        sPortMallocYValid[gOamFreeIndex - 1] = 0;
++        sPortMallocHud[gOamFreeIndex - 1] = 0;
 +#endif
      }
  
      return result;
-@@ -1123,6 +1174,10 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1180,11 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;
 +#if PLATFORM_3DS
 +            gPortOamBufferY[newI]
 +                = sPortMallocYValid[index] ? sPortMallocY[index] : (s16)(gOamMallocBuffer[index].split.y ^ 1);
++            gPortOamBufferHud[newI] = sPortMallocHud[index];
 +#endif
              index = gOamMallocBuffer[index].split.fractional;
          };
