@@ -3241,7 +3241,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..2428e37 100644
+index ebcd6e1..a695eb9 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3679,7 +3679,7 @@ index ebcd6e1..2428e37 100644
      sub_8050A78();
  }
  
-@@ -1429,6 +1709,15 @@ void sub_8050B84(void)
+@@ -1429,6 +1709,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -3689,13 +3689,21 @@ index ebcd6e1..2428e37 100644
 +    // ice below (BG3) repeats every 30 columns, so it carries on repeating
 +    // (where the map's 32 broke it: a seam at the screen's right part that
 +    // jumped about as rows went by, climbing) and the mountains mirrored.
++    // Both scroll down to 288 lines, the GBA's 160 then ending at their
++    // maps' bottom (512 lines); the wide view's went past it, showing the
++    // sky again. They scroll a little slower to end there too (as Route 99's
++    // buildings: sub_80506E8).
++    if (gPortWideView) {
++        gBgScrollRegs[0][1] = gBgScrollRegs[0][1] * (512 - DISPLAY_HEIGHT) / 288;
++        gBgScrollRegs[3][1] = gBgScrollRegs[3][1] * (512 - DISPLAY_HEIGHT) / 288;
++    }
 +    Port_BgWideMirrorUpdate(0, 0x9C0E, 1, 240 / TILE_WIDTH, PORT_BG_WIDE_SB);
 +    Port_BgWideMirrorUpdate(3, 0x940A, 1, 240 / TILE_WIDTH, 48);
 +#endif
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1749,6 +2038,32 @@ void sub_805129C(void)
+@@ -1749,6 +2046,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3728,7 +3736,7 @@ index ebcd6e1..2428e37 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2085,77 @@ void sub_80512D8(void)
+@@ -1770,12 +2093,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -3807,7 +3815,7 @@ index ebcd6e1..2428e37 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +2168,7 @@ void sub_805130C(void)
+@@ -1788,6 +2176,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3815,7 +3823,7 @@ index ebcd6e1..2428e37 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2183,10 @@ void sub_8051344(void)
+@@ -1802,6 +2191,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3826,7 +3834,7 @@ index ebcd6e1..2428e37 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2199,10 @@ void sub_805137C(void)
+@@ -1814,6 +2207,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3837,7 +3845,7 @@ index ebcd6e1..2428e37 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2217,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2225,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3869,7 +3877,7 @@ index ebcd6e1..2428e37 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2276,12 @@ void sub_80514C0(void)
+@@ -1880,6 +2284,12 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -3882,7 +3890,7 @@ index ebcd6e1..2428e37 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2387,36 @@ void sub_8051634(void)
+@@ -1985,7 +2395,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -3919,7 +3927,7 @@ index ebcd6e1..2428e37 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2464,18 @@ void Task_8051748(void)
+@@ -2033,7 +2472,18 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
