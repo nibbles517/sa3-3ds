@@ -3290,7 +3290,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..e10cb3c 100644
+index ebcd6e1..7761954 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3567,7 +3567,7 @@ index ebcd6e1..e10cb3c 100644
  
      gDispCnt = DISPCNT_OBJ_1D_MAP | DISPCNT_MODE_0;
      sd->unk10 = 0x1600;
-@@ -628,14 +881,80 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -628,14 +881,86 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
                  gStageBackgroundsRam[0].flags = 0x10;
                  gStageBackgroundsRam[1].flags = 0x61;
                  gStageBackgroundsRam[2].flags = 0x16;
@@ -3606,8 +3606,8 @@ index ebcd6e1..e10cb3c 100644
 +                    s32 row, col, w = back->xTiles ? back->xTiles : 32;
 +                    // Sunset Hill's boss shows its picture 56 lines higher,
 +                    // carried on below and sideways as in its acts
-+                    // (sub_80514C0); Ocean Base's 72 lines higher, its bottom
-+                    // row carried on below; Toy Kingdom's as in its acts
++                    // (sub_80514C0); Ocean Base's 72 lines higher, itself
++                    // again below; Toy Kingdom's as in its acts
 +                    // (lower, on a plain sky, its checkerboard below:
 +                    // sub_8050A0C). (Route 99's has its acts' background
 +                    // instead: Port_Route99BossBackground.)
@@ -3619,6 +3619,12 @@ index ebcd6e1..e10cb3c 100644
 +                    if (gStageData.zone != ZONE_4) { // (Toy Kingdom's: sub_8051778)
 +                        for (row = 160 / TILE_WIDTH; row < 32; row++) {
 +                            s32 src = (row < (160 + up) / TILE_WIDTH) ? (160 / TILE_WIDTH - 1) * w : 0;
++                            // (Ocean Base's picture starts again below it, its
++                            // top row of boxes under the light band its last
++                            // two rows begin; the band, its last row, above it)
++                            if (gStageData.zone == ZONE_3) {
++                                src = ((row < 31) ? (row - 160 / TILE_WIDTH) : (160 / TILE_WIDTH - 1)) * w;
++                            }
 +                            for (col = 0; col < 32; col++) {
 +                                map[row * 32 + col] = back->layout[src + col % w];
 +                            }
@@ -3650,7 +3656,7 @@ index ebcd6e1..e10cb3c 100644
              } break;
  
              case ZONE_5: {
-@@ -783,6 +1102,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +1108,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
          cam->maxX = (DISPLAY_CENTER_X << 4);
      }
@@ -3673,7 +3679,7 @@ index ebcd6e1..e10cb3c 100644
      cam->SA2_LABEL(qUnk8) = Q(16);
      cam->SA2_LABEL(unkC) = 0xC;
      cam->SA2_LABEL(unk10) = cam->x;
-@@ -810,6 +1145,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -810,6 +1151,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -3695,7 +3701,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +1201,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +1207,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3706,7 +3712,7 @@ index ebcd6e1..e10cb3c 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +1251,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +1257,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -3715,7 +3721,7 @@ index ebcd6e1..e10cb3c 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +1282,23 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1288,23 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -3743,7 +3749,7 @@ index ebcd6e1..e10cb3c 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1340,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1346,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3754,7 +3760,7 @@ index ebcd6e1..e10cb3c 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1393,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1399,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -3763,7 +3769,7 @@ index ebcd6e1..e10cb3c 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1422,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1428,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -3778,7 +3784,7 @@ index ebcd6e1..e10cb3c 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1473,51 @@ void sub_8050440(void)
+@@ -1114,10 +1479,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -3830,7 +3836,7 @@ index ebcd6e1..e10cb3c 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1531,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1537,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -3838,7 +3844,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1547,7 @@ void sub_8050518(void)
+@@ -1146,6 +1553,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -3846,7 +3852,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_8050570(void)
-@@ -1226,6 +1628,15 @@ void sub_80506E8(void)
+@@ -1226,6 +1634,15 @@ void sub_80506E8(void)
      if (gBgScrollRegs[0][1] > 0x160) {
          gBgScrollRegs[0][1] = 0x160;
      }
@@ -3862,7 +3868,7 @@ index ebcd6e1..e10cb3c 100644
  
      sub_8050748();
  }
-@@ -1368,6 +1779,15 @@ void sub_8050A0C(void)
+@@ -1368,6 +1785,15 @@ void sub_8050A0C(void)
      temp_r1->x = (temp_r1->x + 1) & 0xFF;
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
@@ -3878,7 +3884,7 @@ index ebcd6e1..e10cb3c 100644
      sub_8050A78();
  }
  
-@@ -1429,6 +1849,23 @@ void sub_8050B84(void)
+@@ -1429,6 +1855,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -3902,7 +3908,7 @@ index ebcd6e1..e10cb3c 100644
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1608,6 +2045,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
+@@ -1608,6 +2051,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
  
          var_r3++;
      }
@@ -3914,7 +3920,7 @@ index ebcd6e1..e10cb3c 100644
  }
  END_NONMATCH
  
-@@ -1749,6 +2191,32 @@ void sub_805129C(void)
+@@ -1749,6 +2197,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3947,7 +3953,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2238,77 @@ void sub_80512D8(void)
+@@ -1770,12 +2244,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -4026,7 +4032,7 @@ index ebcd6e1..e10cb3c 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +2321,7 @@ void sub_805130C(void)
+@@ -1788,6 +2327,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -4034,7 +4040,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2336,10 @@ void sub_8051344(void)
+@@ -1802,6 +2342,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -4045,7 +4051,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2352,10 @@ void sub_805137C(void)
+@@ -1814,6 +2358,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -4056,7 +4062,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2370,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2376,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -4088,7 +4094,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2429,31 @@ void sub_80514C0(void)
+@@ -1880,6 +2435,31 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -4120,7 +4126,7 @@ index ebcd6e1..e10cb3c 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2559,36 @@ void sub_8051634(void)
+@@ -1985,7 +2565,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -4157,7 +4163,7 @@ index ebcd6e1..e10cb3c 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2636,23 @@ void Task_8051748(void)
+@@ -2033,7 +2642,23 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
