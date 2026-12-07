@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..5e02396 100644
+index 25cbe5b..35fe3c8 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,61 @@
+@@ -44,6 +44,64 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -170,6 +170,9 @@ index 25cbe5b..5e02396 100644
 +extern int gPortDisplayWidth, gPortDisplayHeight;
 +extern unsigned char gPortWideView;
 +extern unsigned char gPortFramedView; // (a GBA-sized screen drawn in the middle of the wide one: view.c)
++extern unsigned char gPortLetterbox;  // (the wide view at 400x160, black above and below but for the HUD: view.c)
++extern unsigned char gPortHudOutside; // (DisplaySprite keeps sprites up to 40 lines past the game's: view.c)
++#define PORT_SPR_MARGIN_Y (gPortHudOutside ? 40 : 0)
 +// ... how its backgrounds (0-3) and sprites (4) show past the GBA screen's
 +// edges there (port/core/pmd/port_view.h): set by a screen as it starts
 +extern unsigned char gPortFramedBg[5];
@@ -219,7 +222,7 @@ index 25cbe5b..5e02396 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +110,7 @@
+@@ -55,7 +113,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -228,7 +231,7 @@ index 25cbe5b..5e02396 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +188,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +191,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -244,7 +247,7 @@ index 25cbe5b..5e02396 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +208,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +211,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -3241,7 +3244,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..a695eb9 100644
+index ebcd6e1..6f455f1 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3260,7 +3263,7 @@ index ebcd6e1..a695eb9 100644
  #define CAM_SCREENBASE_MAP_FRONT     30
  #define CAM_SCREENBASE_MAP_BACK      31
  
-@@ -492,6 +501,127 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
+@@ -492,6 +501,172 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
  const s8 gUnknown_080D098C[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03,
                                   0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 };
  
@@ -3338,6 +3341,51 @@ index ebcd6e1..a695eb9 100644
 +    }
 +}
 +
++// Chaos Angel's outside pillars (BG0, a 256x512 map at screen block 28) end
++// at the GBA screen's bottom; the wide view sees past them. Each pillar is
++// a column of bands (beige, orange, grey...) that repeats: the band below
++// each row of tiles is learned from the map's own pillars (the next row
++// down, tile and palette, for each kind of row, whichever columns it is in:
++// the flip stays the column's), and the pillars carried on to the map's
++// bottom (row 63: the lowest the camera's scroll shows).
++static void Port_ChaosAngelPillars(void)
++{
++    u16 *map = (u16 *)BG_SCREEN_ADDR(28);
++    u16 keys[48], vals[48];
++    s32 n = 0, row, col, i;
++
++#define CA_ENTRY(r, c) map[(((r) >= 32) ? 0x400 : 0) + ((r) & 31) * 32 + (c)]
++    for (col = 0; col < 32; col++) {
++        for (row = 33; row < 63; row++) {
++            u16 e = CA_ENTRY(row, col), f = CA_ENTRY(row + 1, col);
++            u16 k = e & ~0x0C00;
++            if ((e == 0) || (f == 0) || (CA_ENTRY(row - 1, col) == 0)) {
++                continue; // (not a pillar's band, or its top)
++            }
++            for (i = 0; (i < n) && (keys[i] != k); i++) { }
++            if ((i == n) && (n < (s32)ARRAY_COUNT(keys))) {
++                keys[n] = k;
++                vals[n++] = f & ~0x0C00;
++            }
++        }
++    }
++    for (col = 0; col < 32; col++) {
++        for (row = 63; (row > 32) && (CA_ENTRY(row, col) == 0); row--) { }
++        if ((row <= 33) || (CA_ENTRY(row - 1, col) == 0)) {
++            continue; // (no pillar in this column)
++        }
++        for (; row < 63; row++) {
++            u16 e = CA_ENTRY(row, col);
++            for (i = 0; (i < n) && (keys[i] != (e & ~0x0C00)); i++) { }
++            if (i == n) {
++                break;
++            }
++            CA_ENTRY(row + 1, col) = vals[i] | (e & 0x0C00);
++        }
++    }
++#undef CA_ENTRY
++}
++
 +// A tile of one colour: the colour seen most along a map row's top line
 +// (sky with sparkles in it: Toy Kingdom), written over the last tile of the
 +// background's tiles (unused: theirs end well before it). Returns the map
@@ -3388,7 +3436,7 @@ index ebcd6e1..a695eb9 100644
  void InitCamera(s32 level, u8 UNUSED entryIndex)
  {
      s16 layer;
-@@ -629,6 +759,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -629,6 +804,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
                  gStageBackgroundsRam[1].flags = 0x61;
                  gStageBackgroundsRam[2].flags = 0x16;
                  gStageBackgroundsRam[0].tilemapId = TM_LEVEL_BG0(level);
@@ -3403,7 +3451,7 @@ index ebcd6e1..a695eb9 100644
                  DrawBackground(&gStageBackgroundsRam[0]);
                  gStageBackgroundsRam[1].tilemapId = TM_LEVEL_METATILES_1(level);
                  DrawBackground(&gStageBackgroundsRam[1]);
-@@ -636,6 +774,56 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -636,6 +819,56 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
                  cam->task50 = NULL;
                  gBgScrollRegs[0][0] = 0;
                  gBgScrollRegs[0][1] = 0;
@@ -3460,7 +3508,7 @@ index ebcd6e1..a695eb9 100644
              } break;
  
              case ZONE_5: {
-@@ -783,6 +971,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +1016,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
          cam->maxX = (DISPLAY_CENTER_X << 4);
      }
@@ -3483,7 +3531,7 @@ index ebcd6e1..a695eb9 100644
      cam->SA2_LABEL(qUnk8) = Q(16);
      cam->SA2_LABEL(unkC) = 0xC;
      cam->SA2_LABEL(unk10) = cam->x;
-@@ -810,6 +1014,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -810,6 +1059,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -3505,7 +3553,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +1070,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +1115,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3516,7 +3564,7 @@ index ebcd6e1..a695eb9 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +1120,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +1165,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -3525,7 +3573,7 @@ index ebcd6e1..a695eb9 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +1151,14 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1196,14 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -3544,7 +3592,7 @@ index ebcd6e1..a695eb9 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1200,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1245,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3555,7 +3603,7 @@ index ebcd6e1..a695eb9 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1253,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1298,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -3564,7 +3612,7 @@ index ebcd6e1..a695eb9 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1282,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1327,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -3579,7 +3627,7 @@ index ebcd6e1..a695eb9 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1333,51 @@ void sub_8050440(void)
+@@ -1114,10 +1378,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -3631,7 +3679,7 @@ index ebcd6e1..a695eb9 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1391,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1436,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -3639,7 +3687,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1407,7 @@ void sub_8050518(void)
+@@ -1146,6 +1452,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -3647,7 +3695,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_8050570(void)
-@@ -1226,6 +1488,15 @@ void sub_80506E8(void)
+@@ -1226,6 +1533,15 @@ void sub_80506E8(void)
      if (gBgScrollRegs[0][1] > 0x160) {
          gBgScrollRegs[0][1] = 0x160;
      }
@@ -3663,7 +3711,7 @@ index ebcd6e1..a695eb9 100644
  
      sub_8050748();
  }
-@@ -1368,6 +1639,15 @@ void sub_8050A0C(void)
+@@ -1368,6 +1684,15 @@ void sub_8050A0C(void)
      temp_r1->x = (temp_r1->x + 1) & 0xFF;
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
@@ -3679,7 +3727,7 @@ index ebcd6e1..a695eb9 100644
      sub_8050A78();
  }
  
-@@ -1429,6 +1709,23 @@ void sub_8050B84(void)
+@@ -1429,6 +1754,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -3703,7 +3751,19 @@ index ebcd6e1..a695eb9 100644
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1749,6 +2046,32 @@ void sub_805129C(void)
+@@ -1608,6 +1950,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
+ 
+         var_r3++;
+     }
++#if PLATFORM_3DS
++    if (gPortWideView) {
++        Port_ChaosAngelPillars();
++    }
++#endif
+ }
+ END_NONMATCH
+ 
+@@ -1749,6 +2096,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3736,7 +3796,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2093,77 @@ void sub_80512D8(void)
+@@ -1770,12 +2143,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -3815,7 +3875,7 @@ index ebcd6e1..a695eb9 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +2176,7 @@ void sub_805130C(void)
+@@ -1788,6 +2226,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3823,7 +3883,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2191,10 @@ void sub_8051344(void)
+@@ -1802,6 +2241,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3834,7 +3894,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2207,10 @@ void sub_805137C(void)
+@@ -1814,6 +2257,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3845,7 +3905,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2225,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2275,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3877,7 +3937,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2284,12 @@ void sub_80514C0(void)
+@@ -1880,6 +2334,12 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -3890,7 +3950,7 @@ index ebcd6e1..a695eb9 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2395,36 @@ void sub_8051634(void)
+@@ -1985,7 +2445,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -3927,7 +3987,7 @@ index ebcd6e1..a695eb9 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2472,18 @@ void Task_8051748(void)
+@@ -2033,7 +2522,18 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -4328,10 +4388,72 @@ index 314b5e5..62a530c 100644
          sub_801ECAC(cheese->unk54);
      }
 diff --git a/src/game/sa3/stage/stage_ui.c b/src/game/sa3/stage/stage_ui.c
-index 010379a..f7429f1 100644
+index 010379a..1bbcddc 100644
 --- a/src/game/sa3/stage/stage_ui.c
 +++ b/src/game/sa3/stage/stage_ui.c
-@@ -326,7 +326,7 @@ Task *sub_80215A0(void)
+@@ -13,38 +13,49 @@
+ #define UI_SP_KEY_COUNT_X (36)
+ #define UI_SP_KEY_COUNT_Y (40)
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the letterboxed wide view (Cyber Track's boss: port/core/view.c):
++// the HUD's top row just above the game's lines, its bottom row just below
++// (8 lines away)
++#define UI_TOP_DY    (gPortLetterbox ? -32 : 0)
++#define UI_BOTTOM_DY (gPortLetterbox ? 28 : 0)
++#else
++#define UI_TOP_DY    0
++#define UI_BOTTOM_DY 0
++#endif
++
+ #define UI_RINGS_X (48)
+-#define UI_RINGS_Y (18)
++#define UI_RINGS_Y (18 + UI_TOP_DY)
+ 
+ #define UI_ASCII_CHARS_COUNT 12
+ 
+ // Timer layout  :  TIME M'SS"FF
+ #define UI_TIMER_TIME_TEXT_X    (DISPLAY_CENTER_X - 32)
+-#define UI_TIMER_TIME_TEXT_Y    (7)
++#define UI_TIMER_TIME_TEXT_Y    (7 + UI_TOP_DY)
+ #define UI_TIMER_MINUTES_X      (DISPLAY_CENTER_X - 10)
+-#define UI_TIMER_MINUTES_Y      (18)
++#define UI_TIMER_MINUTES_Y      (18 + UI_TOP_DY)
+ #define UI_TIMER_APSTROPHE_X    (DISPLAY_CENTER_X - 3)
+-#define UI_TIMER_APSTROPHE_Y    (17)
++#define UI_TIMER_APSTROPHE_Y    (17 + UI_TOP_DY)
+ #define UI_TIMER_SECONDS_TENS_X (DISPLAY_CENTER_X + 2)
+-#define UI_TIMER_SECONDS_TENS_Y (18)
++#define UI_TIMER_SECONDS_TENS_Y (18 + UI_TOP_DY)
+ #define UI_TIMER_SECONDS_ONES_X (DISPLAY_CENTER_X + 10)
+-#define UI_TIMER_SECONDS_ONES_Y (18)
++#define UI_TIMER_SECONDS_ONES_Y (18 + UI_TOP_DY)
+ #define UI_TIMER_AIR_QUOTES_X   (DISPLAY_CENTER_X + 17)
+-#define UI_TIMER_AIR_QUOTES_Y   (17)
++#define UI_TIMER_AIR_QUOTES_Y   (17 + UI_TOP_DY)
+ #define UI_TIMER_FRAMES_TENS_X  (DISPLAY_CENTER_X + 24)
+-#define UI_TIMER_FRAMES_TENS_Y  (18)
++#define UI_TIMER_FRAMES_TENS_Y  (18 + UI_TOP_DY)
+ #define UI_TIMER_FRAMES_ONES_X  (DISPLAY_CENTER_X + 32)
+-#define UI_TIMER_FRAMES_ONES_Y  (18)
++#define UI_TIMER_FRAMES_ONES_Y  (18 + UI_TOP_DY)
+ 
+ #define UI_ZONE_TEXT_X (DISPLAY_WIDTH - 128)
+ #define UI_ZONE_TEXT_Y (DISPLAY_HEIGHT - 16)
+ 
+ #define UI_PLAYER_ICON_X  5
+-#define UI_PLAYER_ICON_Y  (DISPLAY_HEIGHT - 19)
++#define UI_PLAYER_ICON_Y  (DISPLAY_HEIGHT - 19 + UI_BOTTOM_DY)
+ #define UI_PARTNER_ICON_X (UI_PLAYER_ICON_X + 10)
+-#define UI_PARTNER_ICON_Y (DISPLAY_HEIGHT - 19)
++#define UI_PARTNER_ICON_Y (DISPLAY_HEIGHT - 19 + UI_BOTTOM_DY)
+ #define UI_LIVE_COUNTER_X (UI_PARTNER_ICON_X + 21)
+-#define UI_LIVE_COUNTER_Y (DISPLAY_HEIGHT - 4)
++#define UI_LIVE_COUNTER_Y (DISPLAY_HEIGHT - 4 + UI_BOTTOM_DY)
+ 
+ Task *sub_80215A0(void);
+ void sub_8021A64(void);
+@@ -326,7 +337,7 @@ Task *sub_80215A0(void)
          s->palId = 0;
          s->hitboxes[0].index = -1;
          s->frameFlags = 0;
@@ -4340,7 +4462,7 @@ index 010379a..f7429f1 100644
          s->y = 40;
          UpdateSpriteAnimation(s);
  
-@@ -342,7 +342,7 @@ Task *sub_80215A0(void)
+@@ -342,7 +353,7 @@ Task *sub_80215A0(void)
          s->palId = 0;
          s->hitboxes[0].index = -1;
          s->frameFlags = 0;
@@ -4349,7 +4471,7 @@ index 010379a..f7429f1 100644
          s->y = 58;
          UpdateSpriteAnimation(s);
  
-@@ -358,7 +358,7 @@ Task *sub_80215A0(void)
+@@ -358,7 +369,7 @@ Task *sub_80215A0(void)
          s->palId = 0;
          s->hitboxes[0].index = -1;
          s->frameFlags = 0;
@@ -4358,6 +4480,66 @@ index 010379a..f7429f1 100644
          s->y = 58;
          UpdateSpriteAnimation(s);
      }
+@@ -423,6 +434,9 @@ NONMATCH("asm/non_matching/game/stgui__sub_8021A64.inc", void sub_8021A64(void))
+ 
+     StageUi *strc = TASK_DATA(gCurTask);
+     baseY = strc->base.unk0;
++#if PLATFORM_3DS
++    gPortHudOutside = gPortLetterbox;
++#endif
+     if (((gStageData.act > 2U) && ((u32)gStageData.zone <= 6U)) || (gStageData.zone == 7) || (gStageData.zone == 8)) {
+         StageData *sd = &gStageData;
+         timerFrames = gStageData.levelTimer;
+@@ -526,7 +540,7 @@ NONMATCH("asm/non_matching/game/stgui__sub_8021A64.inc", void sub_8021A64(void))
+             }
+             s = &strc->base.sprites4[temp_r0_3];
+             s->x = UI_RINGS_X - 8;
+-            s->y = 18 - baseY;
++            s->y = UI_RINGS_Y - baseY;
+             UpdateSpriteAnimation(s);
+             s->palId = (u8)var_r5;
+             DisplaySprite(s);
+@@ -534,7 +548,7 @@ NONMATCH("asm/non_matching/game/stgui__sub_8021A64.inc", void sub_8021A64(void))
+ 
+             s = &strc->base.sprites4[temp_r0_4];
+             s->x = UI_RINGS_X + 0;
+-            s->y = 18 - baseY;
++            s->y = UI_RINGS_Y - baseY;
+             UpdateSpriteAnimation(s);
+ 
+             s->palId = (u8)var_r5;
+@@ -542,7 +556,7 @@ NONMATCH("asm/non_matching/game/stgui__sub_8021A64.inc", void sub_8021A64(void))
+             s->palId = 0;
+             s = &strc->base.sprites4[temp_r4_8];
+             s->x = UI_RINGS_X + 8;
+-            s->y = 18 - baseY;
++            s->y = UI_RINGS_Y - baseY;
+             UpdateSpriteAnimation(s);
+             s->palId = (u8)var_r5;
+             DisplaySprite(s);
+@@ -612,17 +626,20 @@ NONMATCH("asm/non_matching/game/stgui__sub_8021A64.inc", void sub_8021A64(void))
+ 
+     s = &strc->base.sprites1E4[3];
+     s->x = 8 - baseY * 2;
+-    s->y = 0;
++    s->y = 0 + UI_TOP_DY;
+     UpdateSpriteAnimation(s);
+     DisplaySprite(s);
+ 
+     if (sp4 != 0) {
+         s = &strc->base.sprites1E4[2];
+         s->x = 11 - baseY * 2;
+-        s->y = 24;
++        s->y = 24 + UI_TOP_DY;
+         UpdateSpriteAnimation(s);
+         DisplaySprite(s);
+     }
++#if PLATFORM_3DS
++    gPortHudOutside = 0;
++#endif
+ }
+ END_NONMATCH
+ 
 diff --git a/src/game/sa3/title_screen.c b/src/game/sa3/title_screen.c
 index ee63ff8..7e61301 100644
 --- a/src/game/sa3/title_screen.c
@@ -4851,7 +5033,7 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..8be7dc2 100644
+index 01961e2..cdfc5ef 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
 @@ -11,6 +11,29 @@
@@ -4895,7 +5077,20 @@ index 01961e2..8be7dc2 100644
      if (s->frameFlags & SPRITE_FLAG_MASK_17) {
          x -= gSpriteOffset.x;
          y -= gSpriteOffset.y;
-@@ -895,7 +922,14 @@ void DisplaySprite(Sprite *s)
+@@ -824,7 +851,12 @@ void DisplaySprite(Sprite *s)
+         }
+     }
+ 
++#if PLATFORM_3DS // (sa3-3ds: the HUD past the game's lines in the letterboxed view: PORT_SPR_MARGIN_Y)
++    if ((sprWidth == 0)
++        || (((x + sprWidth) >= 0) && (x <= DISPLAY_WIDTH) && ((sprHeight + y) >= -PORT_SPR_MARGIN_Y) && (y <= DISPLAY_HEIGHT + PORT_SPR_MARGIN_Y))) {
++#else
+     if ((sprWidth == 0) || (((x + sprWidth) >= 0) && (x <= DISPLAY_WIDTH) && ((sprHeight + y) >= 0) && (y <= DISPLAY_HEIGHT))) {
++#endif
+         u32 palId = (sp1C + (s->palId << 12)) << 0x10;
+         sp14 |= (SPRITE_FLAG_MASK_OBJ_MODE & s->frameFlags) << 3;
+         sp1C = (((SPRITE_FLAG_MASK_PRIORITY & s->frameFlags) << 0xE) | palId) >> 0x10;
+@@ -895,7 +927,14 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -4910,7 +5105,7 @@ index 01961e2..8be7dc2 100644
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -963,6 +997,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -963,6 +1002,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
          sprite->numSubFrames = sprDims->numSubframes;
          x = sprite->x;
          y = sprite->y;
@@ -4921,7 +5116,19 @@ index 01961e2..8be7dc2 100644
  
          if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
              x -= gSpriteOffset.x;
-@@ -1077,6 +1115,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -995,7 +1038,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+ 
+         centerOffsetX = x - sprite->x;
+         centerOffsetY = y - sprite->y;
++#if PLATFORM_3DS
++        if (x + sprWidth >= 0 && x <= DISPLAY_WIDTH && y + sprHeight >= -PORT_SPR_MARGIN_Y && y <= DISPLAY_HEIGHT + PORT_SPR_MARGIN_Y) {
++#else
+         if (x + sprWidth >= 0 && x <= DISPLAY_WIDTH && y + sprHeight >= 0 && y <= DISPLAY_HEIGHT) {
++#endif
+             for (subframe = 0; subframe < sprDims->numSubframes; ++subframe) {
+                 const u16 *oamData = gRefSpriteTables->oamData[sprite->anim];
+                 OamData *oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
+@@ -1077,6 +1124,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -4929,7 +5136,7 @@ index 01961e2..8be7dc2 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1139,9 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1148,9 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -4939,7 +5146,7 @@ index 01961e2..8be7dc2 100644
      }
  
      return result;
-@@ -1123,6 +1165,10 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1174,10 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;

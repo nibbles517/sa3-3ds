@@ -116,6 +116,7 @@ static void DumpEnd(void)
 // sa3's headers name the same memory differently)
 void Ppu_BeginFrame(void);
 void Ppu_RenderLine(int line, uint16_t *dst);
+void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH);
 void Ppu_SetView(int wide);
 void Ppu_SetFramedView(int ox, int oy);
 void BgCache_Prepare(const uint8_t *regs, int wide);
@@ -247,9 +248,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
     // screen, view.c; the lines above and below it drawn with its first's
     // and last's registers)
     int framed = gPortFramedView && !gPortWideView;
+    // (the letterboxed wide view: the game's lines in the middle, the lines
+    // above and below black but for sprites wholly there: view.c)
+    int bars = gPortWideView && gPortLetterbox;
     int outW = framed ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH;
-    int outH = framed ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT;
-    int oy = !framed ? 0 : (gPortFramedOy >= 0) ? gPortFramedOy : (outH - DISPLAY_HEIGHT) / 2;
+    int outH = (framed || bars) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT;
+    int oy = bars ? (outH - DISPLAY_HEIGHT) / 2 : !framed ? 0 : (gPortFramedOy >= 0) ? gPortFramedOy : (outH - DISPLAY_HEIGHT) / 2;
     gPortScreenW = outW;
     gPortScreenH = outH;
     Ppu_SetView(gPortWideView || framed);
@@ -267,8 +271,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
     int zoomNoObj = zoom && (*(u16 *)&REG_BASE[0] & 7) == 0;
     if (zoomNoObj)
         memset(sNoObj, 0, sizeof(sNoObj));
-    for (int s = 0; s < oy; s++)
-        Ppu_RenderLine(s - oy, &out[s * outW]);
+    for (int s = 0; s < oy; s++) {
+        if (bars)
+            Ppu_RenderObjBarLine(s - oy, &out[s * outW], DISPLAY_HEIGHT);
+        else
+            Ppu_RenderLine(s - oy, &out[s * outW]);
+    }
     for (int line = 0; line < DISPLAY_HEIGHT; line++) {
         uint64_t a = ticks ? ticks() : 0;
         LineStart(line);
@@ -284,8 +292,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
         }
         Ppu_RenderLine(line, &out[(line + oy) * outW]);
         if (line == DISPLAY_HEIGHT - 1) {
-            for (int s = DISPLAY_HEIGHT + oy; s < outH; s++)
-                Ppu_RenderLine(s - oy, &out[s * outW]);
+            for (int s = DISPLAY_HEIGHT + oy; s < outH; s++) {
+                if (bars)
+                    Ppu_RenderObjBarLine(s - oy, &out[s * outW], DISPLAY_HEIGHT);
+                else
+                    Ppu_RenderLine(s - oy, &out[s * outW]);
+            }
             if (framed && gPortFramedDecor && (*(u16 *)&REG_BASE[0] & 0x100) && *(u16 *)&REG_BASE[0x08] == gPortFramedDecorCnt)
                 DrawDecor(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
             if (zoom)

@@ -34,6 +34,7 @@ extern unsigned char OAM[];
 
 void Ppu_BeginFrame(void);
 void Ppu_RenderLine(int line, uint16_t *dst);
+void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH);
 void Ppu_SetView(int wide);
 void Ppu_SetLineRegs(const uint8_t *regs);
 int Ppu_ListLine(int line);

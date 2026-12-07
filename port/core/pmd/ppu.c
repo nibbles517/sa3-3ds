@@ -168,6 +168,9 @@ static inline uint32_t Groups(int x, int n)
     return (2u << ((x + n - 1) >> sGs)) - (1u << (x >> sGs));
 }
 static ObjLine sObj;
+// sa3-3ds: drawing a letterbox bar's line (Ppu_RenderObjBarLine): only the
+// sprites wholly outside the game's lines (0 to this) are drawn
+static int sBarH;
 static int sObjAny, sObjSemiAny, sObjWinAny;
 static int sObjMinX = W, sObjMaxX = -1; // span sprites touched (this line)
 static int sObjDirtyMin = 0, sObjDirtyMax = W - 1; // span to clear (last line)
@@ -915,6 +918,8 @@ static void RenderObjects(int line, uint16_t dispcnt)
             y = wholeY; // the game's y, whole (port_view.h)
         else if (y + boundH > 256) y -= 256;
         if (line < y || line >= y + boundH)
+            continue;
+        if (sBarH && (y + boundH > 0) && (y < sBarH))
             continue;
         gPpuStat[PPU_ST_OBJ_ROWS]++; // (sa3-3ds: the profile)
         gPpuStat[PPU_ST_OBJ_PIXELS] += (uint32_t)boundW;
@@ -2118,4 +2123,35 @@ int Ppu_ListObjects(int lines)
             }
         }
     return 1;
+}
+
+// sa3-3ds: a line of the letterboxed wide view's bars (port/core/view.c),
+// above or below the game's gameH lines: black, with the sprites wholly
+// outside the game's lines (the HUD: stage_ui.c) and the screen's fade
+// (brightness) on them
+void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH)
+{
+    uint16_t dispcnt = R16(0x00);
+    uint16_t bldcnt = R16(0x50);
+    int effect = (bldcnt >> 6) & 3, evy = R16(0x54) & 0x1F;
+    int fade = (bldcnt & 0x10) && (effect == 2 || effect == 3);
+
+    memset(dst, 0, sW * sizeof(uint16_t));
+    if ((dispcnt & 0x80) || !(dispcnt & 0x1000))
+        return;
+    if (evy > 16)
+        evy = 16;
+    sBarH = gameH;
+    RenderObjects(line, dispcnt);
+    sBarH = 0;
+    sObjDirtyMin = sObjMinX;
+    sObjDirtyMax = sObjMaxX;
+    for (int x = sObjMinX; x <= sObjMaxX; x++) {
+        uint16_t c = sObj.color[x];
+        if (c & TRANSPARENT)
+            continue;
+        if (fade)
+            c = (effect == 2) ? Brighten(c, evy) : Darken(c, evy);
+        dst[x] = c;
+    }
 }

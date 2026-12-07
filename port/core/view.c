@@ -22,6 +22,14 @@
 
 int gPortDisplayWidth = 240, gPortDisplayHeight = 160;
 unsigned char gPortWideView;
+// The letterboxed wide view: 400x160 (the game's lines; the wide view's 240
+// drawn with black above and below them, but for the stage's HUD there:
+// stage_ui.c, ppu_frame.c). Only Cyber Track's boss, whose arena is laid out
+// for the GBA's height.
+unsigned char gPortLetterbox;
+// While set, DisplaySprite keeps sprites up to 40 lines past the game's top
+// and bottom (the HUD in the letterboxed view: stage_ui.c, sprite.c)
+unsigned char gPortHudOutside;
 // The framed view: wherever the game keeps the GBA's size (menus, cutscenes,
 // Special Stages...) while the wide view is wanted, its picture is drawn in
 // the middle of the wide screen with its backgrounds, sprites and windows
@@ -51,6 +59,7 @@ static bool8 sWideWanted = TRUE;
 static void SetView(bool8 wide)
 {
     gPortWideView = wide;
+    gPortLetterbox = 0;
     gPortFramedView = !wide && sWideWanted;
     memset(gPortFramedBg, PORT_FRAME_CLIP, sizeof(gPortFramedBg));
     memset(gPortFramedBgCopy, 0, sizeof(gPortFramedBgCopy));
@@ -78,6 +87,10 @@ static bool8 WideArea(int zone, int act, int gameMode) // (zone, act: every one 
 void Port_ChooseStageView(int zone, int act, int gameMode)
 {
     SetView(sWideWanted && WideArea(zone, act, gameMode));
+    if (gPortWideView && (zone == ZONE_6) && (act == ACT_BOSS)) {
+        gPortLetterbox = 1;
+        gPortDisplayHeight = 160;
+    }
     if (GAME_MODE_IS_MULTI_PLAYER(gameMode)) {
         gPortFramedView = FALSE;
     }

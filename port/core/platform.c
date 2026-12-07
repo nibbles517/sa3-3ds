@@ -40,7 +40,7 @@ int Port_LevelTime(void)
 
 // The picture's size: the game's screen, or the wide screen in the framed view (view.c)
 int Port_DisplayWidth(void) { return (gPortFramedView && !gPortWideView) ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH; }
-int Port_DisplayHeight(void) { return (gPortFramedView && !gPortWideView) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT; }
+int Port_DisplayHeight(void) { return ((gPortFramedView && !gPortWideView) || (gPortWideView && gPortLetterbox)) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT; }
 uint32_t Port_FrameCount(void) { return sFrameCount; }
 
 void DoSoftReset(void) { }
