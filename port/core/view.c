@@ -72,6 +72,7 @@ static void SetView(bool8 wide)
     gPortSceneOffsetX = gPortSceneOffsetY = 0;
     Port_ClearWin0X();
     memset(gPortBgLineEnd, 0, sizeof(gPortBgLineEnd));
+    gPortMode1Bg3 = 0;
 }
 
 void Port_ResetView(void) { SetView(FALSE); }

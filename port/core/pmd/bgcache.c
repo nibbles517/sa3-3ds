@@ -312,7 +312,7 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
     for (int bg = 0; bg < 4; bg++) {
         BgCache *c = &gBgCache[bg];
         uint16_t cnt = (uint16_t)(regs[0x08 + bg * 2] | (regs[0x09 + bg * 2] << 8));
-        int text = (mode == 0 || (mode == 1 && bg < 2)) && (dispcnt & (0x100 << bg)) && !(cnt & 0x40);
+        int text = (mode == 0 || (mode == 1 && (bg < 2 || (bg == 3 && gPortMode1Bg3)))) && (dispcnt & (0x100 << bg)) && !(cnt & 0x40);
         if (text) {
             // The settings the lines will look for (ppu.c: RenderWideBg, RenderTextBgVram)
             BgCache want;

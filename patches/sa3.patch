@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..35fe3c8 100644
+index 25cbe5b..a1e8576 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,64 @@
+@@ -44,6 +44,66 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -196,6 +196,8 @@ index 25cbe5b..35fe3c8 100644
 +// BGxCNT is gPortBgLineEndCnt[bg])
 +extern short gPortBgLineEnd[4];
 +extern unsigned short gPortBgLineEndCnt[4];
++// mode 1 with BG3 drawn too, as a text background (port/core/pmd/port_view.h)
++extern unsigned char gPortMode1Bg3;
 +extern unsigned char gPortFramedDecor;  // (a thin picture frame around gPortFramedDecorRect: x, y, w, h)
 +extern short gPortFramedDecorRect[4];
 +extern unsigned short gPortFramedDecorCnt; // (... while BG0 is on with this BG0CNT)
@@ -222,7 +224,7 @@ index 25cbe5b..35fe3c8 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +113,7 @@
+@@ -55,7 +115,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -231,7 +233,7 @@ index 25cbe5b..35fe3c8 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +191,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +193,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -247,7 +249,7 @@ index 25cbe5b..35fe3c8 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +211,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +213,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -305,7 +307,7 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..6263f0a 100644
+index 8e7aa2c..e8c77a4 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -33,8 +33,32 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -449,7 +451,7 @@ index 8e7aa2c..6263f0a 100644
                          if ((affine & 1) && (bytesPerTileIndex == 2) && ((32 - bg->unk22) > 0)
                              && ((bg->targetTilesX + bg->unk22 - 32) > 0)) {
                              s32 vR2;
-@@ -575,6 +673,13 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -575,6 +673,20 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
                      for (i = 0; i < bg->targetTilesX;) {
                          // _08003500
                          s32 r4 = sp10 + i;
@@ -458,12 +460,19 @@ index 8e7aa2c..6263f0a 100644
 +                            while (r4 >= bg->mapWidth * bg->xTiles) {
 +                                r4 -= gPortMapLoopTiles;
 +                            }
++                        } else if (gPortWideView && (bg->xTiles > 0)) {
++                            // (past the map's end, where a widened goal area
++                            // lets the camera see: its last metatile column
++                            // again, not the next row's metatiles)
++                            while (r4 >= bg->mapWidth * bg->xTiles) {
++                                r4 -= bg->xTiles;
++                            }
 +                        }
 +#endif
                          s32 sp24 = Div(r4, bg->xTiles);
                          s32 r1 = bg->xTiles;
                          s32 sp28 = r4 - (sp24 * r1);
-@@ -936,6 +1041,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -936,6 +1048,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -704,7 +713,7 @@ index 8e7aa2c..6263f0a 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1495,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1502,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -712,7 +721,7 @@ index 8e7aa2c..6263f0a 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1526,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1533,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -793,7 +802,7 @@ index 8e7aa2c..6263f0a 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1686,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1693,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -2288,7 +2297,7 @@ index b7ead1f..e5dd422 100644
              }
          } break;
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
-index 0b48bda..64b0618 100644
+index 0b48bda..c6e1609 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 +++ b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 @@ -52,6 +52,9 @@ typedef struct {
@@ -2332,7 +2341,7 @@ index 0b48bda..64b0618 100644
          trig->qWorldX = Q(TO_WORLD_POS(trig->base.meX, trig->base.regionX));
          trig->qWorldY = Q(TO_WORLD_POS(me->y, trig->base.regionY));
  
-@@ -187,6 +207,49 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -187,6 +207,53 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
          {
              s32 dx = camState->qMaxX - camState->qMinX;
              s32 dy = camState->qMaxY - camState->qMinY;
@@ -2354,8 +2363,12 @@ index 0b48bda..64b0618 100644
 +                // the camera stopped a few pixels past it, showing the
 +                // columns after the map's last one, garbled terrain at the
 +                // right edge as the players ran off after the goal ring
++                // (Sunset Hill's acts keep their goal ring in the middle:
++                // the map's last metatile column carries on past its end,
++                // background.c)
 +                if ((CURRENT_GAME_MODE != GAME_MODE_MP_SINGLE_PACK) && (gCameraMaxCoords[gStageData.currentLevel][0] >= DISPLAY_WIDTH)
-+                    && (camState->qMaxX > Q(gCameraMaxCoords[gStageData.currentLevel][0]))) {
++                    && (camState->qMaxX > Q(gCameraMaxCoords[gStageData.currentLevel][0]))
++                    && ((gStageData.act == ACT_BOSS) || (gStageData.zone != ZONE_2))) {
 +                    camState->qMaxX = Q(gCameraMaxCoords[gStageData.currentLevel][0]);
 +                    camState->qMinX = camState->qMaxX - Q(DISPLAY_WIDTH);
 +                }
@@ -2382,7 +2395,7 @@ index 0b48bda..64b0618 100644
              if (dx < DISPLAY_WIDTH) {
                  camState->qMinX = trig->qWorldX - Q(DISPLAY_WIDTH / 2);
                  camState->qMaxX = trig->qWorldX + Q(DISPLAY_WIDTH / 2);
-@@ -197,10 +260,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -197,10 +264,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
  
              if (dy < DISPLAY_HEIGHT) {
                  camState->qMinY = camState->qMaxX - Q(DISPLAY_HEIGHT);
@@ -2395,7 +2408,7 @@ index 0b48bda..64b0618 100644
          }
  #endif
  
-@@ -283,6 +348,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -283,6 +352,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
          gCamera.maxY = I(camState->qMaxY);
      }
  
@@ -2414,7 +2427,7 @@ index 0b48bda..64b0618 100644
      {
  #ifndef NON_MATCHING
          register s32 x asm("r5") = I(camState->qMinX);
-@@ -310,6 +387,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -310,6 +391,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
                  }
  #endif
                  trig->unk2F = 2;
@@ -2429,7 +2442,7 @@ index 0b48bda..64b0618 100644
  
                  gCurTask->main = Task_803E7DC;
              }
-@@ -342,6 +427,7 @@ void sub_803E700()
+@@ -342,6 +431,7 @@ void sub_803E700()
          gCamera.minY = trig->unk36;
          gCamera.maxX = trig->unk38;
          gCamera.maxY = trig->unk3A;
@@ -2437,7 +2450,7 @@ index 0b48bda..64b0618 100644
  
          if ((trig->bossId >= 3) && (trig->bossId < 13)) {
              gCurTask->main = Task_803E884;
-@@ -364,6 +450,7 @@ void sub_803E700()
+@@ -364,6 +454,7 @@ void sub_803E700()
  
  void TaskDestructor_TriggerBossAndGoalRing(struct Task *t)
  {
@@ -2445,7 +2458,7 @@ index 0b48bda..64b0618 100644
  #if DEBUG
      TriggerBossOrGoal *trig = TASK_DATA(t);
      TaskDestroy(trig->triggerZoneOutlineTask);
-@@ -392,6 +479,7 @@ void Task_803E818(void)
+@@ -392,6 +483,7 @@ void Task_803E818(void)
      TriggerBossOrGoal *trig = TASK_DATA(gCurTask);
      const TriggerConsts *tc = &gUnknown_080CFA58[trig->bossId];
  
@@ -2453,7 +2466,7 @@ index 0b48bda..64b0618 100644
      if (tc->minX != -1) {
          gCamera.minX = tc->minX;
      }
-@@ -446,6 +534,14 @@ void sub_803E900(TriggerCamState *camState)
+@@ -446,6 +538,14 @@ void sub_803E900(TriggerCamState *camState)
              camState->qCamY = Q(gCamera.y);
              camState->qMinY = Q(1304);
          }
@@ -3244,7 +3257,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..6f455f1 100644
+index ebcd6e1..ee56b87 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3263,7 +3276,7 @@ index ebcd6e1..6f455f1 100644
  #define CAM_SCREENBASE_MAP_FRONT     30
  #define CAM_SCREENBASE_MAP_BACK      31
  
-@@ -492,6 +501,172 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
+@@ -492,6 +501,199 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
  const s8 gUnknown_080D098C[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03,
                                   0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 };
  
@@ -3386,6 +3399,33 @@ index ebcd6e1..6f455f1 100644
 +#undef CA_ENTRY
 +}
 +
++// Route 99's boss in the wide view: its acts' background (sky: BG3, and
++// buildings: BG0, from act 1's tilemaps, scrolled as there: sub_80506E8
++// from sub_8051778) in place of its own picture, behind the arena (both at
++// priority 3; BG3 is free in the boss acts, which use mode 1: gPortMode1Bg3)
++static void Port_Route99BossBackground(void)
++{
++    s32 act = LEVEL_INDEX(ZONE_1, ACT_1);
++
++    gStageBackgroundsRam[0] = gStageCameraBgTemplates[3];
++    gStageBackgroundsRam[3] = gStageCameraBgTemplates[2];
++    sub_805068C();
++    gBgCntRegs[0] |= BGCNT_PRIORITY(3);
++    gBgCntRegs[3] |= BGCNT_PRIORITY(3);
++    gBgSprites_Unknown1[3] = 0;
++    gBgSprites_Unknown2[3][0] = 0;
++    gBgSprites_Unknown2[3][1] = 0;
++    gBgSprites_Unknown2[3][2] = -1;
++    gBgSprites_Unknown2[3][3] = 0x20;
++    gStageBackgroundsRam[3].tilemapId = TM_LEVEL_BG0(act);
++    DrawBackground(&gStageBackgroundsRam[3]);
++    gStageBackgroundsRam[0].tilemapId = TM_LEVEL_BG1(act);
++    DrawBackground(&gStageBackgroundsRam[0]);
++    gStageData.unk10 |= 0x800;
++    // (the boss runs in mode 1, which has no BG3: the port draws it anyway)
++    gPortMode1Bg3 = 1;
++}
++
 +// A tile of one colour: the colour seen most along a map row's top line
 +// (sky with sparkles in it: Toy Kingdom), written over the last tile of the
 +// background's tiles (unused: theirs end well before it). Returns the map
@@ -3413,12 +3453,12 @@ index ebcd6e1..6f455f1 100644
 +    return (bestPal << 12) | 511;
 +}
 +
-+// Toy Kingdom's castle picture (acts and boss) in the wide view: shown 48
-+// lines lower (top at line 48 of the screen) on a sky of its top line's
++// Toy Kingdom's castle picture (acts and boss) in the wide view: shown 40
++// lines lower (top at line 40 of the screen) on a sky of its top line's
 +// colour, its checkerboard (the last 4 rows: two rows of squares, each
 +// set off by one) carried on below it. Fills the rows past the picture's 20
-+// in its 32x32 GBA map (the caller scrolls it 48 lines down: rows 20-25 show
-+// below it, rows 26-31 above it)
++// in its 32x32 GBA map (the caller scrolls it 40 lines down: rows 20-24 show
++// below it, rows 27-31 above it)
 +static void Port_ToyKingdomPicture(u16 cnt)
 +{
 +    u16 *map = (u16 *)BG_SCREEN_ADDR((cnt >> 8) & 0x1F);
@@ -3436,22 +3476,32 @@ index ebcd6e1..6f455f1 100644
  void InitCamera(s32 level, u8 UNUSED entryIndex)
  {
      s16 layer;
-@@ -629,6 +804,14 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -628,14 +830,80 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+                 gStageBackgroundsRam[0].flags = 0x10;
                  gStageBackgroundsRam[1].flags = 0x61;
                  gStageBackgroundsRam[2].flags = 0x16;
-                 gStageBackgroundsRam[0].tilemapId = TM_LEVEL_BG0(level);
+-                gStageBackgroundsRam[0].tilemapId = TM_LEVEL_BG0(level);
+-                DrawBackground(&gStageBackgroundsRam[0]);
 +#if PLATFORM_3DS
-+                // sa3-3ds: the wide view shows more than the 160 lines this
-+                // picture is made for; draw only those, and fill the rest
-+                // with its top row (below)
-+                if (gPortWideView) {
-+                    gStageBackgroundsRam[0].targetTilesY = 160 / TILE_WIDTH;
-+                }
++                if (gPortWideView && (gStageData.zone == ZONE_1)) {
++                    Port_Route99BossBackground();
++                } else
 +#endif
-                 DrawBackground(&gStageBackgroundsRam[0]);
++                {
++                    gStageBackgroundsRam[0].tilemapId = TM_LEVEL_BG0(level);
++#if PLATFORM_3DS
++                    // sa3-3ds: the wide view shows more than the 160 lines this
++                    // picture is made for; draw only those, and fill the rest
++                    // with its top row (below)
++                    if (gPortWideView) {
++                        gStageBackgroundsRam[0].targetTilesY = 160 / TILE_WIDTH;
++                    }
++#endif
++                    DrawBackground(&gStageBackgroundsRam[0]);
++                }
                  gStageBackgroundsRam[1].tilemapId = TM_LEVEL_METATILES_1(level);
                  DrawBackground(&gStageBackgroundsRam[1]);
-@@ -636,6 +819,56 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+ 
                  cam->task50 = NULL;
                  gBgScrollRegs[0][0] = 0;
                  gBgScrollRegs[0][1] = 0;
@@ -3459,20 +3509,21 @@ index ebcd6e1..6f455f1 100644
 +                // The wide camera sees the extra lines above the GBA's view
 +                // (the arena floor stays at the bottom), so the picture moves
 +                // down by as much and the sky's top row fills in above it
-+                if (gPortWideView && gStageBackgroundsRam[0].layout != NULL) {
++                if (gPortWideView && (gStageData.zone != ZONE_1) && gStageBackgroundsRam[0].layout != NULL) {
 +                    Background *back = &gStageBackgroundsRam[0];
 +                    u16 *map = (u16 *)back->layoutVram;
 +                    s32 row, col, w = back->xTiles ? back->xTiles : 32;
-+                    // Route 99's boss shows its picture 64 lines higher, with
-+                    // the bottom row (the city's reflection) carried on below;
-+                    // Sunset Hill's and Ocean Base's 48 lines higher, Sunset
-+                    // Hill's carried on sideways as in its acts (mirrored:
-+                    // sub_8050804); Toy Kingdom's as in its acts (lower, on a
-+                    // plain sky, its checkerboard below: sub_8050A0C)
-+                    s32 up = (gStageData.zone == ZONE_1)                                 ? 64
-+                        : ((gStageData.zone == ZONE_2) || (gStageData.zone == ZONE_3)) ? 48
-+                        : (gStageData.zone == ZONE_4)                                  ? (DISPLAY_HEIGHT - 160) - 48
-+                                                                                       : 0;
++                    // Sunset Hill's boss shows its picture 48 lines higher,
++                    // carried on below and sideways as in its acts
++                    // (sub_80514C0); Ocean Base's 64 lines higher, its bottom
++                    // row carried on below; Toy Kingdom's as in its acts
++                    // (lower, on a plain sky, its checkerboard below:
++                    // sub_8050A0C). (Route 99's has its acts' background
++                    // instead: Port_Route99BossBackground.)
++                    s32 up = (gStageData.zone == ZONE_2)   ? 48
++                        : (gStageData.zone == ZONE_3) ? 64
++                        : (gStageData.zone == ZONE_4) ? (DISPLAY_HEIGHT - 160) - 40
++                                                      : 0;
 +
 +                    if (gStageData.zone != ZONE_4) { // (Toy Kingdom's: sub_8051778)
 +                        for (row = 160 / TILE_WIDTH; row < 32; row++) {
@@ -3490,7 +3541,7 @@ index ebcd6e1..6f455f1 100644
 +
 +                        for (row = 0; row < 64; row++) {
 +                            srow = row & 31;
-+                            srow = (srow < 160 / TILE_WIDTH) ? srow : (srow < (160 + up) / TILE_WIDTH) ? (160 / TILE_WIDTH - 1) : 0;
++                            srow = (srow < 160 / TILE_WIDTH) ? srow : (srow < (160 + up) / TILE_WIDTH) ? (18 + ((srow - 18) & 1)) : 0;
 +                            for (col = 0; col < 64; col++) {
 +                                k = (col < 56) ? col : (col - 64);
 +                                j = ((k % (2 * pw)) + 2 * pw) % (2 * pw);
@@ -3508,7 +3559,7 @@ index ebcd6e1..6f455f1 100644
              } break;
  
              case ZONE_5: {
-@@ -783,6 +1016,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +1051,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
          cam->maxX = (DISPLAY_CENTER_X << 4);
      }
@@ -3531,7 +3582,7 @@ index ebcd6e1..6f455f1 100644
      cam->SA2_LABEL(qUnk8) = Q(16);
      cam->SA2_LABEL(unkC) = 0xC;
      cam->SA2_LABEL(unk10) = cam->x;
-@@ -810,6 +1059,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -810,6 +1094,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -3553,7 +3604,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +1115,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +1150,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3564,7 +3615,7 @@ index ebcd6e1..6f455f1 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +1165,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +1200,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -3573,7 +3624,7 @@ index ebcd6e1..6f455f1 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +1196,14 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1231,14 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -3592,7 +3643,7 @@ index ebcd6e1..6f455f1 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1245,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1280,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3603,7 +3654,7 @@ index ebcd6e1..6f455f1 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1298,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1333,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -3612,7 +3663,7 @@ index ebcd6e1..6f455f1 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1327,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1362,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -3627,7 +3678,7 @@ index ebcd6e1..6f455f1 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1378,51 @@ void sub_8050440(void)
+@@ -1114,10 +1413,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -3679,7 +3730,7 @@ index ebcd6e1..6f455f1 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1436,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1471,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -3687,7 +3738,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1452,7 @@ void sub_8050518(void)
+@@ -1146,6 +1487,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -3695,7 +3746,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_8050570(void)
-@@ -1226,6 +1533,15 @@ void sub_80506E8(void)
+@@ -1226,6 +1568,15 @@ void sub_80506E8(void)
      if (gBgScrollRegs[0][1] > 0x160) {
          gBgScrollRegs[0][1] = 0x160;
      }
@@ -3711,23 +3762,23 @@ index ebcd6e1..6f455f1 100644
  
      sub_8050748();
  }
-@@ -1368,6 +1684,15 @@ void sub_8050A0C(void)
+@@ -1368,6 +1719,15 @@ void sub_8050A0C(void)
      temp_r1->x = (temp_r1->x + 1) & 0xFF;
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
 +#if PLATFORM_3DS
-+    // sa3-3ds: the castle picture 48 lines lower in the wide view, on a plain
++    // sa3-3ds: the castle picture 40 lines lower in the wide view, on a plain
 +    // sky, its checkerboard carried on below it (camera.c: InitCamera's boss
 +    // backgrounds show it the same way)
 +    if (gPortWideView) {
 +        Port_ToyKingdomPicture(gBgCntRegs[3]);
-+        gBgScrollRegs[3][1] = (u16)(-48) & 0xFF;
++        gBgScrollRegs[3][1] = (u16)(-40) & 0xFF;
 +    }
 +#endif
      sub_8050A78();
  }
  
-@@ -1429,6 +1754,23 @@ void sub_8050B84(void)
+@@ -1429,6 +1789,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -3751,7 +3802,7 @@ index ebcd6e1..6f455f1 100644
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1608,6 +1950,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
+@@ -1608,6 +1985,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
  
          var_r3++;
      }
@@ -3763,7 +3814,7 @@ index ebcd6e1..6f455f1 100644
  }
  END_NONMATCH
  
-@@ -1749,6 +2096,32 @@ void sub_805129C(void)
+@@ -1749,6 +2131,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3796,7 +3847,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2143,77 @@ void sub_80512D8(void)
+@@ -1770,12 +2178,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -3875,7 +3926,7 @@ index ebcd6e1..6f455f1 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +2226,7 @@ void sub_805130C(void)
+@@ -1788,6 +2261,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3883,7 +3934,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2241,10 @@ void sub_8051344(void)
+@@ -1802,6 +2276,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3894,7 +3945,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2257,10 @@ void sub_805137C(void)
+@@ -1814,6 +2292,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3905,7 +3956,7 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2275,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2310,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3937,20 +3988,35 @@ index ebcd6e1..6f455f1 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2334,12 @@ void sub_80514C0(void)
+@@ -1880,6 +2369,27 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
 +#if PLATFORM_3DS
-+    // sa3-3ds: the sunset (240 wide, unscrolled) carried on mirrored past
-+    // its right edge in the wide view, not the map's unseen columns (a green
-+    // strip) and the picture again
++    // sa3-3ds: in the wide view, the sunset as in the boss (InitCamera): 32
++    // lines down (both layers), its top row above it and its last two rows
++    // (the waterfall's two-row pattern, and the walls' and palms') carried
++    // on below it, mirrored past its right edge (240 wide, unscrolled), not
++    // the map's unseen columns (a green strip) and the picture again
++    if (gPortWideView) {
++        u16 *map = (u16 *)BG_SCREEN_ADDR(28);
++        s32 row, col;
++
++        for (row = 160 / TILE_WIDTH; row < 32; row++) {
++            s32 src = (row < 28) ? (18 + ((row - 18) & 1)) : 0;
++            for (col = 0; col < 32; col++) {
++                map[row * 32 + col] = map[src * 32 + col];
++            }
++        }
++        gBgScrollRegs[3][1] = (u16)(-32) & 0xFF;
++        gBgScrollRegs[0][1] = (u16)(-32) & 0xFF;
++    }
 +    Port_BgWideMirrorUpdate(3, 0x1C0A, 0, 240 / TILE_WIDTH, PORT_BG_WIDE_SB);
 +#endif
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2445,36 @@ void sub_8051634(void)
+@@ -1985,7 +2495,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -3987,7 +4053,7 @@ index ebcd6e1..6f455f1 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2522,18 @@ void Task_8051748(void)
+@@ -2033,7 +2572,22 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -4001,6 +4067,10 @@ index ebcd6e1..6f455f1 100644
 +    // map and tiles, so every frame here rather than there)
 +    if (gPortWideView && (gStageData.zone == ZONE_4) && (gStageData.act == ACT_BOSS)) {
 +        Port_ToyKingdomPicture(gBgCntRegs[0]);
++    }
++    // Route 99's: its acts' background (Port_Route99BossBackground)
++    if (gPortWideView && (gStageData.zone == ZONE_1) && (gStageData.act == ACT_BOSS)) {
++        sub_80506E8();
 +    }
 +#endif
 +}

@@ -1679,6 +1679,17 @@ void Ppu_RenderLine(int line, uint16_t *dst)
                 sBgFull[b] = sBgAny[b] ? sLastFull : 0;
             }
         if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderAffineBg(2, sBg[2]); if (sFramed) FramedAffineClip(2, line); sBgSrc[2] = sBg[2]; }
+        // (sa3-3ds: BG3 as a text background too, where the port adds one: port_view.h)
+        if (gPortMode1Bg3 && !sFramed && (dispcnt & 0x800)) {
+            bgOn[3] = 1;
+            sLastSrc = sBg[3];
+            sWantPtr = 1;
+            sBgAny[3] = RenderTextBg(3, line, sBg[3]);
+            sWantPtr = 0;
+            sBgSrc[3] = sLastSrc;
+            sBgMask[3] = sBgAny[3] ? sLastMask : 0;
+            sBgFull[3] = sBgAny[3] ? sLastFull : 0;
+        }
         break;
     case 2:
         if (dispcnt & 0x400) { bgOn[2] = 1; sBgAny[2] = 1; sBgMask[2] = ALL_GROUPS; sBgFull[2] = 0; RenderAffineBg(2, sBg[2]); if (sFramed) FramedAffineClip(2, line); sBgSrc[2] = sBg[2]; }
