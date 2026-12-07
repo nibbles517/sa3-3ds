@@ -12,6 +12,7 @@
 //   <frame> dump <name>        a frame dump of the next frame -> <name>.bin
 //   <frame> stage <zone> [act] jump to a zone (0-7) and act (default 2: its hub)
 //   <frame> spstage <zone>     jump to zone 0-6's Special Stage
+//   <frame> warp <level>       WarpToMap(level) from a stage (72: Nonaggression)
 //   <frame> ending <0|1>       the cutscene before the credits (1: true ending)
 //   <frame> warphub <zone>     to Route 99 (the zone warps' hub) from zone 0-6, as
 //                              a zone's warp to it does (needs a stage running)
@@ -35,13 +36,14 @@
 
 const int Backend_Version7_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME };
+enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME, CMD_WARP };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
 void HostDebug_StartBossClear(void);
 void HostDebug_StartNewGameOpening(void);
 void HostDebug_StartWarpHub(int zone);
+void HostDebug_WarpToMap(int level);
 void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
 void HostDebug_MovePlayer(int x, int y);
@@ -141,6 +143,9 @@ static void LoadScript(const char *path)
             c->type = CMD_NEWGAME;
         } else if (strcmp(what, "bossclear") == 0) {
             c->type = CMD_BOSSCLEAR;
+        } else if (strcmp(what, "warp") == 0) {
+            c->type = CMD_WARP;
+            c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "spstage") == 0) {
             c->type = CMD_SPSTAGE;
             c->frames = (uint32_t)atoi(arg);
@@ -245,6 +250,9 @@ void Backend_EndFrame(void)
             break;
         case CMD_WARPHUB:
             HostDebug_StartWarpHub((int)c->frames);
+            break;
+        case CMD_WARP:
+            HostDebug_WarpToMap((int)c->frames);
             break;
         case CMD_NEWGAME:
             HostDebug_StartNewGameOpening();

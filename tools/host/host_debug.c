@@ -43,6 +43,20 @@ void HostDebug_StartWarpHub(int zone)
     sub_8003D04((u8)zone);
 }
 
+// WarpToMap as the game calls it from a stage (code_1_3.c: Altar Emerald to
+// Nonaggression is level 72)
+extern void WarpToMap(s16 level, s16 warpId);
+void HostDebug_WarpToMap(int level)
+{
+    sub_8003D2C();
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    gStageData.unkBA = 0;
+    WarpToMap((s16)level, 0);
+}
+
 // The opening shown when a new save is made (new_game_opening.c)
 extern void CreateNewGamesaveOpening(void);
 void HostDebug_StartNewGameOpening(void) // (from a menu: not in a stage)
@@ -172,6 +186,9 @@ void HostDebug_PrintRegs(void)
     printf("player %d,%d partner %d,%d cam %d,%d unk6A %d level %d\n", I(gPlayers[gStageData.playerIndex].qWorldX),
            I(gPlayers[gStageData.playerIndex].qWorldY), I(gPlayers[gStageData.playerIndex ^ 1].qWorldX),
            I(gPlayers[gStageData.playerIndex ^ 1].qWorldY), gCamera.x, gCamera.y, gCamera.unk6A, gStageData.currentLevel);
+    printf("  u50 %d cb %p ms %08x sx %d sy %d cam min %d max %d\n", gCamera.SA2_LABEL(unk50), (void *)gPlayers[gStageData.playerIndex].callback,
+           (unsigned)gPlayers[gStageData.playerIndex].moveState, gPlayers[gStageData.playerIndex].qSpeedAirX,
+           gPlayers[gStageData.playerIndex].qSpeedAirY, gCamera.minX, gCamera.maxX);
     for (b = 0; b < 4; b++) {
         printf("bg%d cnt %04X scroll %d,%d framed mode %02X for cnt %04X\n", b, gBgCntRegs[b], gBgScrollRegs[b][0],
                gBgScrollRegs[b][1], gPortFramedBg[b], gPortFramedBgCnt[b]);

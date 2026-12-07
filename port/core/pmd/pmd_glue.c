@@ -4,6 +4,7 @@
 // (they stop the game with a message if they ever are).
 
 #include <stdint.h>
+#include <string.h>
 #include "port.h"
 #include "bgcache.h"
 #include "gpulist.h"
@@ -16,6 +17,23 @@ uint64_t gPpuProf[3];
 uint32_t gPpuStat[PPU_ST_COUNT];
 int16_t gPortOamY[128];
 struct PortWinX gPortWin1X[SCREEN_H_MAX];
+struct PortWinX gPortWin0X[SCREEN_H_MAX];
+int16_t gPortBgLineEnd[4];      // (wide view: a text background not drawn from this line down, 0: off...
+uint16_t gPortBgLineEndCnt[4];  // (... while its BGxCNT is this)
+
+// sa3-3ds: window 0's edges of a line in screen x (game patches: lines the
+// game works out for the wide screen, which WIN0H's 8 bits cannot hold)
+void Port_SetWin0X(int line, uint16_t reg, int lo, int hi)
+{
+    if (line < 0 || line >= SCREEN_H_MAX)
+        return;
+    gPortWin0X[line].reg = reg;
+    gPortWin0X[line].valid = 1;
+    gPortWin0X[line].lo = (int16_t)lo;
+    gPortWin0X[line].hi = (int16_t)hi;
+}
+
+void Port_ClearWin0X(void) { memset(gPortWin0X, 0, sizeof(gPortWin0X)); }
 
 // Drawing list: not used (yet)
 GpuList gGpuList;

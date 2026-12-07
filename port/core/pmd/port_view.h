@@ -42,6 +42,14 @@ struct PortWinX
     int16_t lo, hi;
 };
 extern struct PortWinX gPortWin1X[SCREEN_H_MAX];
+// (the same for window 0: Port_SetWin0X, Port_ClearWin0X)
+extern struct PortWinX gPortWin0X[SCREEN_H_MAX];
+// Wide view: a text background left out from line gPortBgLineEnd[b] down
+// (0: not), while its BGxCNT is gPortBgLineEndCnt[b]
+extern int16_t gPortBgLineEnd[4];
+extern uint16_t gPortBgLineEndCnt[4];
+void Port_SetWin0X(int line, uint16_t reg, int lo, int hi);
+void Port_ClearWin0X(void);
 
 // Wide view: on while a dungeon floor or a ground map is shown (set by the
 // game patches; read when a frame starts).

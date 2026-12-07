@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..d3fc4c1 100644
+index 25cbe5b..167cef6 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,53 @@
+@@ -44,6 +44,61 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -185,6 +185,14 @@ index 25cbe5b..d3fc4c1 100644
 +#define PORT_FRAME_RCLAMP 2 // (the pixel at the GBA screen's right edge carried on past it)
 +extern short gPortFramedAffineSplit[2]; // (BG2, BG3, PORT_FRAME_WRAP: lines before this one mirrored sideways)
 +extern int gPortFramedOy;               // (the GBA screen's top on the wide one; -1: in the middle)
++// (window 0's edges of a line in the wide screen's x, for lines worked out
++// past WIN0H's 8 bits: used while that line's WIN0H is still reg)
++void Port_SetWin0X(int line, unsigned short reg, int lo, int hi);
++void Port_ClearWin0X(void);
++// (wide view: background bg left out from this line down, 0: not, while its
++// BGxCNT is gPortBgLineEndCnt[bg])
++extern short gPortBgLineEnd[4];
++extern unsigned short gPortBgLineEndCnt[4];
 +extern unsigned char gPortFramedDecor;  // (a thin picture frame around gPortFramedDecorRect: x, y, w, h)
 +extern short gPortFramedDecorRect[4];
 +extern unsigned short gPortFramedDecorCnt; // (... while BG0 is on with this BG0CNT)
@@ -211,7 +219,7 @@ index 25cbe5b..d3fc4c1 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +102,7 @@
+@@ -55,7 +110,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -220,7 +228,7 @@ index 25cbe5b..d3fc4c1 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +180,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +188,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -236,7 +244,7 @@ index 25cbe5b..d3fc4c1 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +200,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +208,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -294,11 +302,21 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..1f8baed 100644
+index 8e7aa2c..6263f0a 100644
 --- a/src/background.c
 +++ b/src/background.c
-@@ -35,6 +35,22 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
+@@ -33,8 +33,32 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
  
+ #define CastPointer(ptr, index) (void *)&(((u8 *)(ptr))[(index)])
+ 
++#if PLATFORM_3DS
++// sa3-3ds: a level map that loops sideways every this many tiles (0: none).
++// Nonaggression's map repeats its first 240 pixels at its end, so the GBA's
++// screen never sees past it; the wide view's columns past the map's end are
++// taken from that many tiles before (camera.c).
++s32 gPortMapLoopTiles;
++#endif
++
  void DrawBackground(Background *background)
  {
 +#if PLATFORM_3DS
@@ -320,7 +338,7 @@ index 8e7aa2c..1f8baed 100644
      struct MapHeader *mapHeader = (struct MapHeader *)gTilemapsRef[background->tilemapId];
      const u16 *pal;
      const u8 *tiles;
-@@ -75,6 +91,75 @@ void DrawBackground(Background *background)
+@@ -75,6 +99,75 @@ void DrawBackground(Background *background)
          background->mapHeight = mapHeader->mapHeight;
      }
  
@@ -396,7 +414,7 @@ index 8e7aa2c..1f8baed 100644
      ADD_TO_BACKGROUNDS_QUEUE(background);
  }
  
-@@ -135,7 +220,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -135,7 +228,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
              bytesPerTileIndex = 1;
          } else {
              // _08002BD8
@@ -405,7 +423,7 @@ index 8e7aa2c..1f8baed 100644
              if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
                  if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
                      sp0C = 64;
-@@ -151,7 +236,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -151,7 +244,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
              affine = (gBgCntRegs[bgId] >> 14);
              if ((affine == 1) || (affine == 3)) {
                  // HACK: fixes the course select map
@@ -418,7 +436,7 @@ index 8e7aa2c..1f8baed 100644
                  sp0C = 64;
  #endif
                  sp04 = 0x800;
-@@ -238,7 +327,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -238,7 +335,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
                      } else {
  // _08002DD4
  // HACK: with this block enabled, the map is unreadable off the screen
@@ -428,7 +446,21 @@ index 8e7aa2c..1f8baed 100644
                          if ((affine & 1) && (bytesPerTileIndex == 2) && ((32 - bg->unk22) > 0)
                              && ((bg->targetTilesX + bg->unk22 - 32) > 0)) {
                              s32 vR2;
-@@ -936,6 +1026,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -575,6 +673,13 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+                     for (i = 0; i < bg->targetTilesX;) {
+                         // _08003500
+                         s32 r4 = sp10 + i;
++#if PLATFORM_3DS
++                        if (gPortMapLoopTiles != 0) {
++                            while (r4 >= bg->mapWidth * bg->xTiles) {
++                                r4 -= gPortMapLoopTiles;
++                            }
++                        }
++#endif
+                         s32 sp24 = Div(r4, bg->xTiles);
+                         s32 r1 = bg->xTiles;
+                         s32 sp28 = r4 - (sp24 * r1);
+@@ -936,6 +1041,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -669,7 +701,7 @@ index 8e7aa2c..1f8baed 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1480,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1495,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -677,7 +709,7 @@ index 8e7aa2c..1f8baed 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1511,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1526,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -758,7 +790,7 @@ index 8e7aa2c..1f8baed 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1671,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1686,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -767,7 +799,7 @@ index 8e7aa2c..1f8baed 100644
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/core.c b/src/core.c
-index 32caf61..f12a98e 100644
+index 32caf61..faec8e2 100644
 --- a/src/core.c
 +++ b/src/core.c
 @@ -1,3 +1,4 @@
@@ -784,7 +816,19 @@ index 32caf61..f12a98e 100644
  u16 gObjPalette[] = {};
  Tilemap **gTilemapsRef = NULL;
  u32 gFrameCount = 0;
-@@ -674,6 +675,13 @@ void UpdateScreenDma(void)
+@@ -659,7 +660,11 @@ void UpdateScreenDma(void)
+         gNumHBlankIntrs = 0;
+     }
+ 
++#if PLATFORM_3DS
++    if ((gFlags & FLAGS_EXECUTE_HBLANK_COPY) && gHBlankCopyTarget != NULL) {
++#else
+     if (gFlags & FLAGS_EXECUTE_HBLANK_COPY) {
++#endif
+ 
+         DmaCopy16(3, gBgOffsetsHBlankPrimary, gHBlankCopyTarget, gHBlankCopySize);
+     }
+@@ -674,6 +679,13 @@ void UpdateScreenDma(void)
                    OAM_SIZE / 4);
          DmaCopy16(3, gOamBuffer + (OAM_ENTRY_COUNT / 4) * 3, (void *)OAM + (OAM_ENTRY_COUNT * (OAM_DATA_SIZE_AFFINE / 4) * 3),
                    OAM_SIZE / 4);
@@ -798,7 +842,7 @@ index 32caf61..f12a98e 100644
      }
  
      for (i = 0; i < gNumVBlankIntrs; i++) {
-@@ -801,6 +809,13 @@ void UpdateScreenCpuSet(void)
+@@ -801,6 +813,13 @@ void UpdateScreenCpuSet(void)
      if (sLastCalledVblankFuncId == VBLANK_FUNC_ID_NONE) {
          ProcessOamBuffers();
          CpuFastCopy(gOamBuffer, (void *)OAM, OAM_SIZE);
@@ -812,7 +856,21 @@ index 32caf61..f12a98e 100644
      }
  
      for (i = 0; i < gNumVBlankIntrs; i++) {
-@@ -919,6 +934,15 @@ bool32 ProcessVramGraphicsCopyQueue(void)
+@@ -840,7 +859,13 @@ void VBlankIntr(void)
+     INTR_CHECK |= 1;
+     gExecSoundMain = TRUE;
+ 
++#if PLATFORM_3DS
++    // sa3-3ds: no copy without a target (the GBA wrote to address 0, the
++    // BIOS; here that crashed: Nonaggression's lasers off-screen)
++    if ((gFlagsPreVBlank & FLAGS_EXECUTE_HBLANK_COPY) && gHBlankCopyTarget != NULL) {
++#else
+     if (gFlagsPreVBlank & FLAGS_EXECUTE_HBLANK_COPY) {
++#endif
+         REG_IE |= INTR_FLAG_HBLANK;
+         DmaWait(0);
+ 
+@@ -919,6 +944,15 @@ bool32 ProcessVramGraphicsCopyQueue(void)
          graphics = (void *)&gVramGraphicsCopyQueue[gVramGraphicsCopyCursor];
  #endif
  
@@ -1318,7 +1376,7 @@ index 495d9c6..f1f332a 100644
  void Task_D8_EggGravityInit(void)
  {
 diff --git a/src/game/sa3/bosses/boss_extra.c b/src/game/sa3/bosses/boss_extra.c
-index ba3910e..079d75f 100644
+index ba3910e..e3b37df 100644
 --- a/src/game/sa3/bosses/boss_extra.c
 +++ b/src/game/sa3/bosses/boss_extra.c
 @@ -53,7 +53,7 @@ extern u8 gUnknown_080D5D30[0x20]; // TODO: Might be [0x1F]?
@@ -1330,6 +1388,183 @@ index ba3910e..079d75f 100644
  
  static inline void sub_808706C_inline(UltimateGemerl *boss, u8 handType)
  {
+@@ -2239,6 +2239,76 @@ void sub_8085588(u8 *param0, s16 param1)
+     }
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: Nonaggression's lasers in the wide view. The GBA built them line
++// by line in WIN0H's 8 bits for 160 lines; these build them for the whole
++// screen, each line's edges in screen x too (Port_SetWin0X: the renderer
++// takes those while the line's WIN0H matches).
++static void PortLaser_Begin(void)
++{
++    winreg_t *tbl = (winreg_t *)gBgOffsetsHBlankPrimary;
++    s32 i;
++    for (i = 0; i < DISPLAY_HEIGHT; i++) {
++        tbl[i] = 0;
++    }
++    Port_ClearWin0X();
++}
++
++static void PortLaser_Line(s32 line, s32 x1, s32 x2)
++{
++    winreg_t reg;
++    if (line < 0 || line >= DISPLAY_HEIGHT) {
++        return;
++    }
++    if (x1 < 0) {
++        x1 = 0;
++    }
++    if (x2 > DISPLAY_WIDTH) {
++        x2 = DISPLAY_WIDTH;
++    }
++    if (x1 >= x2) {
++        return;
++    }
++    reg = WIN_RANGE(x1, x2);
++    ((winreg_t *)gBgOffsetsHBlankPrimary)[line] = reg;
++    Port_SetWin0X(line, reg, x1, x2);
++}
++
++static void PortLaser_Target(void)
++{
++    gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
++    gHBlankCopySize = sizeof(winreg_t);
++    gHBlankCopyTarget = (void *)&REG_WIN0H;
++}
++
++// The big laser: lines param1 - param2 to param1 + param2, from the screen's
++// left edge to x param0
++void sub_8085618(s16 param0, s16 param1, s16 param2)
++{
++    s32 y1, y2, y;
++
++    PortLaser_Begin();
++    if (param2 == 0) {
++        param2 = 1;
++    }
++    y1 = param1 - param2;
++    if (y1 < 0) {
++        y1 = 0;
++    }
++    y2 = param1 + param2;
++    if (y2 > DISPLAY_HEIGHT) {
++        y2 = DISPLAY_HEIGHT;
++    }
++    if (y1 > DISPLAY_HEIGHT - 1 || y2 <= 0) {
++        gFlags |= 4;
++        return;
++    }
++    PortLaser_Target();
++    for (y = y1; y < y2; y++) {
++        PortLaser_Line(y, 0, param0);
++    }
++}
++#else
+ void sub_8085618(s16 param0, s16 param1, s16 param2)
+ {
+     s16 temp_r3;
+@@ -2273,6 +2343,7 @@ void sub_8085618(s16 param0, s16 param1, s16 param2)
+         SA2_LABEL(sub_8007A08)(0, 0U, var_r2, param0, (s32)(u8)var_r1);
+     }
+ }
++#endif // PLATFORM_3DS
+ 
+ void unused_80856DC(s16 param0, s16 param1, s16 param2)
+ {
+@@ -2348,6 +2419,73 @@ NONMATCH("asm/non_matching/game/sa3/bosses/boss_e__sub_8085784.inc", void sub_80
+ }
+ END_NONMATCH
+ 
++#if PLATFORM_3DS
++// The hand's beam: from (screenX, screenY) to the screen's edge, in one of
++// the GBA's 16 directions (its per-direction line tables: the same beam, 16
++// pixels wide, worked out for the whole wide screen)
++void sub_808587C(s16 screenX, s16 screenY, u16 unkCE)
++{
++    const float w = 8.0f;
++    float ca, sa;
++    u16 angle;
++    s32 line;
++
++    PortLaser_Begin();
++    if (screenX < 0 || screenX >= DISPLAY_WIDTH || screenY < 0 || screenY >= DISPLAY_HEIGHT) {
++        return;
++    }
++    PortLaser_Target();
++
++    angle = (gUnknown_080D5D30[(unkCE >> 5) & 0x1F] & 0xF) * 0x40;
++    ca = COS(angle) / 16384.0f;
++    sa = SIN(angle) / 16384.0f;
++
++    for (line = 0; line < DISPLAY_HEIGHT; line++) {
++        float dy = (float)(line - screenY);
++        float lo = -1.0e9f, hi = 1.0e9f;
++        // along the beam: t = dx * ca + dy * sa >= 0
++        if (ca > 0.001f) {
++            float v = (-sa * dy) / ca;
++            if (v > lo) {
++                lo = v;
++            }
++        } else if (ca < -0.001f) {
++            float v = (-sa * dy) / ca;
++            if (v < hi) {
++                hi = v;
++            }
++        } else if (sa * dy < 0.0f) {
++            continue;
++        }
++        // across it: |-dx * sa + dy * ca| <= w
++        if (sa > 0.001f || sa < -0.001f) {
++            float a = (dy * ca - w) / sa, b = (dy * ca + w) / sa;
++            if (a > b) {
++                float c = a;
++                a = b;
++                b = c;
++            }
++            if (a > lo) {
++                lo = a;
++            }
++            if (b < hi) {
++                hi = b;
++            }
++        } else if (dy * ca < -w || dy * ca > w) {
++            continue;
++        }
++        if (lo > hi) {
++            continue;
++        }
++        {
++            float fx1 = screenX + lo, fx2 = screenX + hi + 1.0f;
++            s32 x1 = (fx1 < -1.0f) ? -1 : (fx1 > DISPLAY_WIDTH + 1.0f) ? DISPLAY_WIDTH + 1 : (s32)fx1;
++            s32 x2 = (fx2 < -1.0f) ? -1 : (fx2 > DISPLAY_WIDTH + 1.0f) ? DISPLAY_WIDTH + 1 : (s32)fx2;
++            PortLaser_Line(line, x1, x2);
++        }
++    }
++}
++#else
+ // (87.12%) https://decomp.me/scratch/gQY3e
+ NONMATCH("asm/non_matching/game/sa3/bosses/boss_e__sub_808587C.inc", void sub_808587C(s16 screenX, s16 screenY, u16 unkCE))
+ {
+@@ -2962,6 +3100,7 @@ NONMATCH("asm/non_matching/game/sa3/bosses/boss_e__sub_808587C.inc", void sub_80
+     }
+ }
+ END_NONMATCH
++#endif // PLATFORM_3DS
+ 
+ void sub_878_80862D8(UltimateGemerl *boss)
+ {
+@@ -3462,6 +3601,9 @@ s32 sub_80870E0(void) { return 0; }
+ 
+ void sub_80870E4(u16 arg0)
+ {
++#if PLATFORM_3DS
++    Port_ClearWin0X(); // (the lasers' lines in screen x: see sub_8085618)
++#endif
+     if (gBgOffsetsHBlankPrimary == gBgOffsetsBuffer) {
+         DmaFill16(3, arg0, gBgOffsetsBuffer[0], 0x280);
+     } else {
 diff --git a/src/game/sa3/chao_map.c b/src/game/sa3/chao_map.c
 index d892581..97f2bd3 100644
 --- a/src/game/sa3/chao_map.c
@@ -2957,7 +3192,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..d7c6115 100644
+index ebcd6e1..195a905 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3019,7 +3254,30 @@ index ebcd6e1..d7c6115 100644
              } break;
  
              case ZONE_5: {
-@@ -810,6 +848,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +821,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+         cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
+         cam->maxX = (DISPLAY_CENTER_X << 4);
+     }
++#if PLATFORM_3DS
++    {
++        // sa3-3ds: Nonaggression scrolls on its own and loops every 0xA50
++        // pixels (UpdateCameraMultiplayer): its map is that plus the GBA's
++        // screen. In the wide view the camera goes on to the loop point too
++        // (the map's columns past its end drawn from the loop: background.c),
++        // or it stopped 160 pixels short and everything jumped back at
++        // every loop.
++        extern s32 gPortMapLoopTiles;
++        gPortMapLoopTiles = 0;
++        if ((gStageData.zone == ZONE_UNUSED) && (DISPLAY_WIDTH > 240) && (CURRENT_GAME_MODE != GAME_MODE_MP_SINGLE_PACK)) {
++            cam->maxX += DISPLAY_WIDTH - 240;
++            gPortMapLoopTiles = 0xA50 / 8;
++        }
++    }
++#endif
+     cam->SA2_LABEL(qUnk8) = Q(16);
+     cam->SA2_LABEL(unkC) = 0xC;
+     cam->SA2_LABEL(unk10) = cam->x;
+@@ -810,6 +864,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -3041,7 +3299,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +904,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +920,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3052,7 +3310,7 @@ index ebcd6e1..d7c6115 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +954,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +970,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -3061,7 +3319,7 @@ index ebcd6e1..d7c6115 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +985,14 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1001,14 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -3080,7 +3338,7 @@ index ebcd6e1..d7c6115 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1034,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1050,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -3091,7 +3349,7 @@ index ebcd6e1..d7c6115 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1087,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1103,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -3100,7 +3358,7 @@ index ebcd6e1..d7c6115 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1116,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1132,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -3115,7 +3373,7 @@ index ebcd6e1..d7c6115 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1167,51 @@ void sub_8050440(void)
+@@ -1114,10 +1183,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -3167,7 +3425,7 @@ index ebcd6e1..d7c6115 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1225,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1241,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -3175,7 +3433,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1241,7 @@ void sub_8050518(void)
+@@ -1146,6 +1257,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -3183,7 +3441,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_8050570(void)
-@@ -1749,6 +1845,32 @@ void sub_805129C(void)
+@@ -1749,6 +1861,32 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -3216,7 +3474,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +1892,77 @@ void sub_80512D8(void)
+@@ -1770,12 +1908,77 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -3295,7 +3553,7 @@ index ebcd6e1..d7c6115 100644
  void sub_805130C(void)
  {
      s32 temp_r0;
-@@ -1788,6 +1975,7 @@ void sub_805130C(void)
+@@ -1788,6 +1991,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3303,7 +3561,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +1990,7 @@ void sub_8051344(void)
+@@ -1802,6 +2006,7 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -3311,7 +3569,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2003,7 @@ void sub_805137C(void)
+@@ -1814,6 +2019,7 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3319,7 +3577,7 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2018,28 @@ void sub_80513B4(void)
+@@ -1828,24 +2034,28 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -3348,6 +3606,43 @@ index ebcd6e1..d7c6115 100644
  }
  
  void sub_8051434(void)
+@@ -1985,7 +2195,36 @@ void sub_8051634(void)
+ 
+ void sub_8051660(void) { }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: Nonaggression's space backdrop (BG3) is a 256x160 picture: in the
++// wide view's lines past 160 its map's rows 20-31 showed whatever was in VRAM.
++// They're the picture's rows above them, mirrored (flipped up-down).
++void sub_8051664(void)
++{
++    // The tutorial's text (BG0, scrolled to (104, 48)): the GBA's screen
++    // ends at its line 160; past that the wide one showed the big laser's
++    // picture, kept at the map's top. BG0 left out from line 208 then.
++    if ((gBgScrollRegs[0][0] == 104) && (gBgScrollRegs[0][1] == 48)) {
++        gPortBgLineEnd[0] = 208;
++        gPortBgLineEndCnt[0] = gBgCntRegs[0];
++    } else {
++        gPortBgLineEnd[0] = 0;
++    }
++    if (DISPLAY_HEIGHT > 160) {
++        u16 *map = (u16 *)BG_SCREEN_ADDR(29);
++        s32 row, col;
++        for (row = 20; row < 32; row++) {
++            const u16 *src = map + (39 - row) * 32;
++            u16 *dst = map + row * 32;
++            for (col = 0; col < 32; col++) {
++                dst[col] = src[col] ^ 0x800;
++            }
++        }
++    }
++}
++#else
+ void sub_8051664(void) { }
++#endif
+ 
+ void Task_8051668(void)
+ {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
 index b47e73d..a76116c 100644
 --- a/src/game/sa3/stage/intro.c

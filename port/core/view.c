@@ -61,6 +61,8 @@ static void SetView(bool8 wide)
     gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
     gPortSceneOffsetX = gPortSceneOffsetY = 0;
+    Port_ClearWin0X();
+    memset(gPortBgLineEnd, 0, sizeof(gPortBgLineEnd));
 }
 
 void Port_ResetView(void) { SetView(FALSE); }

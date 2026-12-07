@@ -1217,8 +1217,13 @@ static unsigned WindowMask(int line, uint16_t dispcnt, uint8_t *wm, uint8_t *win
         }
         if (win0) { // window 0 has priority over window 1
             uint16_t h = R16(0x40), v = R16(0x44);
-            if (WinLine(line, v))
-                FillSpan(wm, h >> 8, h & 0xFF, winin & 0x3F);
+            if (WinLine(line, v)) {
+                const struct PortWinX *e = &gPortWin0X[line < 0 ? 0 : line];
+                if (sWide && !sOy && e->valid && e->reg == h)
+                    FillSpanScreen(wm, e->lo, e->hi, winin & 0x3F);
+                else
+                    FillSpan(wm, h >> 8, h & 0xFF, winin & 0x3F);
+            }
         }
     }
 
@@ -1634,6 +1639,10 @@ void Ppu_RenderLine(int line, uint16_t *dst)
     case 0:
         for (int b = 0; b < 4; b++)
             if (dispcnt & (0x100 << b)) {
+                // (sa3-3ds: a layer the game ends at a line of the wide
+                // screen, while its BGxCNT is the one that was set with)
+                if (sWide && gPortBgLineEnd[b] && line >= gPortBgLineEnd[b] && R16(0x08 + b * 2) == gPortBgLineEndCnt[b])
+                    continue;
                 bgOn[b] = 1;
                 if (sFramed) {
                     sBgAny[b] = FramedCopy(b, FramedTextBg(b, line));
