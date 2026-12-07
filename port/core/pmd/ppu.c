@@ -1169,7 +1169,8 @@ static inline int WinBottom(int hi)
 {
     if (PMD_WIDE_HACKS)
         return (sWide && hi >= GBA_H) ? sViewH : hi;
-    return (sWide && hi == GBA_H) ? sViewH : hi;
+    // (sa3-3ds: the game's own height too: the letterboxed view's 164)
+    return (sWide && (hi == GBA_H || (gPortGameH && hi == gPortGameH))) ? sViewH : hi;
 }
 
 // Whether a window's lines (WINxV: v) take in the line. sa3-3ds: in the

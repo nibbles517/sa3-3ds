@@ -115,6 +115,7 @@ static void DumpEnd(void)
 // pmd/port.h and pmd/bgcache.h (not included: they're plain stdint C, and
 // sa3's headers name the same memory differently)
 void Ppu_BeginFrame(void);
+extern int16_t gPortGameH; // (pmd/port_view.h)
 void Ppu_RenderLine(int line, uint16_t *dst);
 void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH);
 void Ppu_SetView(int wide);
@@ -253,12 +254,13 @@ void Ppu_DrawFramePmd(uint16_t *out)
     int bars = gPortWideView && gPortLetterbox;
     int outW = framed ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH;
     int outH = (framed || bars) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT;
-    int oy = bars ? (outH - DISPLAY_HEIGHT) / 2 : !framed ? 0 : (gPortFramedOy >= 0) ? gPortFramedOy : (outH - DISPLAY_HEIGHT) / 2;
+    int oy = bars ? (outH + 160) / 2 - DISPLAY_HEIGHT : !framed ? 0 : (gPortFramedOy >= 0) ? gPortFramedOy : (outH - DISPLAY_HEIGHT) / 2;
     gPortScreenW = outW;
     gPortScreenH = outH;
     Ppu_SetView(gPortWideView || framed);
     if (framed)
         Ppu_SetFramedView((outW - DISPLAY_WIDTH) / 2, oy);
+    gPortGameH = DISPLAY_HEIGHT; // (ppu.c: WinBottom)
     SetWideMaps();
     BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
     Ppu_BeginFrame();

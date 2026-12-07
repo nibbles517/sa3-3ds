@@ -51,6 +51,9 @@ extern uint16_t gPortBgLineEndCnt[4];
 // Mode 1 with BG3 drawn too (a text background; the GBA has none there):
 // a stage background added where the game uses mode 1 (Route 99's boss)
 extern uint8_t gPortMode1Bg3;
+// The game's lines this frame (0: not known): a window to them reaches the
+// screen's bottom, as one to the GBA's 160 does (ppu.c: WinBottom)
+extern int16_t gPortGameH;
 void Port_SetWin0X(int line, uint16_t reg, int lo, int hi);
 void Port_ClearWin0X(void);
 

@@ -21,6 +21,7 @@ struct PortWinX gPortWin0X[SCREEN_H_MAX];
 int16_t gPortBgLineEnd[4];      // (wide view: a text background not drawn from this line down, 0: off...
 uint16_t gPortBgLineEndCnt[4];  // (... while its BGxCNT is this)
 uint8_t gPortMode1Bg3;          // (mode 1: BG3 drawn too, as a text background)
+int16_t gPortGameH;             // (the game's lines this frame, 0: unknown: ppu_frame.c)
 
 // sa3-3ds: window 0's edges of a line in screen x (game patches: lines the
 // game works out for the wide screen, which WIN0H's 8 bits cannot hold)

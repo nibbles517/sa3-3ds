@@ -2297,7 +2297,7 @@ index b7ead1f..e5dd422 100644
              }
          } break;
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
-index 0b48bda..c6e1609 100644
+index 0b48bda..cf36fc5 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 +++ b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 @@ -52,6 +52,9 @@ typedef struct {
@@ -2363,12 +2363,12 @@ index 0b48bda..c6e1609 100644
 +                // the camera stopped a few pixels past it, showing the
 +                // columns after the map's last one, garbled terrain at the
 +                // right edge as the players ran off after the goal ring
-+                // (Sunset Hill's acts keep their goal ring in the middle:
-+                // the map's last metatile column carries on past its end,
-+                // background.c)
++                // (Sunset Hill's acts and Twinkle Snow's boss keep their goal
++                // ring in the middle: the map's last metatile column carries
++                // on past its end, background.c)
 +                if ((CURRENT_GAME_MODE != GAME_MODE_MP_SINGLE_PACK) && (gCameraMaxCoords[gStageData.currentLevel][0] >= DISPLAY_WIDTH)
 +                    && (camState->qMaxX > Q(gCameraMaxCoords[gStageData.currentLevel][0]))
-+                    && ((gStageData.act == ACT_BOSS) || (gStageData.zone != ZONE_2))) {
++                    && !(((gStageData.zone == ZONE_2) && (bossId == 16)) || ((gStageData.zone == ZONE_5) && (bossId == 17)))) {
 +                    camState->qMaxX = Q(gCameraMaxCoords[gStageData.currentLevel][0]);
 +                    camState->qMinX = camState->qMaxX - Q(DISPLAY_WIDTH);
 +                }
@@ -3257,7 +3257,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..ee56b87 100644
+index ebcd6e1..e8acfd4 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -3453,12 +3453,12 @@ index ebcd6e1..ee56b87 100644
 +    return (bestPal << 12) | 511;
 +}
 +
-+// Toy Kingdom's castle picture (acts and boss) in the wide view: shown 40
-+// lines lower (top at line 40 of the screen) on a sky of its top line's
++// Toy Kingdom's castle picture (acts and boss) in the wide view: shown 32
++// lines lower (top at line 32 of the screen) on a sky of its top line's
 +// colour, its checkerboard (the last 4 rows: two rows of squares, each
 +// set off by one) carried on below it. Fills the rows past the picture's 20
-+// in its 32x32 GBA map (the caller scrolls it 40 lines down: rows 20-24 show
-+// below it, rows 27-31 above it)
++// in its 32x32 GBA map (the caller scrolls it 32 lines down: rows 20-25 show
++// below it, rows 28-31 above it)
 +static void Port_ToyKingdomPicture(u16 cnt)
 +{
 +    u16 *map = (u16 *)BG_SCREEN_ADDR((cnt >> 8) & 0x1F);
@@ -3515,14 +3515,14 @@ index ebcd6e1..ee56b87 100644
 +                    s32 row, col, w = back->xTiles ? back->xTiles : 32;
 +                    // Sunset Hill's boss shows its picture 48 lines higher,
 +                    // carried on below and sideways as in its acts
-+                    // (sub_80514C0); Ocean Base's 64 lines higher, its bottom
++                    // (sub_80514C0); Ocean Base's 72 lines higher, its bottom
 +                    // row carried on below; Toy Kingdom's as in its acts
 +                    // (lower, on a plain sky, its checkerboard below:
 +                    // sub_8050A0C). (Route 99's has its acts' background
 +                    // instead: Port_Route99BossBackground.)
 +                    s32 up = (gStageData.zone == ZONE_2)   ? 48
-+                        : (gStageData.zone == ZONE_3) ? 64
-+                        : (gStageData.zone == ZONE_4) ? (DISPLAY_HEIGHT - 160) - 40
++                        : (gStageData.zone == ZONE_3) ? 72
++                        : (gStageData.zone == ZONE_4) ? (DISPLAY_HEIGHT - 160) - 32
 +                                                      : 0;
 +
 +                    if (gStageData.zone != ZONE_4) { // (Toy Kingdom's: sub_8051778)
@@ -3767,12 +3767,12 @@ index ebcd6e1..ee56b87 100644
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
 +#if PLATFORM_3DS
-+    // sa3-3ds: the castle picture 40 lines lower in the wide view, on a plain
++    // sa3-3ds: the castle picture 32 lines lower in the wide view, on a plain
 +    // sky, its checkerboard carried on below it (camera.c: InitCamera's boss
 +    // backgrounds show it the same way)
 +    if (gPortWideView) {
 +        Port_ToyKingdomPicture(gBgCntRegs[3]);
-+        gBgScrollRegs[3][1] = (u16)(-40) & 0xFF;
++        gBgScrollRegs[3][1] = (u16)(-32) & 0xFF;
 +    }
 +#endif
      sub_8050A78();
@@ -3988,7 +3988,7 @@ index ebcd6e1..ee56b87 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2369,27 @@ void sub_80514C0(void)
+@@ -1880,6 +2369,31 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -3998,14 +3998,18 @@ index ebcd6e1..ee56b87 100644
 +    // (the waterfall's two-row pattern, and the walls' and palms') carried
 +    // on below it, mirrored past its right edge (240 wide, unscrolled), not
 +    // the map's unseen columns (a green strip) and the picture again
++    // (the palms in front, BG0, carried on below the same way: their
++    // trunks' two-row pattern)
 +    if (gPortWideView) {
-+        u16 *map = (u16 *)BG_SCREEN_ADDR(28);
-+        s32 row, col;
++        s32 row, col, sb;
 +
-+        for (row = 160 / TILE_WIDTH; row < 32; row++) {
-+            s32 src = (row < 28) ? (18 + ((row - 18) & 1)) : 0;
-+            for (col = 0; col < 32; col++) {
-+                map[row * 32 + col] = map[src * 32 + col];
++        for (sb = 26; sb <= 28; sb += 2) {
++            u16 *map = (u16 *)BG_SCREEN_ADDR(sb);
++            for (row = 160 / TILE_WIDTH; row < 32; row++) {
++                s32 src = (row < 28) ? (18 + ((row - 18) & 1)) : 0;
++                for (col = 0; col < 32; col++) {
++                    map[row * 32 + col] = map[src * 32 + col];
++                }
 +            }
 +        }
 +        gBgScrollRegs[3][1] = (u16)(-32) & 0xFF;
@@ -4016,7 +4020,7 @@ index ebcd6e1..ee56b87 100644
  }
  
  void sub_80514E0(void)
-@@ -1985,7 +2495,36 @@ void sub_8051634(void)
+@@ -1985,7 +2499,36 @@ void sub_8051634(void)
  
  void sub_8051660(void) { }
  
@@ -4053,7 +4057,7 @@ index ebcd6e1..ee56b87 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2572,22 @@ void Task_8051748(void)
+@@ -2033,7 +2576,22 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -4078,10 +4082,10 @@ index ebcd6e1..ee56b87 100644
  void sub_805178C(s32 camX, s32 camY)
  {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d..a76116c 100644
+index b47e73d..16e3959 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
-@@ -66,6 +66,19 @@ typedef struct {
+@@ -66,6 +66,21 @@ typedef struct {
  } StageIntro_170;
  
  void Task_170_80577D4(void);
@@ -4089,8 +4093,10 @@ index b47e73d..a76116c 100644
 +#if PLATFORM_3DS
 +// sa3-3ds: in the wide view (port/core/view.c) the act's title card keeps
 +// its GBA layout (the names stop by the strip, as on the GBA's 240x160),
-+// all of it CARD_OY lower.
-+#define CARD_OY (gPortWideView ? 64 : 0)
++// all of it CARD_OY lower (in the letterboxed view, Cyber Track's boss: 16
++// lines higher on the screen than that would put it, its lines starting 4
++// above the GBA's centred 160: view.c)
++#define CARD_OY (gPortWideView ? (gPortLetterbox ? (64 - 16 + (DISPLAY_HEIGHT - 160)) : 64) : 0)
 +#define CARD_W  240
 +#define CARD_H  160
 +#else
@@ -4101,7 +4107,7 @@ index b47e73d..a76116c 100644
  void Task_70_8057054(void);
  void Task_70_805722C(void);
  void Task_70_80572CC(void);
-@@ -121,6 +134,32 @@ void CreateStageIntroScreenFade(void)
+@@ -121,6 +136,32 @@ void CreateStageIntroScreenFade(void)
      gStageData.unk4 = 3;
  }
  
@@ -4134,7 +4140,7 @@ index b47e73d..a76116c 100644
  void sub_8056AFC(u8 param0)
  {
      struct Task *t = TaskCreate(Task_70_8057054, sizeof(StageIntro_70), 0x2100, 0, NULL);
-@@ -229,7 +268,7 @@ void CreateStageIntro(void)
+@@ -229,7 +270,7 @@ void CreateStageIntro(void)
      strc->unk0 = 0;
      strc->unk1 = zone;
      strc->unk2 = (u8)(var_r6 - 3);
@@ -4143,7 +4149,7 @@ index b47e73d..a76116c 100644
      strc->unk6 = 80;
      strc->unkA = 0;
      strc->unkC = 0x100;
-@@ -383,7 +422,7 @@ void CreateStageIntro(void)
+@@ -383,7 +424,7 @@ void CreateStageIntro(void)
      s->animSpeed = 0x10;
      s->palId = 0;
      s->x = 200;
@@ -4152,7 +4158,7 @@ index b47e73d..a76116c 100644
      s->frameFlags = (gNextFreeAffineIndex++ | 0x60);
      UpdateSpriteAnimation(s);
  
-@@ -407,12 +446,12 @@ void Task_70_8057054(void)
+@@ -407,12 +448,12 @@ void Task_70_8057054(void)
  
      strc70->unk1 += 8;
      strc70->unk2 -= 8;
@@ -4168,7 +4174,7 @@ index b47e73d..a76116c 100644
      gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, strc70->unk2);
      zone = gStageData.zone;
      bg = &strc70->bg;
-@@ -438,8 +477,14 @@ void Task_70_8057054(void)
+@@ -438,8 +479,14 @@ void Task_70_8057054(void)
  
      gDispCnt |= DISPCNT_BG0_ON;
      gBgCntRegs[0] = BGCNT_SCREENBASE(20) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
@@ -4184,7 +4190,7 @@ index b47e73d..a76116c 100644
      DmaCopy16(3, &Palette_unknown_354[7 * PALETTE_LEN_4BPP], &gBgPalette[7 * PALETTE_LEN_4BPP],
                ((9 * PALETTE_LEN_4BPP) * sizeof(ColorRaw)));
      gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
-@@ -457,7 +502,7 @@ void Task_70_8057054(void)
+@@ -457,7 +504,7 @@ void Task_70_8057054(void)
      s->animSpeed = 0x10;
      s->palId = 0;
      s->frameFlags = 0;
@@ -4193,7 +4199,7 @@ index b47e73d..a76116c 100644
      s->y = DISPLAY_CENTER_Y;
      s->hitboxes[0].index = -1;
      UpdateSpriteAnimation(s);
-@@ -520,7 +565,7 @@ void Task_170_805732C()
+@@ -520,7 +567,7 @@ void Task_170_805732C()
  
      s = strc170->sprites20;
      strc170->unkA++;
@@ -4202,7 +4208,7 @@ index b47e73d..a76116c 100644
      if (strc170->unkA > 8U) {
          if (strc170->unkC != 0) {
              strc170->unkC -= 0x10;
-@@ -614,13 +659,13 @@ void Task_170_80573AC()
+@@ -614,13 +661,13 @@ void Task_170_80573AC()
      strc170->unk10 += strc170->unk18;
      strc170->unk14 += strc170->unk1C;
      var_r5 = I(strc170->unk10);
@@ -4221,7 +4227,7 @@ index b47e73d..a76116c 100644
      }
  
      var_r5 = var_r5 - gUnknown_080D1D7C[strc170->unk4][1];
-@@ -693,7 +738,7 @@ void Task_170_80575F0()
+@@ -693,7 +740,7 @@ void Task_170_80575F0()
  
          s = &strc170->sprite138;
          s->x = 200 - temp_r5;
@@ -4230,7 +4236,7 @@ index b47e73d..a76116c 100644
          s->frameFlags = 0;
          UpdateSpriteAnimation(s);
          DisplaySprite(s);
-@@ -767,6 +812,15 @@ void sub_8057848(void)
+@@ -767,6 +814,15 @@ void sub_8057848(void)
      if (y > DISPLAY_HEIGHT) {
          y = DISPLAY_HEIGHT;
      }
