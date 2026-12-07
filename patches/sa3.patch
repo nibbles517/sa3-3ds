@@ -1565,6 +1565,36 @@ index ba3910e..e3b37df 100644
      if (gBgOffsetsHBlankPrimary == gBgOffsetsBuffer) {
          DmaFill16(3, arg0, gBgOffsetsBuffer[0], 0x280);
      } else {
+diff --git a/src/game/sa3/bosses/boss_final.c b/src/game/sa3/bosses/boss_final.c
+index 77e7c62..7a0405f 100644
+--- a/src/game/sa3/bosses/boss_final.c
++++ b/src/game/sa3/bosses/boss_final.c
+@@ -370,7 +370,13 @@ void Task_358_807B808(void)
+             }
+             break;
+         case 200:
++#if PLATFORM_3DS
++            // sa3-3ds: the wide view's camera is above row 16 here (its
++            // screen is taller): it stays where it is, not snapping down
++            gCamera.minY = MIN(0x10, gCamera.y);
++#else
+             gCamera.minY = 0x10;
++#endif
+             sub_358_807BCCC(boss);
+             sub_358_807BEF0(boss);
+             sub_358_807D6C4(boss);
+@@ -4634,7 +4640,11 @@ void sub_8081898(void)
+     sub_358_807C14C(boss);
+     sub_80816C0(boss);
+     if (I(p->qWorldX) > 1644) {
++#if PLATFORM_3DS
++        gCamera.minY = MIN(0x10, gCamera.y); // (as above)
++#else
+         gCamera.minY = 0x10;
++#endif
+         sub_358_807BCCC(boss);
+         sub_358_807BEF0(boss);
+         sub_358_807D6C4(boss);
 diff --git a/src/game/sa3/chao_map.c b/src/game/sa3/chao_map.c
 index d892581..97f2bd3 100644
 --- a/src/game/sa3/chao_map.c
@@ -2255,7 +2285,7 @@ index b7ead1f..e5dd422 100644
              }
          } break;
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
-index 0b48bda..b7eaaae 100644
+index 0b48bda..f022998 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 +++ b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 @@ -52,6 +52,9 @@ typedef struct {
@@ -2268,7 +2298,7 @@ index 0b48bda..b7eaaae 100644
  } TriggerBossOrGoal; /* 0x40 */
  
  void Task_TriggerBossAndGoalRingInit(void);
-@@ -65,6 +68,15 @@ void Task_DestroyTrigger(void);
+@@ -65,6 +68,19 @@ void Task_DestroyTrigger(void);
  
  extern const TriggerConsts gUnknown_080CFA58[18];
  
@@ -2276,7 +2306,11 @@ index 0b48bda..b7eaaae 100644
 +// sa3-3ds: where the players may go while a boss/goal area is widened for
 +// the wide view (both 0: no limit beyond the camera's; player.c)
 +s32 gPortPlayerMinX, gPortPlayerMaxX;
-+#define PORT_CLEAR_PLAYER_LIMITS() (gPortPlayerMinX = gPortPlayerMaxX = 0)
++// (the area's camera edges while the limits hold, once the camera is in;
++// 0, 0: easing in. The game moving the camera's edges past them, as Altar
++// Emerald's ending does, ends the limits: player.c)
++s32 gPortAreaMinX, gPortAreaMaxX;
++#define PORT_CLEAR_PLAYER_LIMITS() (gPortPlayerMinX = gPortPlayerMaxX = gPortAreaMinX = gPortAreaMaxX = 0)
 +#else
 +#define PORT_CLEAR_PLAYER_LIMITS()
 +#endif
@@ -2284,7 +2318,7 @@ index 0b48bda..b7eaaae 100644
  #if DEBUG
  typedef struct {
      Sprite s;
-@@ -168,6 +180,9 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -168,6 +184,9 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
  
          trig->unk2C = Q(3) + ((me->d.uData[4] >> 5) << 6);
          trig->unk3C = 0;
@@ -2294,7 +2328,7 @@ index 0b48bda..b7eaaae 100644
          trig->qWorldX = Q(TO_WORLD_POS(trig->base.meX, trig->base.regionX));
          trig->qWorldY = Q(TO_WORLD_POS(me->y, trig->base.regionY));
  
-@@ -187,6 +202,40 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -187,6 +206,40 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
          {
              s32 dx = camState->qMaxX - camState->qMinX;
              s32 dy = camState->qMaxY - camState->qMinY;
@@ -2335,7 +2369,7 @@ index 0b48bda..b7eaaae 100644
              if (dx < DISPLAY_WIDTH) {
                  camState->qMinX = trig->qWorldX - Q(DISPLAY_WIDTH / 2);
                  camState->qMaxX = trig->qWorldX + Q(DISPLAY_WIDTH / 2);
-@@ -197,10 +246,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -197,10 +250,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
  
              if (dy < DISPLAY_HEIGHT) {
                  camState->qMinY = camState->qMaxX - Q(DISPLAY_HEIGHT);
@@ -2348,7 +2382,7 @@ index 0b48bda..b7eaaae 100644
          }
  #endif
  
-@@ -283,6 +334,17 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -283,6 +338,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
          gCamera.maxY = I(camState->qMaxY);
      }
  
@@ -2360,24 +2394,29 @@ index 0b48bda..b7eaaae 100644
 +        // used to apply only once the camera was in: the players snapped)
 +        gPortPlayerMinX = gCamera.minX + (trig->portPlayerMinX - I(camState->qMinX));
 +        gPortPlayerMaxX = gCamera.maxX - (I(camState->qMaxX) - trig->portPlayerMaxX);
++        gPortAreaMinX = gPortAreaMaxX = 0;
 +    }
 +#endif
 +
      {
  #ifndef NON_MATCHING
          register s32 x asm("r5") = I(camState->qMinX);
-@@ -310,6 +372,10 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -310,6 +377,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
                  }
  #endif
                  trig->unk2F = 2;
 +#if PLATFORM_3DS
 +                gPortPlayerMinX = trig->portPlayerMinX;
 +                gPortPlayerMaxX = trig->portPlayerMaxX;
++                if (gPortPlayerMaxX != 0) {
++                    gPortAreaMinX = gCamera.minX;
++                    gPortAreaMaxX = gCamera.maxX;
++                }
 +#endif
  
                  gCurTask->main = Task_803E7DC;
              }
-@@ -342,6 +408,7 @@ void sub_803E700()
+@@ -342,6 +417,7 @@ void sub_803E700()
          gCamera.minY = trig->unk36;
          gCamera.maxX = trig->unk38;
          gCamera.maxY = trig->unk3A;
@@ -2385,7 +2424,7 @@ index 0b48bda..b7eaaae 100644
  
          if ((trig->bossId >= 3) && (trig->bossId < 13)) {
              gCurTask->main = Task_803E884;
-@@ -364,6 +431,7 @@ void sub_803E700()
+@@ -364,6 +440,7 @@ void sub_803E700()
  
  void TaskDestructor_TriggerBossAndGoalRing(struct Task *t)
  {
@@ -2393,7 +2432,7 @@ index 0b48bda..b7eaaae 100644
  #if DEBUG
      TriggerBossOrGoal *trig = TASK_DATA(t);
      TaskDestroy(trig->triggerZoneOutlineTask);
-@@ -392,6 +460,7 @@ void Task_803E818(void)
+@@ -392,6 +469,7 @@ void Task_803E818(void)
      TriggerBossOrGoal *trig = TASK_DATA(gCurTask);
      const TriggerConsts *tc = &gUnknown_080CFA58[trig->bossId];
  
@@ -2401,7 +2440,7 @@ index 0b48bda..b7eaaae 100644
      if (tc->minX != -1) {
          gCamera.minX = tc->minX;
      }
-@@ -446,6 +515,14 @@ void sub_803E900(TriggerCamState *camState)
+@@ -446,6 +524,14 @@ void sub_803E900(TriggerCamState *camState)
              camState->qCamY = Q(gCamera.y);
              camState->qMinY = Q(1304);
          }
@@ -3813,7 +3852,7 @@ index b47e73d..a76116c 100644
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
      gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5..99b5379 100644
+index 314b5e5..62a530c 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -3881,7 +3920,7 @@ index 314b5e5..99b5379 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -14011,6 +14040,50 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14040,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -3898,6 +3937,13 @@ index 314b5e5..99b5379 100644
 +            if (var_r0_2 > temp_r1) {
 +                var_r0_2 = temp_r1;
 +            }
++        }
++        extern s32 gPortAreaMinX, gPortAreaMaxX;
++        if ((gPortAreaMaxX != 0) && ((cam->maxX > gPortAreaMaxX) || (cam->minX < gPortAreaMinX))) {
++            // (the game moved the camera's edges past the area's, as Altar
++            // Emerald's ending does to let the players run on: the original
++            // area's limits end with it; Sonic was stuck at its edge)
++            gPortPlayerMinX = gPortPlayerMaxX = gPortAreaMinX = gPortAreaMaxX = 0;
 +        }
 +        if (gPortPlayerMaxX != 0) {
 +            // (a player outside them, not just crossing them this frame, is
@@ -3932,7 +3978,7 @@ index 314b5e5..99b5379 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14093,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14100,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -3941,7 +3987,7 @@ index 314b5e5..99b5379 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22486,22 @@ void Task_801FCD8()
+@@ -22411,12 +22493,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -3966,7 +4012,7 @@ index 314b5e5..99b5379 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22582,22 @@ void Task_801FED0()
+@@ -22497,12 +22589,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -3991,7 +4037,7 @@ index 314b5e5..99b5379 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22664,22 @@ void Task_8020038(void)
+@@ -22569,12 +22671,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
