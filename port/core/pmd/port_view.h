@@ -58,6 +58,7 @@ extern uint8_t gPortMode1Bg3;
 // screen's bottom, as one to the GBA's 160 does (ppu.c: WinBottom)
 extern int16_t gPortGameH;
 void Port_SetWin0X(int line, uint16_t reg, int lo, int hi);
+void Port_SetWin1X(int line, uint16_t reg, int lo, int hi);
 void Port_ClearWin0X(void);
 
 // Wide view: on while a dungeon floor or a ground map is shown (set by the

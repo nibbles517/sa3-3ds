@@ -36,7 +36,22 @@ void Port_SetWin0X(int line, uint16_t reg, int lo, int hi)
     gPortWin0X[line].hi = (int16_t)hi;
 }
 
-void Port_ClearWin0X(void) { memset(gPortWin0X, 0, sizeof(gPortWin0X)); }
+// (window 1's: the Omochao's message box, wider than WIN1H's 8 bits reach)
+void Port_SetWin1X(int line, uint16_t reg, int lo, int hi)
+{
+    if (line < 0 || line >= SCREEN_H_MAX)
+        return;
+    gPortWin1X[line].reg = reg;
+    gPortWin1X[line].valid = 1;
+    gPortWin1X[line].lo = (int16_t)lo;
+    gPortWin1X[line].hi = (int16_t)hi;
+}
+
+void Port_ClearWin0X(void)
+{
+    memset(gPortWin0X, 0, sizeof(gPortWin0X));
+    memset(gPortWin1X, 0, sizeof(gPortWin1X));
+}
 
 // Drawing list: not used (yet)
 GpuList gGpuList;

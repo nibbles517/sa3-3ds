@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..a1e8576 100644
+index 25cbe5b..19bf013 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,66 @@
+@@ -44,6 +44,67 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -191,6 +191,7 @@ index 25cbe5b..a1e8576 100644
 +// (window 0's edges of a line in the wide screen's x, for lines worked out
 +// past WIN0H's 8 bits: used while that line's WIN0H is still reg)
 +void Port_SetWin0X(int line, unsigned short reg, int lo, int hi);
++void Port_SetWin1X(int line, unsigned short reg, int lo, int hi); // (the same for window 1)
 +void Port_ClearWin0X(void);
 +// (wide view: background bg left out from this line down, 0: not, while its
 +// BGxCNT is gPortBgLineEndCnt[bg])
@@ -224,7 +225,7 @@ index 25cbe5b..a1e8576 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +115,7 @@
+@@ -55,7 +116,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -233,7 +234,7 @@ index 25cbe5b..a1e8576 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +193,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +194,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -249,7 +250,7 @@ index 25cbe5b..a1e8576 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +213,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +214,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -307,7 +308,7 @@ index f204c8a..2af4687 100644
  
  extern const u8 gOamShapesSizes[12][2];
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..440c1f7 100644
+index 8e7aa2c..2226688 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -33,8 +33,84 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -578,7 +579,39 @@ index 8e7aa2c..440c1f7 100644
          // _080035FA
          REG_VCOUNT;
          bg->prevScrollX = bg->scrollX;
-@@ -936,6 +1130,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -662,6 +856,21 @@ END_NONMATCH
+ 
+ // Matches in SA2!
+ // (99.89%) https://decomp.me/scratch/renVB
++#if PLATFORM_3DS
++// sa3-3ds: a tileset's animation frames follow its tiles in the ROM, which
++// the GBA's code counts on; here they're a separate array placed anywhere (the
++// Route 99 zone select's sign: its frames read the palette and what follows)
++extern const u8 Tileset_zone_1_act_special_fg[];
++extern const u8 Tileset_AnimTiles_zone_1_act_special_fg[];
++static const u8 *Port_AnimFrames(const Tilemap *tilemap)
++{
++    if (tilemap->tiles == Tileset_zone_1_act_special_fg) {
++        return Tileset_AnimTiles_zone_1_act_special_fg;
++    }
++    return tilemap->tiles + tilemap->tilesSize;
++}
++#endif
++
+ NONMATCH("asm/non_matching/engine/UpdateBgAnimationTiles.inc", void UpdateBgAnimationTiles(Background *bg))
+ {
+     Tilemap *tilemap = (Tilemap *)gTilemapsRef[bg->tilemapId];
+@@ -686,6 +895,9 @@ NONMATCH("asm/non_matching/engine/UpdateBgAnimationTiles.inc", void UpdateBgAnim
+                     const u8 *_tiles = tilemap->tiles;
+                     tilesSize = tilemap->tilesSize;
+                     _tiles += tilesSize;
++#if PLATFORM_3DS
++                    _tiles = Port_AnimFrames(tilemap);
++#endif
+                     tiles = _tiles + (bg->animFrameCounter - 1) * animTileSize;
+                 }
+ 
+@@ -936,6 +1148,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -819,7 +852,7 @@ index 8e7aa2c..440c1f7 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1584,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1602,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -827,7 +860,7 @@ index 8e7aa2c..440c1f7 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1615,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1633,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -908,7 +941,7 @@ index 8e7aa2c..440c1f7 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1775,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1793,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -916,6 +949,28 @@ index 8e7aa2c..440c1f7 100644
  
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
+diff --git a/src/code_0_0.c b/src/code_0_0.c
+index 5502706..0c6326e 100644
+--- a/src/code_0_0.c
++++ b/src/code_0_0.c
+@@ -836,6 +836,17 @@ void sub_8001D58(VoidFn voidFn, u16 color)
+     PAUSE_BACKGROUNDS_QUEUE();
+     gBgSpritesCount = 0;
+     PAUSE_GRAPHICS_QUEUE();
++#if PLATFORM_3DS
++    {
++        // sa3-3ds: the plain color between two scenes (a stage's warp to the
++        // next) across the whole wide screen, not in the GBA's frame for a
++        // frame (a flash of the frame's black bars)
++        extern void Port_ChooseCenteredSceneView(int gameMode);
++        extern void Port_ClearSceneOffset(void);
++        Port_ChooseCenteredSceneView(gStageData.gameMode);
++        Port_ClearSceneOffset();
++    }
++#endif
+ 
+     t = TaskCreate(Task_8000918, sizeof(SaveManager), 0x1000, 0, NULL);
+     mgr = TASK_DATA(t);
 diff --git a/src/core.c b/src/core.c
 index 32caf61..0978431 100644
 --- a/src/core.c
@@ -2216,6 +2271,132 @@ index 9944a09..1034e41 100644
  
      CpuFill16(0, &enemy->sprites[0].hitboxes[1].b, sizeof(enemy->sprites[0].hitboxes[1].b));
      CpuFill16(0, &enemy->sprites[1].hitboxes[1].b, sizeof(enemy->sprites[1].hitboxes[1].b));
+diff --git a/src/game/sa3/enemies/uutsubo.c b/src/game/sa3/enemies/uutsubo.c
+index e081236..a4664fa 100644
+--- a/src/game/sa3/enemies/uutsubo.c
++++ b/src/game/sa3/enemies/uutsubo.c
+@@ -229,90 +229,55 @@ void Task_805D3EC(void)
+ }
+ 
+ // (58.55%) https://decomp.me/scratch/YB6m6
++// (sa3-3ds: the C below follows the asm; the decomp's earlier attempt moved
++// the wrong body segments, so the eel's body stayed bunched at the wall)
+ NONMATCH("asm/non_matching/game/enemies/uutsubo__sub_805D47C.inc", bool32 sub_805D47C(Uutsubo *enemy))
+ {
+-    Stack_805D47C stack;
+-    s32 var_r1;
+-    s32 var_r3;
+-    s32 var_r3_2;
+-    s32 var_r4;
+-    u16 *var_sb;
+-    u16 temp_r0;
++    s32 targetX = enemy->qUnk28.x - (enemy->region[0] << 16);
++    s32 targetY = enemy->qUnk28.y - (enemy->region[1] << 16);
++    s32 headX = enemy->qHeadPos.x;
++    s32 headY = enemy->qHeadPos.y;
++    s32 d;
++    bool32 result;
+     u8 i;
+-    u8 var_r2_2;
+-    u16 unk8;
+-
+-    stack.sp8.x = enemy->qUnk28.x - Q(TO_WORLD_POS(0, enemy->region[0]));
+-    stack.sp8.y = enemy->qUnk28.y - Q(TO_WORLD_POS(0, enemy->region[1]));
+-    stack.sp0.x = enemy->qHeadPos.x;
+-    stack.sp0.y = enemy->qHeadPos.y;
+-    enemy->qPos.y = enemy->qHeadPos.y + (((stack.sp8.y - enemy->qHeadPos.y) >> 6) * (enemy->unk8[0] >> 6));
+-    enemy->qPos.x = enemy->qHeadPos.x + (((stack.sp8.x - enemy->qHeadPos.x) >> 6) * (enemy->unk8[0] >> 6));
++
++    enemy->qPos.y = headY + ((targetY - headY) >> 6) * (enemy->unk8[0] >> 6);
++    enemy->qPos.x = headX + ((targetX - headX) >> 6) * (enemy->unk8[0] >> 6);
+     enemy->unk8[0] += 0x80;
+-    if ((enemy->unk8[0] >> 0x6) < 0x40) {
+-        if (enemy->tf.rotation == 0) {
+-            var_r1 = ABS(enemy->qPos.x - enemy->qHeadPos.x);
+ 
+-            if (var_r1 < Q(58)) {
+-                var_r3 = enemy->qPos.y;
+-                if (enemy->qPos.y != 0) {
+-                    goto block_6;
+-                }
+-                stack.result = 0;
+-            } else {
+-                stack.result = 1;
+-            }
+-        } else {
+-        block_6:
+-            if (ABS(enemy->qHeadPos.y - stack.sp0.y) > 0x39FF) {
+-                stack.result = 1;
+-            } else {
+-                stack.result = 0;
+-            }
+-        }
++    if ((enemy->unk8[0] >> 6) > 0x3F) {
++        result = TRUE;
++    } else if (enemy->tf.rotation == 0) {
++        d = ABS(enemy->qPos.x - headX);
++        result = (d > 0x39FF);
+     } else {
+-        stack.result = 1;
++        d = ABS(enemy->qPos.y - headY);
++        result = (d > 0x39FF);
+     }
+ 
+     enemy->qBodyPositions[0].x = enemy->qPos.x;
+     enemy->qBodyPositions[0].y = enemy->qPos.y;
+ 
+-    for (i = 0; i < 5 - 1; i++) {
+-#ifndef NON_MATCHING
+-        register s32 var_r0 asm("r0");
+-        register s32 var_r1 asm("r1");
+-#else
+-        s32 var_r0;
+-        s32 var_r1;
+-#endif
++    for (i = 0; i < NUM_BODY_SEGMENTS - 1; i++) {
++        s32 gap = (i == 0) ? 14 : 10;
+ 
+-        if (i == 0) {
+-            var_r3_2 = 14;
+-        } else {
+-            var_r3_2 = 10;
+-        }
+         if (enemy->tf.rotation == 0) {
+-            var_r0 = enemy->qBodyPositions[i].x;
+-            var_r1 = enemy->qBodyPositions[i + 1].x;
+-            var_r4 = var_r0 - var_r1;
++            d = enemy->qBodyPositions[i].x - enemy->qBodyPositions[i + 1].x;
+         } else {
+-            var_r0 = enemy->qBodyPositions[i].y;
+-            var_r1 = enemy->qBodyPositions[i + 1].y;
+-            var_r4 = var_r0 - var_r1;
+-        }
+-        if (var_r4 < 0) {
+-            var_r4 = var_r0 - var_r1;
++            d = enemy->qBodyPositions[i].y - enemy->qBodyPositions[i + 1].y;
+         }
+-        if (var_r4 >= Q(var_r3_2)) {
+-            stack.sp0.x = enemy->qHeadPos.x;
+-            stack.sp0.y = enemy->qHeadPos.y;
+-            enemy->qBodyPositions[i + 2].x += ((u16)enemy->unk8[i] >> 6) * ((s32)(stack.sp8.y - enemy->qHeadPos.y) >> 6);
+-            enemy->qBodyPositions[i + 2].x += ((u16)enemy->unk8[i] >> 6) * ((s32)(stack.sp8.x - enemy->qHeadPos.x) >> 6);
+-            enemy->unk8[i] += 0x80;
++        d = ABS(d);
++
++        if (d >= Q(gap)) {
++            headX = enemy->qHeadPos.x;
++            headY = enemy->qHeadPos.y;
++            enemy->qBodyPositions[i + 1].y = headY + ((targetY - headY) >> 6) * (enemy->unk8[i + 1] >> 6);
++            enemy->qBodyPositions[i + 1].x = headX + ((targetX - headX) >> 6) * (enemy->unk8[i + 1] >> 6);
++            enemy->unk8[i + 1] += 0x80;
+         }
+     }
+ 
+-    return stack.result;
++    return result;
+ }
+ END_NONMATCH
+ 
 diff --git a/src/game/sa3/game_over.c b/src/game/sa3/game_over.c
 index 3b87c25..d8e0919 100644
 --- a/src/game/sa3/game_over.c
@@ -2770,6 +2951,83 @@ index b7ead1f..e5dd422 100644
                  }
              }
          } break;
+diff --git a/src/game/sa3/interactables/omochao.c b/src/game/sa3/interactables/omochao.c
+index 9ddbf12..8fa8d11 100644
+--- a/src/game/sa3/interactables/omochao.c
++++ b/src/game/sa3/interactables/omochao.c
+@@ -38,6 +38,21 @@ typedef struct {
+ #define TXTBOX_RIGHT  (TXTBOX_X + TXTBOX_WIDTH)
+ #define TXTBOX_BOTTOM (TXTBOX_Y + TXTBOX_HEIGHT)
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the box's window (WIN1H) in the wide view: its right edge is past
++// the 8 bits WIN1H holds, so its edges are given for every line too
++static void Port_TxtBoxWinX(void)
++{
++    s32 line;
++    for (line = 0; line < DISPLAY_HEIGHT; line++) {
++        Port_SetWin1X(line, WIN_RANGE(TXTBOX_X, TXTBOX_RIGHT), TXTBOX_X, TXTBOX_RIGHT);
++    }
++}
++#define PORT_TXTBOX_WINX() Port_TxtBoxWinX()
++#else
++#define PORT_TXTBOX_WINX()
++#endif
++
+ // NOTE: It checks for the GAME_MODE twice, making the entire last condition redundant!
+ //       Modern compilers optimize that out.
+ #define SHOULD_SPAWN(_id)                                                                                                                  \
+@@ -135,7 +150,8 @@ void Task_8037F8C(void)
+     gDispCnt &= ~DISPCNT_WIN0_ON;
+ 
+     gWinRegs[WINREG_WIN1H] = WIN_RANGE(TXTBOX_X, TXTBOX_RIGHT);
+-    gWinRegs[WINREG_WIN1V] = WIN_RANGE((omochao->unk60 * 2 + 24), (88 - omochao->unk60 * 2));
++    PORT_TXTBOX_WINX();
++    gWinRegs[WINREG_WIN1V] = WIN_RANGE((omochao->unk60 * 2 + TXTBOX_Y), (TXTBOX_BOTTOM - omochao->unk60 * 2));
+ 
+     gWinRegs[WINREG_WININ] = (WININ_WIN1_ALL | (WININ_WIN0_ALL & ~WININ_WIN0_CLR));
+     gWinRegs[WINREG_WINOUT] = (WINOUT_WIN01_ALL & ~WINOUT_WIN01_CLR);
+@@ -162,6 +178,7 @@ void Task_8038058(void)
+     p = &gPlayers[gStageData.playerIndex];
+ 
+     gWinRegs[WINREG_WIN1H] = WIN_RANGE(TXTBOX_X, TXTBOX_RIGHT);
++    PORT_TXTBOX_WINX();
+     gWinRegs[WINREG_WIN1V] = WIN_RANGE(TXTBOX_Y, TXTBOX_BOTTOM);
+ 
+     gBldRegs.bldY = 8;
+@@ -174,7 +191,21 @@ void Task_8038058(void)
+             gCurTask->main = Task_80380FC;
+         }
+ 
++#if PLATFORM_3DS
++        {
++            // sa3-3ds: the message's letters are laid out for the GBA's
++            // screen; in the middle of the wide one, with the box (TXTBOX_X)
++            extern int gPortSceneOffsetX, gPortSceneOffsetY;
++            int ox = gPortSceneOffsetX, oy = gPortSceneOffsetY;
++            gPortSceneOffsetX = (DISPLAY_WIDTH - 240) / 2;
++            gPortSceneOffsetY = (DISPLAY_HEIGHT - 160) / 2;
++            sub_80239A8(notifText);
++            gPortSceneOffsetX = ox;
++            gPortSceneOffsetY = oy;
++        }
++#else
+         sub_80239A8(notifText);
++#endif
+     }
+ }
+ 
+@@ -236,7 +267,9 @@ void Task_80380FC(void)
+         gStageData.unk85 = 0;
+     } else {
+         gWinRegs[WINREG_WIN1H] = WIN_RANGE(TXTBOX_X, TXTBOX_RIGHT);
+-        gWinRegs[WINREG_WIN1V] = WIN_RANGE((24 + (16 - omochao->unk60) * 2), (88 - (16 - omochao->unk60) * 2));
++        PORT_TXTBOX_WINX();
++    PORT_TXTBOX_WINX();
++        gWinRegs[WINREG_WIN1V] = WIN_RANGE((TXTBOX_Y + (16 - omochao->unk60) * 2), (TXTBOX_BOTTOM - (16 - omochao->unk60) * 2));
+ 
+         gBldRegs.bldY = omochao->unk60 / 2;
+     }
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 index 0b48bda..7a55325 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
@@ -4666,7 +4924,7 @@ index ebcd6e1..9e535a8 100644
  void sub_805178C(s32 camX, s32 camY)
  {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d..a3363a0 100644
+index b47e73d..b811e53 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
 @@ -66,6 +66,69 @@ typedef struct {
@@ -4748,9 +5006,9 @@ index b47e73d..a3363a0 100644
 +// screen's lines, its picture at the left edge and the rest of the strip
 +// carried on to the right one (its map, 256 wide, as a wide map: screen block
 +// 48, 512x512 in rows of 64, each row continued with its last entry), the
-+// name as far from the right edge as on the GBA
++// name in the middle of the strip's white part (as StageIntro_ShowZoneName's)
 +#define STRIP_TOP     (gPortWideView ? (DISPLAY_CENTER_Y - 12) : 68)
-+#define STRIP_NAME_X  (DISPLAY_WIDTH - 72)
++#define STRIP_NAME_X  (DISPLAY_WIDTH - 152)
 +static void Port_StripWideMap(Background *bg)
 +{
 +    u16 *dst = (u16 *)BG_SCREEN_ADDR(48);
@@ -5782,7 +6040,7 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..dd155fa 100644
+index 01961e2..86320ca 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
 @@ -11,6 +11,33 @@
@@ -5843,7 +6101,7 @@ index 01961e2..dd155fa 100644
          u32 palId = (sp1C + (s->palId << 12)) << 0x10;
          sp14 |= (SPRITE_FLAG_MASK_OBJ_MODE & s->frameFlags) << 3;
          sp1C = (((SPRITE_FLAG_MASK_PRIORITY & s->frameFlags) << 0xE) | palId) >> 0x10;
-@@ -895,7 +931,15 @@ void DisplaySprite(Sprite *s)
+@@ -895,7 +931,19 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -5852,14 +6110,18 @@ index 01961e2..dd155fa 100644
 +            oam->all.attr0 &= ~0x100;
              oam->all.attr0 |= sp14;
 +#if PLATFORM_3DS
-+            sPortMallocY[oam - gOamMallocBuffer] = y + sprY;
++            // (a part above the frame's top: its offset is a byte that only
++            // wrapped to the right line in the GBA's 256-line OAM y, e.g. the
++            // accordion spring stretched up, which drew 256 lines lower)
++            sPortMallocY[oam - gOamMallocBuffer]
++                = y + (((s32)sprY >= 128 && (s32)sprY >= (s32)sprHeight) ? ((s32)sprY - 256) : (s32)sprY);
 +            sPortMallocYValid[oam - gOamMallocBuffer] = 1;
 +            sPortMallocHud[oam - gOamMallocBuffer] = gPortHudOutside;
 +#endif
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -963,6 +1007,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -963,6 +1011,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
          sprite->numSubFrames = sprDims->numSubframes;
          x = sprite->x;
          y = sprite->y;
@@ -5870,7 +6132,7 @@ index 01961e2..dd155fa 100644
  
          if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
              x -= gSpriteOffset.x;
-@@ -995,7 +1043,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -995,7 +1047,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  
          centerOffsetX = x - sprite->x;
          centerOffsetY = y - sprite->y;
@@ -5882,7 +6144,7 @@ index 01961e2..dd155fa 100644
              for (subframe = 0; subframe < sprDims->numSubframes; ++subframe) {
                  const u16 *oamData = gRefSpriteTables->oamData[sprite->anim];
                  OamData *oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
-@@ -1077,6 +1129,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -1077,6 +1133,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -5890,7 +6152,7 @@ index 01961e2..dd155fa 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1153,10 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1157,10 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -5901,7 +6163,7 @@ index 01961e2..dd155fa 100644
      }
  
      return result;
-@@ -1123,6 +1180,11 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1184,11 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;
