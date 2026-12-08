@@ -3787,7 +3787,7 @@ index e362b62..2e9808c 100644
  {
      // Unfinished (see #else block)
 diff --git a/src/game/sa3/main_menu.c b/src/game/sa3/main_menu.c
-index 5a6d598..819d44b 100644
+index 5a6d598..09be5d9 100644
 --- a/src/game/sa3/main_menu.c
 +++ b/src/game/sa3/main_menu.c
 @@ -13,6 +13,14 @@
@@ -3805,7 +3805,232 @@ index 5a6d598..819d44b 100644
  typedef struct {
      /* 0x00 */ u8 language;
      /* 0x04 */ u8 *initArg1;
-@@ -337,7 +345,7 @@ void sub_8087590(MainMenu *menu)
+@@ -167,6 +175,224 @@ extern const TileInfo2 gUnknown_080D67C8[];
+ extern const TileInfo2 gUnknown_080D67F8[NUM_LANGUAGES];
+ extern const TileInfo2 gUnknown_080D6828[];
+ 
++#if PLATFORM_3DS
++// sa3-3ds: modes not working in this port yet (BATTLE, MAIN GAME -> MULTI
++// PLAYER): choosing one plays the "locked" sound and the Chao says so, in its
++// speech bubble (the menu's, gUnknown_080D6780) with the text drawn here in a
++// small font of its own (the game has no such message)
++extern void Port_SetOamWholeY(OamData *oam, s16 y);
++
++#define PORT_NW_X        88 // the bubble's middle (GBA screen), as the Time Attack one's,
++#define PORT_NW_Y        18 // higher (the menu's Chao is)
++#define PORT_NW_TIME     120 // frames shown
++// (the bubble's inside, which the text's sprites fill as the game's do: 17x3
++// tiles, each row of them four 32x8 sprites and one 8x8)
++#define PORT_NW_TEXT_W   136
++#define PORT_NW_TEXT_H   24
++#define PORT_NW_TEXT_TW  (PORT_NW_TEXT_W / 8)
++#define PORT_NW_TEXT_TILES (PORT_NW_TEXT_TW * (PORT_NW_TEXT_H / 8))
++
++typedef struct {
++    Sprite bubble;
++    Sprite tail;
++    u8 *vram;
++    u8 *textTiles;
++    u16 timer;
++    s8 bank; // (the bubble's palette, from its sprite: the text's too; -1: not drawn yet)
++} PortNotWorking;
++
++static struct Task *sPortNotWorkingTask = NULL;
++
++// 5x7 letters (each row's 5 bits, the left one high), only those it uses
++static const struct {
++    char c;
++    u8 rows[7];
++} sPortNwFont[] = {
++    { 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } }, { 'h', { 0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11 } },
++    { 'i', { 0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E } }, { 's', { 0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E } },
++    { 'n', { 0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11 } }, { 'o', { 0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E } },
++    { 't', { 0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06 } }, { 'y', { 0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E } },
++    { 'e', { 0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E } }, { 'w', { 0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A } },
++    { 'r', { 0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10 } }, { 'k', { 0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12 } },
++    { 'g', { 0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E } }, { '.', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C } },
++};
++static const char *const sPortNwLines[] = { "This is not", "yet working." };
++
++// A pixel of the text's picture into its tiles (two 64x32 sprites, 1D)
++static void Port_NwPixel(u8 *tiles, s32 x, s32 y, u8 color)
++{
++    s32 tile, at;
++    if (x < 0 || x >= PORT_NW_TEXT_W || y < 0 || y >= PORT_NW_TEXT_H) {
++        return;
++    }
++    tile = (y / 8) * PORT_NW_TEXT_TW + x / 8;
++    at = tile * TILE_SIZE_4BPP + (y % 8) * 4 + (x % 8) / 2;
++    if (x & 1) {
++        tiles[at] = (tiles[at] & 0x0F) | (color << 4);
++    } else {
++        tiles[at] = (tiles[at] & 0xF0) | color;
++    }
++}
++
++static void Port_NwDrawText(u8 *tiles, s32 bank)
++{
++    s32 line, i, k, r, b;
++    u8 color = 1, fill = 1;
++    s32 darkest = 0x7FFF * 3, lightest = -1;
++
++    // (the bubble's palette's darkest colour, the text's, and its lightest,
++    // the bubble's inside)
++    for (i = 1; i < 16; i++) {
++        u16 c = gObjPalette[bank * 16 + i];
++        s32 sum = (c & 0x1F) + ((c >> 5) & 0x1F) + ((c >> 10) & 0x1F);
++        if (sum < darkest) {
++            darkest = sum;
++            color = i;
++        }
++        if (sum > lightest) {
++            lightest = sum;
++            fill = i;
++        }
++    }
++    for (i = 0; i < PORT_NW_TEXT_TILES * TILE_SIZE_4BPP; i++) {
++        tiles[i] = fill | (fill << 4);
++    }
++    for (line = 0; line < 2; line++) {
++        const char *str = sPortNwLines[line];
++        s32 len = 0, x, y = 3 + line * 10;
++        while (str[len] != '\0') {
++            len++;
++        }
++        x = (PORT_NW_TEXT_W - len * 6) / 2;
++        for (i = 0; i < len; i++, x += 6) {
++            for (k = 0; k < (s32)ARRAY_COUNT(sPortNwFont); k++) {
++                if (sPortNwFont[k].c != str[i]) {
++                    continue;
++                }
++                for (r = 0; r < 7; r++) {
++                    for (b = 0; b < 5; b++) {
++                        if (sPortNwFont[k].rows[r] & (0x10 >> b)) {
++                            Port_NwPixel(tiles, x + b, y + r, color);
++                        }
++                    }
++                }
++                break;
++            }
++        }
++    }
++}
++
++static void Task_PortNotWorking(void)
++{
++    PortNotWorking *nw = TASK_DATA(gCurTask);
++    Sprite *s = &nw->bubble;
++    s32 i;
++
++    // (the bubble's quarters, as sub_8089C48 draws them)
++    for (i = 0; i < 4; i++) {
++        s->x = PORT_NW_X;
++        s->y = PORT_NW_Y;
++        s->frameFlags &= ~(SPRITE_FLAG_MASK_X_FLIP | SPRITE_FLAG_MASK_Y_FLIP);
++        if (i & 1) {
++            s->frameFlags |= SPRITE_FLAG_MASK_X_FLIP;
++        }
++        if (i & 2) {
++            s->frameFlags |= SPRITE_FLAG_MASK_Y_FLIP;
++        }
++        UpdateSpriteAnimation(s);
++        DisplaySprite(s);
++    }
++    if ((nw->bank < 0) && (gOamFreeIndex > 0)) {
++        nw->bank = gOamMallocBuffer[gOamFreeIndex - 1].all.attr2 >> 12;
++        Port_NwDrawText(nw->textTiles, nw->bank);
++    }
++    s = &nw->tail;
++    s->x = PORT_NW_X - 0x2D;
++    s->y = PORT_NW_Y + 8;
++    UpdateSpriteAnimation(s);
++    DisplaySprite(s);
++
++    // (the text, with the bubble's inside: in front of it)
++    for (i = 0; i < 5 * (PORT_NW_TEXT_H / 8); i++) {
++        OamData *oam = OamMalloc(0);
++        s32 row = i / 5, k = i % 5;
++        s32 x = PORT_NW_X - PORT_NW_TEXT_W / 2 + k * 32;
++        s32 y = PORT_NW_Y - PORT_NW_TEXT_H / 2 + row * 8;
++        u32 tile = ((uintptr_t)nw->textTiles - (uintptr_t)OBJ_VRAM0) / TILE_SIZE_4BPP + row * PORT_NW_TEXT_TW + k * 4;
++        if ((void *)oam == (void *)iwram_end) {
++            break;
++        }
++        // (32x8, wide; the row's last: 8x8)
++        oam->all.attr0 = (y & 0xFF) | ((k < 4) ? (1 << 14) : 0);
++        oam->all.attr1 = (x & 0x1FF) | ((k < 4) ? (1 << 14) : 0);
++        oam->all.attr2 = (tile & 0x3FF) | (0 << 10) | ((nw->bank & 15) << 12);
++        Port_SetOamWholeY(oam, y);
++    }
++
++    if ((--nw->timer == 0) || (gPressedKeys & (B_BUTTON | DPAD_ANY))) {
++        TaskDestroy(gCurTask);
++    }
++}
++
++static void TaskDestructor_PortNotWorking(struct Task *t) { sPortNotWorkingTask = NULL; }
++
++static void Port_MenuNotWorking(void)
++{
++    PortNotWorking *nw;
++    u8 *vram;
++    Sprite *s;
++
++    m4aSongNumStart(SE_105);
++    if (sPortNotWorkingTask != NULL) {
++        nw = TASK_DATA(sPortNotWorkingTask);
++        nw->timer = PORT_NW_TIME;
++        return;
++    }
++    sPortNotWorkingTask = TaskCreate(Task_PortNotWorking, sizeof(PortNotWorking), 0x100U, 0U, TaskDestructor_PortNotWorking);
++    nw = TASK_DATA(sPortNotWorkingTask);
++    nw->timer = PORT_NW_TIME;
++    // (the end of sprite VRAM: the menu places its sprites itself, from its
++    // start, without VramMalloc; it leaves its last 79 tiles unused)
++    nw->vram = vram = (u8 *)OBJ_VRAM0 + OBJ_VRAM0_SIZE
++        - (gUnknown_080D6780[1].numTiles + gUnknown_080D6780[2].numTiles + PORT_NW_TEXT_TILES) * TILE_SIZE_4BPP;
++
++    s = &nw->bubble;
++    s->tiles = vram;
++    vram += gUnknown_080D6780[1].numTiles * TILE_SIZE_4BPP;
++    s->anim = gUnknown_080D6780[1].anim;
++    s->variant = gUnknown_080D6780[1].variant;
++    s->prevVariant = -1;
++    s->x = PORT_NW_X;
++    s->y = PORT_NW_Y;
++    s->oamFlags = SPRITE_OAM_ORDER(1);
++    s->animCursor = 0;
++    s->qAnimDelay = 0;
++    s->animSpeed = SPRITE_ANIM_SPEED(1.0);
++    s->palId = 0;
++    s->frameFlags = 0;
++    UpdateSpriteAnimation(s);
++
++    s = &nw->tail;
++    s->tiles = vram;
++    vram += gUnknown_080D6780[2].numTiles * TILE_SIZE_4BPP;
++    s->anim = gUnknown_080D6780[2].anim;
++    s->variant = gUnknown_080D6780[2].variant;
++    s->prevVariant = -1;
++    s->x = PORT_NW_X;
++    s->y = PORT_NW_Y;
++    s->oamFlags = SPRITE_OAM_ORDER(0);
++    s->animCursor = 0;
++    s->qAnimDelay = 0;
++    s->animSpeed = SPRITE_ANIM_SPEED(1.0);
++    s->palId = 0;
++    s->frameFlags = 0;
++    UpdateSpriteAnimation(s);
++
++    nw->textTiles = vram;
++    nw->bank = -1; // (drawn once the bubble's shown: Task_PortNotWorking)
++}
++#endif
++
+ void CreateMainMenu(s16 highlitButton, u8 arg1)
+ {
+     MainMenu *menu;
+@@ -337,7 +563,7 @@ void sub_8087590(MainMenu *menu)
          s->anim = gUnknown_080D6114[i + menu->language * 2].anim;
          s->variant = gUnknown_080D6114[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3814,7 +4039,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[0].y);
          s->oamFlags = 0;
          s->animCursor = 0;
-@@ -355,7 +363,7 @@ void sub_8087590(MainMenu *menu)
+@@ -355,7 +581,7 @@ void sub_8087590(MainMenu *menu)
          s->anim = gUnknown_080D6174[i + menu->language * 2].anim;
          s->variant = gUnknown_080D6174[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3823,7 +4048,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[1].y);
          s->oamFlags = 0x40;
          s->animCursor = 0;
-@@ -373,7 +381,7 @@ void sub_8087590(MainMenu *menu)
+@@ -373,7 +599,7 @@ void sub_8087590(MainMenu *menu)
          s->anim = gUnknown_080D61D4[i + menu->language * 2].anim;
          s->variant = gUnknown_080D61D4[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3832,7 +4057,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[2].y);
          s->oamFlags = 0x80;
          s->animCursor = 0;
-@@ -391,7 +399,7 @@ void sub_8087590(MainMenu *menu)
+@@ -391,7 +617,7 @@ void sub_8087590(MainMenu *menu)
          s->anim = gUnknown_080D6234[i + menu->language * 2].anim;
          s->variant = gUnknown_080D6234[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3841,7 +4066,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[3].y);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -409,7 +417,7 @@ void sub_8087590(MainMenu *menu)
+@@ -409,7 +635,7 @@ void sub_8087590(MainMenu *menu)
          s->anim = gUnknown_080D6354[i + menu->language * 2].anim;
          s->variant = gUnknown_080D6354[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3850,7 +4075,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk4C);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -439,7 +447,7 @@ void sub_80877F4(MainMenu *menu)
+@@ -439,7 +665,7 @@ void sub_80877F4(MainMenu *menu)
          s->anim = gUnknown_080D63B4[i + menu->language * 2].anim;
          s->variant = gUnknown_080D63B4[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3859,7 +4084,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[0].y);
          s->oamFlags = 0;
          s->animCursor = 0;
-@@ -461,7 +469,7 @@ void sub_80877F4(MainMenu *menu)
+@@ -461,7 +687,7 @@ void sub_80877F4(MainMenu *menu)
          s->anim = gUnknown_080D6414[i + menu->language * 2].anim;
          s->variant = gUnknown_080D6414[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3868,7 +4093,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[1].y);
          s->oamFlags = 0x40;
          s->animCursor = 0;
-@@ -485,7 +493,7 @@ void sub_80877F4(MainMenu *menu)
+@@ -485,7 +711,7 @@ void sub_80877F4(MainMenu *menu)
              s->variant = gUnknown_080D64D4[i + menu->language * 2].variant;
          }
          s->prevVariant = -1;
@@ -3877,7 +4102,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk18[2].y);
          s->oamFlags = 0x80;
          s->animCursor = 0;
-@@ -507,7 +515,7 @@ void sub_80877F4(MainMenu *menu)
+@@ -507,7 +733,7 @@ void sub_80877F4(MainMenu *menu)
          s->anim = gUnknown_080D6534[i + menu->language * 2].anim;
          s->variant = gUnknown_080D6534[i + menu->language * 2].variant;
          s->prevVariant = -1;
@@ -3886,7 +4111,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk18[3].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -586,6 +594,20 @@ void sub_8087A48(MainMenu *menu)
+@@ -586,6 +812,20 @@ void sub_8087A48(MainMenu *menu)
      bg2->paletteOffset = 0;
      bg2->flags = 6;
      DrawBackground(bg2);
@@ -3907,7 +4132,20 @@ index 5a6d598..819d44b 100644
  }
  
  #if 01
-@@ -981,7 +1003,7 @@ void Task_3F0_8088440(void)
+@@ -906,6 +1146,12 @@ void Task_3F0_808819C(void)
+         goto block_20;
+     }
+ block_20:
++#if PLATFORM_3DS
++    if ((1 & gPressedKeys) && (menu->highlitButton == 1)) {
++        Port_MenuNotWorking(); // (BATTLE)
++        gPressedKeys &= ~A_BUTTON;
++    }
++#endif
+     if (1 & gPressedKeys) {
+         m4aSongNumStart(SE_SELECT);
+         menu->unk6E = 1;
+@@ -981,7 +1227,7 @@ void Task_3F0_8088440(void)
          s->anim = gUnknown_080D6594[var_r5 + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6594[var_r5 + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3916,7 +4154,7 @@ index 5a6d598..819d44b 100644
          s->y = I(menu->unk38[0].y);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -999,7 +1021,7 @@ void Task_3F0_8088440(void)
+@@ -999,7 +1245,7 @@ void Task_3F0_8088440(void)
          s->anim = gUnknown_080D65F4[var_r5 + (menu->language * 2)].anim;
          s->variant = gUnknown_080D65F4[var_r5 + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3925,7 +4163,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[1].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1061,7 +1083,7 @@ void Task_3F0_80885CC(void)
+@@ -1061,7 +1307,7 @@ void Task_3F0_80885CC(void)
          s->anim = gUnknown_080D6654[var_r6 + (temp_r0 * 2)].anim;
          s->variant = gUnknown_080D6654[var_r6 + (temp_r0 * 2)].variant;
          s->prevVariant = -1;
@@ -3934,7 +4172,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[0].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1083,7 +1105,7 @@ void Task_3F0_80885CC(void)
+@@ -1083,7 +1329,7 @@ void Task_3F0_80885CC(void)
          s->anim = gUnknown_080D6674[var_r6 + (temp_r0 * 2)].anim;
          s->variant = gUnknown_080D6674[var_r6 + (temp_r0 * 2)].variant;
          s->prevVariant = -1;
@@ -3943,7 +4181,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[1].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1137,7 +1159,7 @@ void Task_3F0_8088770(void)
+@@ -1137,7 +1383,7 @@ void Task_3F0_8088770(void)
          s->anim = gUnknown_080D6294[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6294[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3952,7 +4190,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[0].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1155,7 +1177,7 @@ void Task_3F0_8088770(void)
+@@ -1155,7 +1401,7 @@ void Task_3F0_8088770(void)
          s->anim = gUnknown_080D62F4[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D62F4[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3961,7 +4199,20 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[1].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1327,7 +1349,7 @@ void Task_3F0_8088BD0(void)
+@@ -1265,6 +1511,12 @@ void Task_3F0_80889CC(void)
+         }
+ 
+         sub_80890F8(menu);
++#if PLATFORM_3DS
++        if ((1 & gPressedKeys) && (menu->highlitButton == 0) && (menu->unkC == 1)) {
++            Port_MenuNotWorking(); // (MAIN GAME -> MULTI PLAYER)
++            return;
++        }
++#endif
+         if (1 & gPressedKeys) {
+             if (menu->highlitButton == 2) {
+                 if (!(2 & LOADED_SAVE->unlockFlags) && (menu->unkC == 1)) {
+@@ -1327,7 +1579,7 @@ void Task_3F0_8088BD0(void)
          s->anim = gUnknown_080D6114[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6114[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3970,7 +4221,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk18[0].y >> 8);
          s->oamFlags = 0;
          s->animCursor = 0;
-@@ -1345,7 +1367,7 @@ void Task_3F0_8088BD0(void)
+@@ -1345,7 +1597,7 @@ void Task_3F0_8088BD0(void)
          s->anim = gUnknown_080D6174[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6174[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3979,7 +4230,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk18[1].y >> 8);
          s->oamFlags = 0x40;
          s->animCursor = 0;
-@@ -1363,7 +1385,7 @@ void Task_3F0_8088BD0(void)
+@@ -1363,7 +1615,7 @@ void Task_3F0_8088BD0(void)
          s->anim = gUnknown_080D61D4[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D61D4[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3988,7 +4239,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk18[2].y >> 8);
          s->oamFlags = 0x80;
          s->animCursor = 0;
-@@ -1381,7 +1403,7 @@ void Task_3F0_8088BD0(void)
+@@ -1381,7 +1633,7 @@ void Task_3F0_8088BD0(void)
          s->anim = gUnknown_080D6234[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6234[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -3997,7 +4248,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk18[3].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1399,7 +1421,7 @@ void Task_3F0_8088BD0(void)
+@@ -1399,7 +1651,7 @@ void Task_3F0_8088BD0(void)
          s->anim = gUnknown_080D6354[i + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6354[i + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -4006,7 +4257,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk4C >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1443,7 +1465,7 @@ void Task_3F0_8088E74(void)
+@@ -1443,7 +1695,7 @@ void Task_3F0_8088E74(void)
          s->anim = gUnknown_080D6294[var_r6 + (menu->language * 2)].anim;
          s->variant = gUnknown_080D6294[var_r6 + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -4015,7 +4266,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[0].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1461,7 +1483,7 @@ void Task_3F0_8088E74(void)
+@@ -1461,7 +1713,7 @@ void Task_3F0_8088E74(void)
          s->anim = gUnknown_080D62F4[var_r6 + (menu->language * 2)].anim;
          s->variant = gUnknown_080D62F4[var_r6 + (menu->language * 2)].variant;
          s->prevVariant = -1;
@@ -4024,7 +4275,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[1].y >> 8);
          s->oamFlags = 0xC0;
          s->animCursor = 0;
-@@ -1670,7 +1692,7 @@ void sub_8089308(MainMenu *menu)
+@@ -1670,7 +1922,7 @@ void sub_8089308(MainMenu *menu)
          } else {
              temp_r4->palId = 0;
          }
@@ -4033,7 +4284,7 @@ index 5a6d598..819d44b 100644
          temp_r4->y = (s16)((s32)menu->unk18[0].y >> 8);
          if (menu->highlitButton == 0) {
              temp_r4->frameFlags |= 0x61;
-@@ -1707,7 +1729,7 @@ void sub_8089398(MainMenu *menu)
+@@ -1707,7 +1959,7 @@ void sub_8089398(MainMenu *menu)
          } else {
              temp_r4->palId = 0;
          }
@@ -4042,7 +4293,7 @@ index 5a6d598..819d44b 100644
          temp_r4->y = (s16)((s32)menu->unk18[1].y >> 8);
          if (menu->highlitButton == 1) {
              temp_r4->frameFlags |= 0x61;
-@@ -1743,7 +1765,7 @@ void sub_8089428(MainMenu *menu)
+@@ -1743,7 +1995,7 @@ void sub_8089428(MainMenu *menu)
          } else {
              temp_r4->palId = 0;
          }
@@ -4051,7 +4302,7 @@ index 5a6d598..819d44b 100644
          temp_r4->y = (s16)((s32)menu->unk18[2].y >> 8);
          if (menu->highlitButton == 2) {
              temp_r4->frameFlags |= 0x61;
-@@ -1781,7 +1803,7 @@ void sub_80894BC(MainMenu *menu)
+@@ -1781,7 +2033,7 @@ void sub_80894BC(MainMenu *menu)
          } else {
              temp_r4->palId = 0;
          }
@@ -4060,7 +4311,7 @@ index 5a6d598..819d44b 100644
          temp_r4->y = (s16)((s32)menu->unk18[3].y >> 8);
          if (menu->highlitButton == 3) {
              temp_r4->frameFlags |= 0x61;
-@@ -1817,7 +1839,7 @@ void sub_8089550(MainMenu *menu)
+@@ -1817,7 +2069,7 @@ void sub_8089550(MainMenu *menu)
          } else {
              s->palId = 0;
          }
@@ -4069,7 +4320,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[0].y >> 8);
          if (menu->unkC == 0) {
              s->frameFlags |= 0x61;
-@@ -1855,7 +1877,7 @@ void sub_80895E0(MainMenu *menu)
+@@ -1855,7 +2107,7 @@ void sub_80895E0(MainMenu *menu)
          } else {
              s->palId = 0;
          }
@@ -4078,7 +4329,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk38[1].y >> 8);
          if (menu->unkC == 1) {
              s->frameFlags |= 0x61;
-@@ -1892,7 +1914,7 @@ void sub_8089670(MainMenu *menu)
+@@ -1892,7 +2144,7 @@ void sub_8089670(MainMenu *menu)
          } else {
              s->palId = 0;
          }
@@ -4087,7 +4338,7 @@ index 5a6d598..819d44b 100644
          s->y = (s16)((s32)menu->unk4C >> 8);
          if ((s32)menu->highlitButton > 9) {
              s->frameFlags |= 0x61;
-@@ -1980,7 +2002,7 @@ void Task_3F0_80897BC(void)
+@@ -1980,7 +2232,7 @@ void Task_3F0_80897BC(void)
          temp_r1->anim = gUnknown_080D6594[var_r6 + (menu->language * 2)].anim;
          temp_r1->variant = gUnknown_080D6594[var_r6 + (menu->language * 2)].variant;
          temp_r1->prevVariant = -1;
@@ -4096,7 +4347,7 @@ index 5a6d598..819d44b 100644
          temp_r1->y = (s16)((s32)menu->unk38[0].y >> 8);
          temp_r1->oamFlags = 0xC0;
          temp_r1->animCursor = 0;
-@@ -1998,7 +2020,7 @@ void Task_3F0_80897BC(void)
+@@ -1998,7 +2250,7 @@ void Task_3F0_80897BC(void)
          temp_r1->anim = gUnknown_080D65F4[var_r6 + (menu->language * 2)].anim;
          temp_r1->variant = gUnknown_080D65F4[var_r6 + (menu->language * 2)].variant;
          temp_r1->prevVariant = -1;
@@ -4105,7 +4356,7 @@ index 5a6d598..819d44b 100644
          temp_r1->y = (s16)((s32)menu->unk38[1].y >> 8);
          temp_r1->oamFlags = 0xC0;
          temp_r1->animCursor = 0;
-@@ -2056,7 +2078,7 @@ void Task_3F0_8089970(void)
+@@ -2056,7 +2308,7 @@ void Task_3F0_8089970(void)
          temp_r2_2->anim = gUnknown_080D6654[var_r7 + (temp_r4 * 2)].anim;
          temp_r2_2->variant = gUnknown_080D6654[var_r7 + (temp_r4 * 2)].variant;
          temp_r2_2->prevVariant = -1;
@@ -4114,7 +4365,7 @@ index 5a6d598..819d44b 100644
          temp_r2_2->y = (s16)((s32)menu->unk38[0].y >> 8);
          temp_r2_2->oamFlags = 0xC0;
          temp_r2_2->animCursor = 0;
-@@ -2078,7 +2100,7 @@ void Task_3F0_8089970(void)
+@@ -2078,7 +2330,7 @@ void Task_3F0_8089970(void)
          temp_r2_2->anim = gUnknown_080D6674[var_r7 + (temp_r4 * 2)].anim;
          temp_r2_2->variant = gUnknown_080D6674[var_r7 + (temp_r4 * 2)].variant;
          temp_r2_2->prevVariant = -1;
