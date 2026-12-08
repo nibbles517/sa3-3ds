@@ -68,6 +68,17 @@ void HostDebug_StartNewGameOpening(void) // (from a menu: not in a stage)
     CreateNewGamesaveOpening();
 }
 
+// The game's intro, as after a Game Over (game_over.c: LaunchGameIntro)
+extern void LaunchGameIntro(void);
+void HostDebug_StartIntro(void)
+{
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    LaunchGameIntro();
+}
+
 // What a boss act's goal ring does (goal_ring_impl.c): the boss clear scene
 extern void sub_8053128(s16 character1, s16 character2);
 void HostDebug_StartBossClear(void)
