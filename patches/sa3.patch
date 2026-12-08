@@ -954,7 +954,7 @@ index 8e7aa2c..2226688 100644
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/code_0_0.c b/src/code_0_0.c
-index 5502706..0c6326e 100644
+index 5502706..e41abbd 100644
 --- a/src/code_0_0.c
 +++ b/src/code_0_0.c
 @@ -836,6 +836,17 @@ void sub_8001D58(VoidFn voidFn, u16 color)
@@ -975,6 +975,22 @@ index 5502706..0c6326e 100644
  
      t = TaskCreate(Task_8000918, sizeof(SaveManager), 0x1000, 0, NULL);
      mgr = TASK_DATA(t);
+@@ -946,6 +957,15 @@ void Task_8001FB0(void)
+ 
+     TaskDestroy(gCurTask);
+ 
++#if PLATFORM_3DS
++    {
++        // sa3-3ds: the next scene starts in the GBA's view (framed), as
++        // after TasksDestroyAll, until it chooses its own (a stage's): the
++        // wide plain colour before it (sub_8001D58) isn't its
++        extern void Port_ResetView(void);
++        Port_ResetView();
++    }
++#endif
+     func();
+ }
+ 
 diff --git a/src/core.c b/src/core.c
 index 32caf61..0978431 100644
 --- a/src/core.c
@@ -2261,10 +2277,10 @@ index 157ba26..9d6829d 100644
      Sprite *temp_r6 = (Sprite *)&strc9C->sprC;
      Sprite *var_r5;
 diff --git a/src/game/sa3/cutscenes/opening.c b/src/game/sa3/cutscenes/opening.c
-index 16ef24f..092cd80 100644
+index 16ef24f..75cd60d 100644
 --- a/src/game/sa3/cutscenes/opening.c
 +++ b/src/game/sa3/cutscenes/opening.c
-@@ -193,6 +193,37 @@ extern ColorRaw Palette_unknown_424[16 * 16];
+@@ -193,6 +193,52 @@ extern ColorRaw Palette_unknown_424[16 * 16];
  extern const TileInfo2 sTileInfoOpeningEggman[5]; // TODO: 4 for Eggman's Hand + Button, 1 for Eggman's Nametag
  extern const TileInfo2 sTileInfoOpeningCharacterNameTags[NUM_CHARACTERS];
  
@@ -2297,12 +2313,27 @@ index 16ef24f..092cd80 100644
 +    gBgScrollRegs[bg][0] = scrollX - gPortSceneOffsetX;
 +    gBgScrollRegs[bg][1] = scrollY - gPortSceneOffsetY;
 +}
++
++// (the framed view: every layer and the sprites only in the GBA's frame,
++// black past it however bright the screen turns: the emerald's and Sonic
++// and Tails' pictures; set every frame, as drawing a layer chooses again)
++static void Port_IntroFramedClip(void)
++{
++    s32 b;
++    for (b = 0; b < 4; b++) {
++        PORT_FRAMED_BG(b, PORT_FRAME_CLIP);
++    }
++    PORT_FRAMED_OBJ(PORT_FRAME_CLIP);
++}
++#define PORT_INTRO_FRAMED_CLIP() Port_IntroFramedClip()
++#else
++#define PORT_INTRO_FRAMED_CLIP()
 +#endif
 +
  void CreateGameIntroState(s16 state)
  {
      Opening170 *strc170 = TASK_DATA(TaskCreate(Task_170_GameIntroInit, sizeof(Opening170), 0x1000U, 0U, TaskDestructor_GameIntro));
-@@ -383,6 +414,42 @@ void sub_80A23A4(void)
+@@ -383,6 +429,55 @@ void sub_80A23A4(void)
      strc170->unk148 += strc170->unk144;
      strc170->unk14A += strc170->unk146;
  
@@ -2335,8 +2366,21 @@ index 16ef24f..092cd80 100644
 +            Port_IntroWideMap(0, 31, 48, 20, 0, 0);
 +        }
 +        if ((strc170->unk128 == 3) || (strc170->unk128 == 5)) {
-+            // (the light's picture fills its whole map, which repeats)
-+            gBgScrollRegs[1][0] = 16 - gPortSceneOffsetX;
++            // (the light (a quarter of a circle, its middle at the map's
++            // right edge, at the horizon) once, from the wide screen's
++            // right edge as from the GBA's, its left edge carried on to the
++            // screen's left; below the horizon its top rows, as on the GBA)
++            const u16 *src = (const u16 *)BG_SCREEN_ADDR(23);
++            u16 *dst = (u16 *)BG_SCREEN_ADDR(52);
++            s32 r, c;
++
++            for (r = 0; r < 64; r++) {
++                for (c = 0; c < 64; c++) {
++                    dst[r * 64 + c] = src[(r & 31) * 32 + ((c < 32) ? c : 0)];
++                }
++            }
++            gBgCntRegs[1] = (gBgCntRegs[1] & 0x00FF) | (52 << 8);
++            gBgScrollRegs[1][0] = (256 - DISPLAY_WIDTH) & 511;
 +            gBgScrollRegs[1][1] = 116 - gPortSceneOffsetY;
 +        }
 +    }
@@ -2345,7 +2389,7 @@ index 16ef24f..092cd80 100644
      for (scanline = 0; scanline < DISPLAY_HEIGHT; scanline++, bgAffine++) {
          temp_r1 = ABS(scanline - strc170->unk136);
          var_r3 = (strc170->ewramData130[temp_r1] * temp_r1 * 2) + (strc170->unk13A * 0x10);
-@@ -432,13 +499,16 @@ void Task_170_GameIntroInit(void)
+@@ -432,13 +527,16 @@ void Task_170_GameIntroInit(void)
      affineSrc.bg2pd = 0x100;
  #endif
  
@@ -2364,7 +2408,7 @@ index 16ef24f..092cd80 100644
          CpuCopy16(&affineSrc, affineRegs, sizeof(*affineRegs));
      }
      strc170->ewramData130 = EwramMalloc(256 * sizeof(*strc170->ewramData130));
-@@ -745,6 +815,9 @@ void Task_170_80A2C60(void)
+@@ -745,6 +843,9 @@ void Task_170_80A2C60(void)
          gBldRegs.bldCnt = 0xFF;
          gBldRegs.bldAlpha = 0;
          gBldRegs.bldY = 0x10;
@@ -2374,7 +2418,24 @@ index 16ef24f..092cd80 100644
          {
              switch (strc170->unk128) {
                  case 0:
-@@ -1309,7 +1382,7 @@ void CreateOpeningStrc94_A(u8 param0)
+@@ -875,6 +976,16 @@ void sub_80A2F0C(OpeningA0 *strcA0)
+         bg1->flags = 4 | BACKGROUND_FLAGS_BG_ID(1);
+         sp0 = &gDispCnt;
+         DrawBackground(bg1);
++#if PLATFORM_3DS
++        // (sa3-3ds: the framed view: the emerald's picture, which isn't one
++        // to repeat, only in the GBA's frame: black past it, also as it
++        // turns white; nothing of Eggman's scene carried on either)
++        s32 b;
++        for (b = 0; b < 4; b++) {
++            PORT_FRAMED_BG(b, PORT_FRAME_CLIP);
++        }
++        PORT_FRAMED_OBJ(PORT_FRAME_CLIP);
++#endif
+     }
+ 
+     gDispCnt |= 0x400;
+@@ -1309,7 +1420,7 @@ void CreateOpeningStrc94_A(u8 param0)
      s32 sp4;
  
      gDispCnt = 0x1040;
@@ -2383,7 +2444,71 @@ index 16ef24f..092cd80 100644
      strc94_A->unk0 = param0;
      strc94_A->unk10 = 0x3000;
      strc94_A->unk8 = 0x4000;
-@@ -1683,6 +1756,11 @@ void sub_80A3FDC(Opening94_B *strc94_B)
+@@ -1373,11 +1484,13 @@ void Task_94_A_80A39FC(void)
+     gBldRegs.bldAlpha = 0x1F;
+     gBldRegs.bldY = 0x10;
+     gCurTask->main = Task_94_A_80A3A7C;
++    PORT_INTRO_FRAMED_CLIP();
+ }
+ 
+ void Task_94_A_80A3A7C(void)
+ {
+     Opening94_A *strc94_A = TASK_DATA(gCurTask);
++    PORT_INTRO_FRAMED_CLIP();
+ 
+     gWinRegs[WINREG_WIN0V] = (I(strc94_A->unk10) * WIN_RANGE(1, 1)) + I(strc94_A->unk8);
+ 
+@@ -1406,6 +1519,9 @@ void Task_94_A_80A3A7C(void)
+             bg2->paletteOffset = 0;
+             bg2->flags = 6;
+             DrawBackground(bg2);
++#if PLATFORM_3DS
++            PORT_FRAMED_BG(2, PORT_FRAME_CLIP); // (sa3-3ds: as the emerald's)
++#endif
+         }
+     }
+     if ((u32)strc94_A->unk2 > 0xAU) {
+@@ -1421,6 +1537,7 @@ void Task_94_A_80A3A7C(void)
+ void Task_94_A_80A3B64(void)
+ {
+     Opening94_A *strc94_A = TASK_DATA(gCurTask);
++    PORT_INTRO_FRAMED_CLIP();
+ 
+     gWinRegs[WINREG_WIN0V] = (I(strc94_A->unk10) * WIN_RANGE(1, 1)) + I(strc94_A->unk8);
+ 
+@@ -1494,6 +1611,17 @@ void sub_80A3CC8(Opening54 *strc54)
+         bg0->paletteOffset = 0;
+         bg0->flags = 4;
+         DrawBackground(bg0);
++#if PLATFORM_3DS
++        {
++            // (sa3-3ds: the framed view: Sonic and Tails in the light only in
++            // the GBA's frame: the sides stay black as it turns white)
++            s32 b;
++            for (b = 0; b < 4; b++) {
++                PORT_FRAMED_BG(b, PORT_FRAME_CLIP);
++            }
++            PORT_FRAMED_OBJ(PORT_FRAME_CLIP);
++        }
++#endif
+     }
+ }
+ 
+@@ -1512,11 +1640,13 @@ void Task_54_80A3D3C(void)
+     strc54->unk6 = 1;
+     gWinRegs[WINREG_WIN0V] = (((s32)strc54->unk10 >> 8) * WIN_RANGE(1, 1)) + ((s32)strc54->unk8 >> 8);
+     gCurTask->main = Task_54_80A3DAC;
++    PORT_INTRO_FRAMED_CLIP();
+ }
+ 
+ void Task_54_80A3DAC(void)
+ {
+     Opening54 *strc54 = TASK_DATA(gCurTask);
++    PORT_INTRO_FRAMED_CLIP();
+ 
+     gWinRegs[WINREG_WIN0V] = (((s32)strc54->unk10 >> 8) * WIN_RANGE(1, 1)) + ((s32)strc54->unk8 >> 8);
+     if (gBldRegs.bldY <= 0xEU) {
+@@ -1683,6 +1813,11 @@ void sub_80A3FDC(Opening94_B *strc94_B)
          bg0->paletteOffset = 0;
          bg0->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(0);
          DrawBackground(&strc94_B->bg54);
@@ -2395,7 +2520,7 @@ index 16ef24f..092cd80 100644
      }
  }
  
-@@ -1849,6 +1927,9 @@ void Task_94_B_80A4384(void)
+@@ -1849,6 +1984,9 @@ void Task_94_B_80A4384(void)
  #endif
  
      if (strc94_B->unk4 > 2U) {
