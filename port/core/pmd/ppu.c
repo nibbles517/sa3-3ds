@@ -53,6 +53,7 @@ uint8_t gPortFramedBg[5];
 uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is this, the sprites while BG0CNT is: port_view.h)
 int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
+unsigned char gPortFramedBg2LinesOn; // (view.c: the Special Stage's floor lines, gPortFramedBg2Lines)
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
 static int sViewW = 256, sViewH = 192, sViewOx = 8;
@@ -227,6 +228,17 @@ static void AffineReloadIfWritten(int i)
     uint32_t x = R32(0x28 + i * 0x10), y = R32(0x2C + i * 0x10);
     if (x != sAffLatchX[i]) { sAffLatchX[i] = x; sAffX[i] = Sext28(x); }
     if (y != sAffLatchY[i]) { sAffLatchY[i] = y; sAffY[i] = Sext28(y); }
+}
+
+// sa3-3ds: the framed view's lines past the GBA screen's (ppu_frame.c,
+// gPortFramedBg2Lines): an affine background's registers just set for one
+// line, its reference point that line's own
+void Ppu_ReloadAffine(int i)
+{
+    sAffLatchX[i] = R32(0x28 + i * 0x10);
+    sAffLatchY[i] = R32(0x2C + i * 0x10);
+    sAffX[i] = Sext28(sAffLatchX[i]);
+    sAffY[i] = Sext28(sAffLatchY[i]);
 }
 
 static void AffineAdvance(int i)
@@ -1590,6 +1602,17 @@ static void FramedAffineClip(int b, int line)
             int l = sOx, r = sOx + GBA_W;
             for (int x = 0; x < l; x++) out[x] = out[l + (l - 1 - x)];
             for (int x = r; x < sW; x++) out[x] = out[r - 1 - (x - r)];
+        } else if (b == 2 && gPortFramedBg2LinesOn) {
+            // (sa3-3ds: the Special Stage's floor: its picture's see-through
+            // edges, reached near the horizon only past the GBA screen's
+            // sides, filled with its nearest pixel on the line)
+            int l = 0, r = sW - 1;
+            while (l < sW && out[l] == TRANSPARENT) l++;
+            while (r > l && out[r] == TRANSPARENT) r--;
+            if (l < sW) {
+                for (int x = 0; x < l; x++) out[x] = out[l];
+                for (int x = r + 1; x < sW; x++) out[x] = out[r];
+            }
         }
         return;
     }

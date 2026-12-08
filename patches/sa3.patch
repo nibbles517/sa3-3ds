@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..e33cab7 100644
+index 25cbe5b..0f56b05 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,73 @@
+@@ -44,6 +44,76 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -179,6 +179,9 @@ index 25cbe5b..e33cab7 100644
 +#define PORT_SPR_MARGIN_X gPortSprMarginX
 +extern int gPortBlackFrames;
 +extern unsigned char gPortFramedFill; // (view.c)
++struct PortAffineLine { short p[4]; int x, y; }; // (pa, pb, pc, pd; the reference point)
++extern struct PortAffineLine gPortFramedBg2Lines[]; // (view.c: by the wide screen's line)
++extern unsigned char gPortFramedBg2LinesOn;
 +// ... how its backgrounds (0-3) and sprites (4) show past the GBA screen's
 +// edges there (port/core/pmd/port_view.h): set by a screen as it starts
 +extern unsigned char gPortFramedBg[5];
@@ -231,7 +234,7 @@ index 25cbe5b..e33cab7 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +122,7 @@
+@@ -55,7 +125,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -240,7 +243,7 @@ index 25cbe5b..e33cab7 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +200,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +203,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -256,7 +259,7 @@ index 25cbe5b..e33cab7 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +220,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +223,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -313,6 +316,26 @@ index f204c8a..2af4687 100644
  } TileInfo3;
  
  extern const u8 gOamShapesSizes[12][2];
+diff --git a/include/task.h b/include/task.h
+index 96c17b6..572a67c 100644
+--- a/include/task.h
++++ b/include/task.h
+@@ -98,7 +98,15 @@ struct IwramNode {
+ #define TASK_DATA(taskp)   (void *)TASK_PTR((taskp)->data)
+ #define TASK_PARENT(taskp) (struct Task *)TASK_PTR((taskp)->parent)
+ #define TASK_NEXT(taskp)   (struct Task *)TASK_PTR((taskp)->next)
++#if PLATFORM_3DS
++// sa3-3ds: the frame drawn next shows the scene before kept (view.c,
++// Port_HoldFrame), not the next one's VRAM half loaded with the old one's
++// registers (latched at vblank): a moment of garbled tiles at each cut
++void Port_HoldFrame(void);
++#define TasksDestroyAll() (TasksDestroyInPriorityRange(0, 0xFFFF), Port_HoldFrame())
++#else
+ #define TasksDestroyAll()  TasksDestroyInPriorityRange(0, 0xFFFF)
++#endif
+ 
+ #define TASK_HEAP_SIZE ((0x881) * sizeof(uintptr_t))
+ 
 diff --git a/src/background.c b/src/background.c
 index 8e7aa2c..2226688 100644
 --- a/src/background.c
@@ -2234,7 +2257,7 @@ index 3a02712..331df0b 100644
  
  bool32 CharSelect_DestroyTransition_StorySingleplayer(CharacterSelect *cs)
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..1e86b17 100644
+index 77c1491..5892219 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -726,6 +726,15 @@ u8 *sub_80A45B4(u8 *param0, u8 *vram)
@@ -2326,16 +2349,16 @@ index 77c1491..1e86b17 100644
      }
 +#if PLATFORM_3DS
 +    // (sa3-3ds: the framed view: the sky as the Altar Emerald stage shows it,
-+    // its map's top at the wide screen's top: 32 lines lower in the GBA's
-+    // screen, the 80 lines above it the map's rows above that)
-+    gBgScrollRegs[0][1] = DISPLAY_HEIGHT_MAX - 160;
++    // its map's top at the wide screen's top, the lines above the GBA's
++    // screen the map's rows above it)
++    gBgScrollRegs[0][1] = (DISPLAY_HEIGHT_MAX - 160) / 2;
 +    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_WRAP));
 +    // (the scene at the screen's bottom, as the Altar Emerald fight has it,
 +    // its sprites shown past the GBA screen's sides: the ground's blocks
 +    // carried on there, sub_80A72F4; the rest are still left out wholly
 +    // past them, as DisplaySprite has it)
 +    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
-+    gPortFramedOy = DISPLAY_HEIGHT_MAX - 160;
++    gPortFramedOy = -1; // (in the middle of the screen)
 +#endif
  }
  
@@ -4516,7 +4539,7 @@ index 86fd92c..9e2f798 100644
  
  u32 sub_808BFA0(OptionsMenu *options)
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
-index be31742..8172abd 100644
+index be31742..eca8aa0 100644
 --- a/src/game/sa3/special_stage.c
 +++ b/src/game/sa3/special_stage.c
 @@ -1,3 +1,4 @@
@@ -4524,16 +4547,17 @@ index be31742..8172abd 100644
  #include "global.h"
  #include "core.h"
  #include "trig.h"
-@@ -324,6 +325,18 @@ void sub_80B1D30(void)
+@@ -324,6 +325,19 @@ void sub_80B1D30(void)
      gDispCnt = 0x1C42;
      gBgCntRegs[2] = 0xD086;
      gBgCntRegs[3] = 0x1C80;
 +#if PLATFORM_3DS
-+    // sa3-3ds: the framed view: the GBA picture at the screen's top, the
-+    // floor carried on to the sides and below as the hardware draws it, the
-+    // sky (the floor's lines above the horizon: Task_80B3080) mirrored at
-+    // the sides; the plane (BG3) as the hardware draws it
-+    gPortFramedOy = 0;
++    // sa3-3ds: the framed view: the GBA picture in the middle, the floor
++    // carried on to the sides as the hardware draws it and above and below
++    // in perspective (Port_SpStgLines), the sky (the floor's lines above the
++    // horizon: Task_80B3080) mirrored at the sides; the plane (BG3) as the
++    // hardware draws it
++    gPortFramedOy = -1;
 +    if (gPortFramedView) {
 +        gBgCntRegs[2] |= BGCNT_WRAP; // (the lines below the GBA's reach past the floor's map: it repeats)
 +    }
@@ -4543,7 +4567,86 @@ index be31742..8172abd 100644
      gBldRegs.bldCnt = 0xAF;
      gBldRegs.bldY = 0x10;
      gBgScrollRegs[2][0] = 0;
-@@ -1157,6 +1170,9 @@ void Task_80B3080(void)
+@@ -1104,6 +1118,78 @@ void sub_80B2EFC(Arg2Task0 *strc)
+     sub_80B33CC(strc);
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the framed view, the GBA picture in the middle: the floor and sky
++// carried on above and below it (the wide screen's lines past the GBA's),
++// each line's BG2 registers worked out as Task_80B3080 does the GBA's
++// (sky: a plain copy of the picture's rows; floor: its perspective), for
++// GBA lines -oy to -1 and 160 on (gPortFramedBg2Lines)
++// The floor's picture in the map is 256 wide repeated across only part of
++// it (the rest is see-through): a floor line moved a whole number of those
++// 256 (it looks the same) so the wide screen's line (from GBA x -80 to 320)
++// samples the middle of that part, not past its edges (black near the
++// horizon, where a line covers most of the map)
++static s32 Port_SpStgRecenter(s32 x, s32 pa)
++{
++    s32 center = (x + pa * 120) >> 8;
++    s32 k = (center - 384 + 128 + 1024) / 256 - 4;
++    return x - ((k * 256) << 8);
++}
++
++static void Port_SpStgLine(Arg2Task0 *strc, SpStgContext *ctx, s32 skyLines, s32 line, struct PortAffineLine *out)
++{
++    if (line < skyLines) {
++        out->p[0] = 0x100;
++        out->p[1] = 0;
++        out->p[2] = 0;
++        out->p[3] = 0x100;
++        out->x = 0;
++        s32 row = 90 - skyLines + line;
++        out->y = ((row < 0) ? (-row - 1) : row) << 8; // (above the sky's picture: it mirrored)
++    } else {
++        s32 sinv = SIN(ctx->unk8BC) * 4, cosv = COS(ctx->unk8BC) * 4;
++        s32 k = (s16)(u16)ctx->unk8DC;
++        s32 idx = 60 + (line - skyLines);
++        s32 t2, t13, t22, t14, t32, t5, vx, vy;
++
++        if (idx > 255) {
++            idx = 255;
++        }
++        t2 = strc->unkC[idx] * k;
++        t13 = t2 >> 8;
++        t5 = (-ctx->unk8D8 * t13) >> 0x10;
++        t32 = (((line - ctx->unk8DA) * t13) * 2) >> 0x10;
++        t22 = t2 >> 0x10;
++        t14 = (t22 * cosv) >> 0x10;
++        out->p[0] = (s16)t14;
++        out->p[1] = (s16)((sinv * t22) >> 0x10);
++        out->p[2] = (s16)((t22 * -sinv) >> 0x10);
++        out->p[3] = (s16)t14;
++        vx = sinv * t32 + t5 * cosv + ctx->unk8B0;
++        vy = t5 * -sinv + t32 * cosv + strc->unk10;
++        out->x = Port_SpStgRecenter(vx >> 8, out->p[0]);
++        out->y = (((u32)vy << 8) >> 16) | 0x20000;
++    }
++}
++
++static void Port_SpStgLines(Arg2Task0 *strc, SpStgContext *ctx, s32 skyLines)
++{
++    s32 oy = (DISPLAY_HEIGHT_MAX - 160) / 2, s;
++
++    gPortFramedBg2LinesOn = gPortFramedView;
++    if (!gPortFramedView) {
++        return;
++    }
++
++    for (s = 0; s < oy; s++) {
++        Port_SpStgLine(strc, ctx, skyLines, s - oy, &gPortFramedBg2Lines[s]);
++    }
++    for (s = oy + 160; s < DISPLAY_HEIGHT_MAX; s++) {
++        Port_SpStgLine(strc, ctx, skyLines, s - oy, &gPortFramedBg2Lines[s]);
++    }
++}
++#endif
++
+ void Task_80B3080(void)
+ {
+     s32 sp10;
+@@ -1157,6 +1243,9 @@ void Task_80B3080(void)
          pBgAffine->bg2pd = 0x100;
          temp_r0_4 = ((s32)(120 - var_r6) >> 2) + 60;
          gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
@@ -4553,7 +4656,7 @@ index be31742..8172abd 100644
  
          var_r4 = 90 - temp_r0_4;
          var_r6 = 0;
-@@ -1199,6 +1215,7 @@ void Task_80B3080(void)
+@@ -1199,6 +1288,7 @@ void Task_80B3080(void)
              /* bg2pb */ *ioDataS16++ = (s16)((s32)(sp10 * temp_r2_2) >> 0x10);
              /* bg2pc */ *ioDataS16++ = (s16)((s32)(temp_r2_2 * temp_r3) >> 0x10);
              /* bg2pd */ *ioDataS16++ = (s16)temp_r1_4;
@@ -4561,7 +4664,27 @@ index be31742..8172abd 100644
          }
  #endif
          temp_r3_2 = (s32)(v) >> 0x10;
-@@ -3537,6 +3554,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
+@@ -1215,6 +1305,19 @@ void Task_80B3080(void)
+         var_r6++;
+         var_r4_2++;
+     }
++#if PLATFORM_3DS
++    {
++        DmaIoData *d = (DmaIoData *)gBgOffsetsHBlankPrimary;
++        s32 l;
++        for (l = temp_r0_4; l < DISPLAY_HEIGHT; l++) {
++            s32 x = (u16)d[l].bg2x_l | (d[l].bg2x_h << 16);
++            x = Port_SpStgRecenter(x, d[l].bg2pa);
++            d[l].bg2x_l = (s16)x;
++            d[l].bg2x_h = (s16)(x >> 16);
++        }
++    }
++    Port_SpStgLines(strc, ctx, temp_r0_4);
++#endif
+ }
+ 
+ void sub_80B3290(void)
+@@ -3537,6 +3640,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
      }
  }
  
@@ -4642,7 +4765,7 @@ index be31742..8172abd 100644
  // (58.02%) https://decomp.me/scratch/JZSdj
  NONMATCH("asm/non_matching/game/sa3/spstg__sub_80B67C4.inc",
           s16 sub_80B67C4(Strc_8E2EF8C_2 *arg0, Strc_8E2EF8C_3 *arg1, SpStgContext *arg2, s32 arg3))
-@@ -3624,6 +3715,7 @@ block_15:
+@@ -3624,6 +3801,7 @@ block_15:
      return 0;
  }
  END_NONMATCH
@@ -4650,6 +4773,33 @@ index be31742..8172abd 100644
  
  void sub_8E8_80B69B4(Sprite *s)
  {
+@@ -3937,8 +4115,26 @@ void sub_80B7074(void)
+         }
+         s->x = x;
+         s->y = y;
++#if PLATFORM_3DS
++        {
++            // sa3-3ds: the framed view: the emeralds spiralling in from past
++            // the GBA screen shown past it too (PORT_FRAMED_OBJ below), not
++            // popping in at its edges
++            short margin = gPortSprMarginX;
++            unsigned char outside = gPortHudOutside;
++            gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++            gPortHudOutside = 1;
++            DisplaySprite(s);
++            gPortSprMarginX = margin;
++            gPortHudOutside = outside;
++        }
++#else
+         DisplaySprite(s);
++#endif
+     }
++#if PLATFORM_3DS
++    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
++#endif
+ }
+ 
+ void Task_80B7314(void)
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
 index ebcd6e1..b768657 100644
 --- a/src/game/sa3/stage/camera.c

@@ -71,6 +71,14 @@ static inline void LineEnd(void)
 
 extern int gPortBlackFrames;
 extern unsigned char gPortFramedFill;
+void Ppu_ReloadAffine(int i); // (pmd/ppu.c)
+static void Ppu_SetAffineLine(int i, const int16_t *p4, int32_t x, int32_t y)
+{
+    memcpy(&REG_BASE[0x20 + i * 0x10], p4, 8);
+    memcpy(&REG_BASE[0x28 + i * 0x10], &x, 4);
+    memcpy(&REG_BASE[0x2C + i * 0x10], &y, 4);
+    Ppu_ReloadAffine(i);
+}
 
 void Ppu_RunFrameUndrawn(void)
 {
@@ -244,6 +252,16 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const ui
 
 void Ppu_DrawFramePmd(uint16_t *out)
 {
+    extern int gPortHoldFrames, gPortBlackFrames;
+    if (gPortHoldFrames > 0) {
+        // (the frame after a cut between scenes (TasksDestroyAll): the last
+        // one shown again, not the new one's VRAM with the old registers)
+        gPortHoldFrames--;
+        if (gPortBlackFrames <= 0) {
+            Ppu_RunFrameUndrawn();
+            return;
+        }
+    }
     uint64_t (*ticks)(void) = gPpuTicks;
     uint64_t t0 = ticks ? ticks() : 0;
     bool dump = sDumpWanted && !gPortWideView;
@@ -278,12 +296,25 @@ void Ppu_DrawFramePmd(uint16_t *out)
     int zoomNoObj = zoom && (*(u16 *)&REG_BASE[0] & 7) == 0;
     if (zoomNoObj)
         memset(sNoObj, 0, sizeof(sNoObj));
+    // (the framed view's lines past the GBA screen's: BG2's registers the
+    // game's, gPortFramedBg2Lines, line 0's put back after the lines above)
+    int bg2Lines = framed && gPortFramedBg2LinesOn;
+    struct PortAffineLine bg2Line0;
+    if (bg2Lines) {
+        memcpy(bg2Line0.p, &REG_BASE[0x20], 8);
+        memcpy(&bg2Line0.x, &REG_BASE[0x28], 4);
+        memcpy(&bg2Line0.y, &REG_BASE[0x2C], 4);
+    }
     for (int s = 0; s < oy; s++) {
+        if (bg2Lines)
+            Ppu_SetAffineLine(0, gPortFramedBg2Lines[s].p, gPortFramedBg2Lines[s].x, gPortFramedBg2Lines[s].y);
         if (bars)
             Ppu_RenderObjBarLine(s - oy, &out[s * outW], DISPLAY_HEIGHT);
         else
             Ppu_RenderLine(s - oy, &out[s * outW]);
     }
+    if (bg2Lines && oy > 0)
+        Ppu_SetAffineLine(0, bg2Line0.p, bg2Line0.x, bg2Line0.y);
     for (int line = 0; line < DISPLAY_HEIGHT; line++) {
         uint64_t a = ticks ? ticks() : 0;
         LineStart(line);
@@ -300,6 +331,8 @@ void Ppu_DrawFramePmd(uint16_t *out)
         Ppu_RenderLine(line, &out[(line + oy) * outW]);
         if (line == DISPLAY_HEIGHT - 1) {
             for (int s = DISPLAY_HEIGHT + oy; s < outH; s++) {
+                if (bg2Lines)
+                    Ppu_SetAffineLine(0, gPortFramedBg2Lines[s].p, gPortFramedBg2Lines[s].x, gPortFramedBg2Lines[s].y);
                 if (bars)
                     Ppu_RenderObjBarLine(s - oy, &out[s * outW], DISPLAY_HEIGHT);
                 else

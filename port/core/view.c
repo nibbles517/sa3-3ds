@@ -55,11 +55,18 @@ unsigned short gPortFramedZoomCnt;
 // DisplaySprite (sprite.c). 0 in every other view.
 int gPortSceneOffsetX, gPortSceneOffsetY;
 short gPortSprMarginX; // (DisplaySprite: sprites kept past the screen's sides, gba/defines.h)
+int gPortHoldFrames; // (frames not drawn: the last one shown again; ppu_frame.c)
+void Port_HoldFrame(void) { gPortHoldFrames = 3; } // (the next scene's first frames: often still setting up)
 int gPortBlackFrames; // (frames drawn wholly black: a scene's first frame, drawn before its registers are latched; ppu_frame.c)
 // The framed view: the area past the GBA screen filled with its backdrop's
 // colour, with the colour effect (a fade of a screen with nothing in it yet
 // across the whole wide screen: ppu_frame.c). Set again by each scene.
 unsigned char gPortFramedFill;
+// The framed view: BG2's affine registers for the wide screen's lines past
+// the GBA screen's (above and below it), while gPortFramedBg2LinesOn (set by
+// the game each frame: the Special Stage's floor and sky; ppu_frame.c)
+struct PortAffineLine gPortFramedBg2Lines[DISPLAY_HEIGHT_MAX];
+extern unsigned char gPortFramedBg2LinesOn; // (defined in pmd/ppu.c, which reads it)
 
 static bool8 sWideWanted = TRUE;
 
@@ -75,6 +82,7 @@ static void SetView(bool8 wide)
     gPortFramedDecor = 0;
     gPortFramedZoom = 0;
     gPortFramedFill = 0;
+    gPortFramedBg2LinesOn = 0;
     gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
     gPortSceneOffsetX = gPortSceneOffsetY = 0;
