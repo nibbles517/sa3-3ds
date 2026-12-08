@@ -69,8 +69,13 @@ static inline void LineEnd(void)
     REG_DISPSTAT &= ~INTR_FLAG_VCOUNT;
 }
 
+extern int gPortBlackFrames;
+extern unsigned char gPortFramedFill;
+
 void Ppu_RunFrameUndrawn(void)
 {
+    if (gPortBlackFrames > 0)
+        gPortBlackFrames--;
     for (int line = 0; line < DISPLAY_HEIGHT; line++) {
         LineStart(line);
         LineEnd();
@@ -300,6 +305,19 @@ void Ppu_DrawFramePmd(uint16_t *out)
                 else
                     Ppu_RenderLine(s - oy, &out[s * outW]);
             }
+            // (the framed view's fill: view.c, gPortFramedFill)
+            if (framed && gPortFramedFill) {
+                uint16_t bd = PLTT[0];
+                uint16_t fill = DecorColor(bd & 31, (bd >> 5) & 31, (bd >> 10) & 31);
+                int ox = (outW - DISPLAY_WIDTH) / 2;
+                for (int y = 0; y < outH; y++) {
+                    uint16_t *row = &out[y * outW];
+                    int inside = y >= oy && y < oy + DISPLAY_HEIGHT;
+                    for (int x = 0; x < outW; x++)
+                        if (!inside || x < ox || x >= ox + DISPLAY_WIDTH)
+                            row[x] = fill;
+                }
+            }
             if (framed && gPortFramedDecor && (*(u16 *)&REG_BASE[0] & 0x100) && *(u16 *)&REG_BASE[0x08] == gPortFramedDecorCnt)
                 DrawDecor(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
             if (zoom)
@@ -309,6 +327,10 @@ void Ppu_DrawFramePmd(uint16_t *out)
         LineEnd();
         uint64_t d = ticks ? ticks() : 0;
         sProf[PROF_LINES_OTHER] += (b - a) + (d - c); // the interrupts and DMAs
+    }
+    if (gPortBlackFrames > 0) {
+        gPortBlackFrames--;
+        memset(out, 0, (size_t)outW * outH * sizeof(*out));
     }
     if (dump)
         DumpEnd();

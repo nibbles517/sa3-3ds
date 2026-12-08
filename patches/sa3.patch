@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..cb5681c 100644
+index 25cbe5b..e33cab7 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,71 @@
+@@ -44,6 +44,73 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -177,6 +177,8 @@ index 25cbe5b..cb5681c 100644
 +// view's, shown past the GBA screen's with PORT_FRAMED_OBJ(PORT_FRAME_WRAP))
 +extern short gPortSprMarginX;
 +#define PORT_SPR_MARGIN_X gPortSprMarginX
++extern int gPortBlackFrames;
++extern unsigned char gPortFramedFill; // (view.c)
 +// ... how its backgrounds (0-3) and sprites (4) show past the GBA screen's
 +// edges there (port/core/pmd/port_view.h): set by a screen as it starts
 +extern unsigned char gPortFramedBg[5];
@@ -229,7 +231,7 @@ index 25cbe5b..cb5681c 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +120,7 @@
+@@ -55,7 +122,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -238,7 +240,7 @@ index 25cbe5b..cb5681c 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +198,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +200,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -254,7 +256,7 @@ index 25cbe5b..cb5681c 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +218,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +220,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1845,10 +1847,10 @@ index ba3910e..e3b37df 100644
          DmaFill16(3, arg0, gBgOffsetsBuffer[0], 0x280);
      } else {
 diff --git a/src/game/sa3/bosses/boss_final.c b/src/game/sa3/bosses/boss_final.c
-index 77e7c62..4c3d7a2 100644
+index 77e7c62..ca54b09 100644
 --- a/src/game/sa3/bosses/boss_final.c
 +++ b/src/game/sa3/bosses/boss_final.c
-@@ -17,6 +17,41 @@
+@@ -17,6 +17,81 @@
  #include "constants/songs.h"
  #include "constants/tilemaps.h"
  
@@ -1882,6 +1884,46 @@ index 77e7c62..4c3d7a2 100644
 +        sPrevHi = (hi >= 240) ? DISPLAY_WIDTH : hi + ox;
 +    }
 +}
++// The Hyper Egg Robo's body (BG0, a 256x512 map, the body 256 wide) in the
++// wide view: as a wide map (screen block 48, 512x512 in rows of 64) with
++// nothing right of the body, so its sides don't wrap around into the 400
++// wide screen. Copied every frame: the body's map is drawn (DrawBackground's
++// queue) after it's made.
++#define PORT_ROBO_SB 48
++static void Port_RoboWideMap(void)
++{
++    const u16 *src = (const u16 *)BG_SCREEN_ADDR(27);
++    u16 *dst = (u16 *)BG_SCREEN_ADDR(PORT_ROBO_SB);
++    u16 empty = src[32 * 32]; // (the GBA map's lower half: nothing)
++    s32 row, col;
++
++    if (!gPortWideView) {
++        return;
++    }
++    for (row = 0; row < 64; row++) {
++        for (col = 0; col < 32; col++) {
++            dst[row * 64 + col] = src[row * 32 + col];
++        }
++        for (; col < 64; col++) {
++            dst[row * 64 + col] = empty;
++        }
++    }
++    gBgCntRegs[0] = (gBgCntRegs[0] & 0x00FF) | (PORT_ROBO_SB << 8);
++}
++
++// Its hands wait beside it, past the GBA screen's sides (180 from its
++// middle): in the wide view, shown only once they're in the GBA's part of
++// the screen, not waiting at the wide one's sides (their picture: x + 12
++// to x + 56)
++static void Port_RoboDisplay(Sprite *s)
++{
++    s32 lo = (DISPLAY_WIDTH - 240) / 2, hi = lo + 240;
++    if (gPortWideView && (s->anim == ANIM_BOSS_FINAL_HAND) && ((s->x + 56 <= lo) || (s->x + 12 >= hi))) {
++        return;
++    }
++    DisplaySprite(s);
++}
++#define DisplaySprite(s) Port_RoboDisplay(s)
 +#else
 +#define PORT_GBA_CAM_X gCamera.x
 +#define PORT_GBA_CAM_Y gCamera.y
@@ -1890,7 +1932,7 @@ index 77e7c62..4c3d7a2 100644
  #define BOSS_F_PLATFORM_COUNT 4
  #define CHAOS_EMERALD_COUNT   7
  
-@@ -370,7 +405,18 @@ void Task_358_807B808(void)
+@@ -370,7 +445,18 @@ void Task_358_807B808(void)
              }
              break;
          case 200:
@@ -1909,7 +1951,17 @@ index 77e7c62..4c3d7a2 100644
              sub_358_807BCCC(boss);
              sub_358_807BEF0(boss);
              sub_358_807D6C4(boss);
-@@ -1109,7 +1155,7 @@ void sub_807CA38(HyperEggRobo *boss)
+@@ -587,6 +673,9 @@ void sub_358_807BD88(HyperEggRobo *boss)
+     }
+     gBgScrollRegs[0][0] = 128 - (I(boss->qWorld.x) - gCamera.x);
+     gBgScrollRegs[0][1] = 128 - (I(boss->qWorld.y) - gCamera.y);
++#if PLATFORM_3DS
++    Port_RoboWideMap();
++#endif
+ }
+ 
+ void sub_807BE58(HyperEggRobo *boss, u8 param1)
+@@ -1109,7 +1198,7 @@ void sub_807CA38(HyperEggRobo *boss)
              }
              if (boss->unk8 == 0xA) {
                  if (boss->unkE == 0) {
@@ -1918,7 +1970,7 @@ index 77e7c62..4c3d7a2 100644
                          boss->unk2 = 0;
                      } else {
                          boss->unk2 = 1;
-@@ -3145,7 +3191,11 @@ void Task_358_807F568(void)
+@@ -3145,7 +3234,11 @@ void Task_358_807F568(void)
              boss->unk8 -= 1;
              if (boss->unk8 == 0) {
                  gDispCnt |= 0x2000;
@@ -1930,7 +1982,7 @@ index 77e7c62..4c3d7a2 100644
                  gWinRegs[2] = WIN_RANGE(0, DISPLAY_HEIGHT);
                  gWinRegs[4] = 0x3C;
                  gWinRegs[5] = 0x1C;
-@@ -3179,7 +3229,11 @@ void Task_358_807F568(void)
+@@ -3179,7 +3272,11 @@ void Task_358_807F568(void)
                  var_r3 = 240;
              }
  
@@ -1942,7 +1994,7 @@ index 77e7c62..4c3d7a2 100644
          } break;
  
          case 2035:
-@@ -3198,7 +3252,11 @@ void Task_358_807F568(void)
+@@ -3198,7 +3295,11 @@ void Task_358_807F568(void)
                      }
                  }
              }
@@ -1954,7 +2006,7 @@ index 77e7c62..4c3d7a2 100644
              break;
          case 2040: {
              s32 r0;
-@@ -3220,7 +3278,11 @@ void Task_358_807F568(void)
+@@ -3220,7 +3321,11 @@ void Task_358_807F568(void)
                  var_r3 = 240;
              }
  
@@ -1966,7 +2018,7 @@ index 77e7c62..4c3d7a2 100644
          } break;
          case 2050: {
              boss->unk8 -= 1;
-@@ -3605,7 +3667,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+@@ -3605,7 +3710,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
              emeraldsCut->unk14 |= 0x10;
              if (I(player->qWorldX) >= (gCamera.x + DISPLAY_CENTER_X)) {
                  sub_807FB7C(0x64U);
@@ -1975,7 +2027,7 @@ index 77e7c62..4c3d7a2 100644
                  emeraldsCut->unk10 = 0x3CU;
                  emeraldsCut->unk12 = 530;
                  m4aSongNumStart(0x73U);
-@@ -3639,7 +3701,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+@@ -3639,7 +3744,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
  
          case 172:
              player->qWorldY += player->qSpeedAirY;
@@ -1984,7 +2036,7 @@ index 77e7c62..4c3d7a2 100644
                  return;
              }
              emeraldsCut->unk10 = 1U;
-@@ -3726,9 +3788,17 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+@@ -3726,9 +3831,17 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
          case 250:
              player->qSpeedAirY -= 0x2A;
              player->qWorldY += player->qSpeedAirY;
@@ -2002,7 +2054,7 @@ index 77e7c62..4c3d7a2 100644
              break;
  
          case 601:
-@@ -3835,8 +3905,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
+@@ -3835,8 +3948,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
              arg0->unk2 = 0;
              arg0->unk8 = 0x7800;
              arg0->unk4 = arg0->unk8 * 4;
@@ -2013,7 +2065,7 @@ index 77e7c62..4c3d7a2 100644
              for (var_r5 = 0, var_r7 = 0; var_r5 < ARRAY_COUNT(arg0->unk1C); var_r5++) {
                  var_r0_2 = (COS(var_r7) * arg0->unk4) / 0x4000;
                  var_r0_3 = (SIN(var_r7) * arg0->unk8) / 0x4000;
-@@ -3903,10 +3973,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
+@@ -3903,10 +4016,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
      for (var_r4 = 0; var_r4 < ARRAY_COUNT(sceneEggman->unk14); var_r4++) {
          if (var_r4 != 2) {
              sceneEggman->unk14[var_r4].qWorld.x = Q(gCamera.x + DISPLAY_CENTER_X);
@@ -2027,7 +2079,7 @@ index 77e7c62..4c3d7a2 100644
          }
          sceneEggman->unk14[var_r4].unk8 = 0;
          sceneEggman->unk14[var_r4].unkC = 0;
-@@ -4219,7 +4289,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+@@ -4219,7 +4332,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
          case 1110:
              subStrc14_0->qWorld.x += subStrc14_0->unk8;
              subStrc14_0->qWorld.y += subStrc14_0->unkC;
@@ -2036,7 +2088,7 @@ index 77e7c62..4c3d7a2 100644
                  CreateScreenShake(0x800U, 0x40U, 0U, -1U, 0x91U);
                  m4aSongNumStart(VOICE__EGGMAN__OW);
                  subStrc14_0->unkC = -0x400;
-@@ -4232,7 +4302,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+@@ -4232,7 +4345,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
              if (arg0->unk2 != 0x300) {
                  arg0->unk2 -= 8;
              }
@@ -2045,7 +2097,7 @@ index 77e7c62..4c3d7a2 100644
                  subStrc14_0->unkC = 0;
                  subStrc14_0->unk18 = 1130;
              }
-@@ -4634,7 +4704,15 @@ void sub_8081898(void)
+@@ -4634,7 +4747,15 @@ void sub_8081898(void)
      sub_358_807C14C(boss);
      sub_80816C0(boss);
      if (I(p->qWorldX) > 1644) {
@@ -2136,10 +2188,24 @@ index d892581..97f2bd3 100644
  
  void ChaoMap_InitSprites(ChaoMap *chaomap)
 diff --git a/src/game/sa3/character_select.c b/src/game/sa3/character_select.c
-index 3a02712..79cb26a 100644
+index 3a02712..331df0b 100644
 --- a/src/game/sa3/character_select.c
 +++ b/src/game/sa3/character_select.c
-@@ -590,6 +590,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+@@ -321,6 +321,13 @@ void CreateCharacterSelect(ECharSelectCreateIndex createIndex)
+     CharacterSelect *cs;
+ 
+     gDispCnt = DISPCNT_OBJ_ON | DISPCNT_BG0_ON | DISPCNT_BG2_ON | DISPCNT_OBJ_1D_MAP | DISPCNT_MODE_1;
++#if PLATFORM_3DS
++    // sa3-3ds: black until its first frame is set up (it fades in from black).
++    // The zone select hub's warp cuts straight here; the frame drawn next still
++    // uses the stage's registers (they're latched at vblank) with this screen's
++    // VRAM half loaded, so that frame is drawn black.
++    gPortBlackFrames = 1;
++#endif
+     t = TaskCreate(Task_CharacterSelectInit, sizeof(CharacterSelect), 0x100U, 0, TaskDestructor_CharacterSelect);
+ 
+     DmaFill32(3, 0, BG_CHAR_ADDR_FROM_BGCNT(2), 0x40);
+@@ -590,6 +597,9 @@ static void InitBackgrounds(CharacterSelect *cs)
      cs->bg1B4.paletteOffset = 0;
      bgA->flags = BACKGROUND_FLAGS_BG_ID(0);
      DrawBackground(bgA);
@@ -2149,16 +2215,121 @@ index 3a02712..79cb26a 100644
  
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
+@@ -883,6 +893,17 @@ void sub_80986AC(CharacterSelect *cs)
+     }
+ 
+     WarpToMap(COURSE_INDEX(ZONE_1, ACT_SONIC_FACTORY), 0);
++#if PLATFORM_3DS
++    {
++        // sa3-3ds: back to the zone select hub from black (this screen's fade
++        // out): black until the hub's name strip (sub_8056AFC), and its
++        // shutter dark, not a white flash (the warp's white, then the stage's
++        // backdrop for two frames, then the white shutter)
++        extern u8 gPortHubStripDark;
++        gPortBlackFrames = 120; // (at most: the strip's shutter ends it, Task_70_8057054)
++        gPortHubStripDark = TRUE;
++    }
++#endif
+ }
+ 
+ bool32 CharSelect_DestroyTransition_StorySingleplayer(CharacterSelect *cs)
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..f9d48ad 100644
+index 77c1491..1e86b17 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
-@@ -2764,6 +2764,15 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
+@@ -726,6 +726,15 @@ u8 *sub_80A45B4(u8 *param0, u8 *vram)
+     return strc248->vram1C;
+ }
+ 
++// Where the characters running off the scene's left side are gone (GBA x)
++#if PLATFORM_3DS
++// sa3-3ds: past the wide screen's left side, not the GBA's (the scene's
++// sprites are shown past the GBA screen's sides there: sub_80A6EBC)
++#define RUN_OFF_X (40 + (DISPLAY_WIDTH_MAX - 240) / 2)
++#else
++#define RUN_OFF_X 40
++#endif
++
+ void sub_80A4678(CreditsRelated248 *strc248)
+ {
+     Sprite *unselected[CSO_OTHER_CHARS_COUNT];
+@@ -771,6 +780,14 @@ void sub_80A4678(CreditsRelated248 *strc248)
+             } else {
+                 strc248->qUnk28[unselectedChar].x = Q(gUnknown_080D9B79[i]) + Q(4);
+             }
++#if PLATFORM_3DS
++            // sa3-3ds: one waiting past the GBA screen's left side (not in
++            // the scene: Knuckles) past the wide one's, the characters being
++            // shown past the GBA screen's sides here (Port_SceneDisplaySprite)
++            if (strc248->qUnk28[unselectedChar].x < 0) {
++                strc248->qUnk28[unselectedChar].x -= Q(RUN_OFF_X);
++            }
++#endif
+             s->x = I(strc248->qUnk28[unselectedChar].x);
+             s->y = 0;
+             s->oamFlags = 0x240;
+@@ -1444,7 +1461,7 @@ bool32 sub_80A555C(CreditsRelated248 *strc248, u8 param1)
+         }
+     }
+ 
+-    if (strc248->qUnk28[param1].x > -Q(40)) {
++    if (strc248->qUnk28[param1].x > -Q(RUN_OFF_X)) {
+         strc248->qUnk28[param1].x -= Q(gUnknown_080D9BAA[strc248->unkC[param1]]);
+         return FALSE;
+     } else {
+@@ -1513,6 +1530,22 @@ bool32 sub_80A563C(CreditsRelated248 *strc248)
+     return result;
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the characters of the scene before the credits (the framed view,
++// its sprites shown past the GBA screen's sides: sub_80A6EBC) shown till
++// they're past the wide screen's sides, not the GBA's (running off it)
++static void Port_SceneDisplaySprite(Sprite *s)
++{
++    short margin = gPortSprMarginX;
++    if (gPortFramedView) {
++        gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++    }
++    DisplaySprite(s);
++    gPortSprMarginX = margin;
++}
++#define DisplaySprite(s) Port_SceneDisplaySprite(s)
++#endif
++
+ bool32 sub_80A5698(CreditsRelated248 *strc248)
+ {
+     Sprite *sp[CSO_OTHER_CHARS_COUNT];
+@@ -2433,7 +2466,7 @@ void Task_150_80A690C(void)
+         sub_80A5EF0(strc150, 0xC, 1);
+     }
+ 
+-    if (strc150->unk1C > -Q(40)) {
++    if (strc150->unk1C > -Q(RUN_OFF_X)) {
+         strc150->unk1C -= Q(gUnknown_080D9BAA[strc150->unk6]);
+     } else {
+         var_r5 = 1;
+@@ -2738,6 +2771,10 @@ bool32 sub_80A6DD0(CreditsRelated150 *strc150)
+     }
+ }
+ 
++#if PLATFORM_3DS
++#undef DisplaySprite
++#endif
++
+ void sub_80A6EBC(CreditsRelated12C *strc12C)
+ {
+     gDispCnt |= DISPCNT_BG0_ON; // NOTE: DISPCNT_MODE_0;
+@@ -2764,6 +2801,19 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
          bg->flags = 0;
          DrawBackground(bg);
      }
 +#if PLATFORM_3DS
-+    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_MIRROR)); // (sa3-3ds: the framed view: the sky carried on, mirrored above)
++    // (sa3-3ds: the framed view: the sky as the Altar Emerald stage shows it,
++    // its map's top at the wide screen's top: 32 lines lower in the GBA's
++    // screen, the 80 lines above it the map's rows above that)
++    gBgScrollRegs[0][1] = DISPLAY_HEIGHT_MAX - 160;
++    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_WRAP));
 +    // (the scene at the screen's bottom, as the Altar Emerald fight has it,
 +    // its sprites shown past the GBA screen's sides: the ground's blocks
 +    // carried on there, sub_80A72F4; the rest are still left out wholly
@@ -2169,7 +2340,7 @@ index 77c1491..f9d48ad 100644
  }
  
  void sub_80A6F34(CreditsRelated12C *strc12C)
-@@ -2993,6 +3002,23 @@ void sub_80A72F4(CreditsRelated12C *strc12C, Vec2_u16 *param1)
+@@ -2993,6 +3043,23 @@ void sub_80A72F4(CreditsRelated12C *strc12C, Vec2_u16 *param1)
      sp0[0] = 24;
      sp0[1] = 3;
  
@@ -2193,7 +2364,16 @@ index 77c1491..f9d48ad 100644
      for (i = 0; i < 4; i++) {
          Sprite *s = &strc12C->spr24;
  
-@@ -4084,6 +4110,18 @@ void CreateCredRelatedStrc90(u8 arg0)
+@@ -3668,7 +3735,7 @@ void Task_150_80A8198(void)
+ 
+ bool32 sub_80A81E8(CreditsRelated150 *arg0)
+ {
+-    if (arg0->unk14 > -Q(40)) {
++    if (arg0->unk14 > -Q(RUN_OFF_X)) {
+         arg0->unk14 -= Q(5);
+         return 0;
+     } else {
+@@ -4084,6 +4151,18 @@ void CreateCredRelatedStrc90(u8 arg0)
  #endif
      bg->flags = 4;
      DrawBackground(bg);
@@ -2212,7 +2392,23 @@ index 77c1491..f9d48ad 100644
  }
  
  void Task_90_80A8858()
-@@ -4348,6 +4386,13 @@ void sub_80A8C80(void)
+@@ -4106,6 +4185,15 @@ void Task_90_80A8858()
+         strc90->unk4 = 0x1000U;
+         strc90->unk3 = 1;
+     }
++#if PLATFORM_3DS
++    // sa3-3ds: the framed view: the first fade (the screen from white to
++    // black, nothing in it yet) across the whole wide screen, not in the GBA
++    // screen's frame (black around it): the area past it filled as the
++    // screen is (its backdrop, the fade), till the fade's done
++    if (strc90->unk1 == 0) {
++        gPortFramedFill = (gBldRegs.bldY != 0);
++    }
++#endif
+     if (gBldRegs.bldY != 0) {
+         gBldRegs.bldY = (u16)((u16)strc90->unk4 >> 8);
+         if (strc90->unk1 == 0) {
+@@ -4348,6 +4436,19 @@ void sub_80A8C80(void)
          bg->flags = 4;
          DrawBackground(bg);
      }
@@ -2222,11 +2418,17 @@ index 77c1491..f9d48ad 100644
 +    // GBA, in a picture frame
 +    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
 +    PORT_FRAMED_DECOR(0, 0, 240, 160);
++    // In the middle of the screen (the scene before it, the Altar Emerald's,
++    // had it at the bottom), the area around it fading as the photo does
++    // (from the white the scene before faded to, not a white GBA screen with
++    // black around it)
++    gPortFramedOy = -1;
++    gPortFramedFill = 1;
 +#endif
  }
  
  void Task_48_A_80A8D24(void)
-@@ -4725,11 +4770,21 @@ void Task_E04_80A94EC(void)
+@@ -4725,11 +4826,21 @@ void Task_E04_80A94EC(void)
          return;
      }
      if (strcE04->unk1 == 0x10) {
@@ -2248,7 +2450,19 @@ index 77c1491..f9d48ad 100644
          return;
      }
  
-@@ -6720,6 +6775,14 @@ void sub_80ABD44(u8 a)
+@@ -4770,6 +4881,11 @@ void Task_48_B_80A9684(void)
+     gPlayers[PLAYER_4].charFlags.someIndex = 0;
+ 
+     WarpToMap(CURRENT_LEVEL, 1);
++#if PLATFORM_3DS
++    // sa3-3ds: from the credits' black, the warp's plain colour black too,
++    // not white (it showed for two frames before the clip faded in)
++    BG_PLTT[0] = RGB_BLACK;
++#endif
+ }
+ 
+ void Task_Unk_80A9798(void)
+@@ -6720,6 +6836,14 @@ void sub_80ABD44(u8 a)
      strc62C->unkC = 0;
      strc62C->unk2 = 0;
      strc62C->unk0 = a;
@@ -5382,10 +5596,20 @@ index ebcd6e1..b768657 100644
  void sub_805178C(s32 camX, s32 camY)
  {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d..b811e53 100644
+index b47e73d..48500df 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
-@@ -66,6 +66,69 @@ typedef struct {
+@@ -24,6 +24,9 @@ typedef struct {
+     /* 0x04 */ u16 unk4;
+     /* 0x08 */ Background bg;
+     /* 0x48 */ Sprite s;
++#if PLATFORM_3DS
++    u8 dark; // (sa3-3ds: the shutter darker, not brighter: sub_8056AFC)
++#endif
+ } StageIntro_70; /* 0x70 */
+ 
+ typedef struct {
+@@ -66,6 +69,69 @@ typedef struct {
  } StageIntro_170;
  
  void Task_170_80577D4(void);
@@ -5455,11 +5679,13 @@ index b47e73d..b811e53 100644
  void Task_70_8057054(void);
  void Task_70_805722C(void);
  void Task_70_80572CC(void);
-@@ -121,6 +184,32 @@ void CreateStageIntroScreenFade(void)
+@@ -121,6 +187,34 @@ void CreateStageIntroScreenFade(void)
      gStageData.unk4 = 3;
  }
  
 +#if PLATFORM_3DS
++u8 gPortHubStripDark;
++
 +// sa3-3ds: a hub's name strip (sub_8056AFC) in the wide view: centered on the
 +// screen's lines, its picture at the left edge and the rest of the strip
 +// carried on to the right one (its map, 256 wide, as a wide map: screen block
@@ -5488,7 +5714,20 @@ index b47e73d..b811e53 100644
  void sub_8056AFC(u8 param0)
  {
      struct Task *t = TaskCreate(Task_70_8057054, sizeof(StageIntro_70), 0x2100, 0, NULL);
-@@ -229,7 +318,7 @@ void CreateStageIntro(void)
+@@ -142,6 +236,12 @@ void sub_8056AFC(u8 param0)
+     gBldRegs.bldCnt = 0xBF;
+     gBldRegs.bldAlpha = 0;
+     gBldRegs.bldY = 0x10;
++#if PLATFORM_3DS
++    strc70->dark = gPortHubStripDark;
++    gPortHubStripDark = FALSE;
++    if (strc70->dark)
++        gBldRegs.bldCnt = 0xFF; // (darker, not brighter: see character_select.c, sub_80986AC)
++#endif
+ }
+ 
+ void CreateStageIntro(void)
+@@ -229,7 +329,7 @@ void CreateStageIntro(void)
      strc->unk0 = 0;
      strc->unk1 = zone;
      strc->unk2 = (u8)(var_r6 - 3);
@@ -5497,7 +5736,7 @@ index b47e73d..b811e53 100644
      strc->unk6 = 80;
      strc->unkA = 0;
      strc->unkC = 0x100;
-@@ -383,7 +472,7 @@ void CreateStageIntro(void)
+@@ -383,7 +483,7 @@ void CreateStageIntro(void)
      s->animSpeed = 0x10;
      s->palId = 0;
      s->x = 200;
@@ -5506,8 +5745,14 @@ index b47e73d..b811e53 100644
      s->frameFlags = (gNextFreeAffineIndex++ | 0x60);
      UpdateSpriteAnimation(s);
  
-@@ -407,12 +496,12 @@ void Task_70_8057054(void)
+@@ -405,14 +505,18 @@ void Task_70_8057054(void)
+     Background *bg;
+     Sprite *s;
  
++#if PLATFORM_3DS
++    if (strc70->dark && (gDispCnt & (DISPCNT_BG0_ON | DISPCNT_BG1_ON | DISPCNT_BG2_ON | DISPCNT_BG3_ON)))
++        gPortBlackFrames = 0; // (the shutter's shown, the stage's layers on: character_select.c, sub_80986AC)
++#endif
      strc70->unk1 += 8;
      strc70->unk2 -= 8;
 -    if (strc70->unk1 < 68) {
@@ -5522,7 +5767,7 @@ index b47e73d..b811e53 100644
      gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, strc70->unk2);
      zone = gStageData.zone;
      bg = &strc70->bg;
-@@ -438,8 +527,14 @@ void Task_70_8057054(void)
+@@ -438,8 +542,14 @@ void Task_70_8057054(void)
  
      gDispCnt |= DISPCNT_BG0_ON;
      gBgCntRegs[0] = BGCNT_SCREENBASE(20) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
@@ -5538,7 +5783,7 @@ index b47e73d..b811e53 100644
      DmaCopy16(3, &Palette_unknown_354[7 * PALETTE_LEN_4BPP], &gBgPalette[7 * PALETTE_LEN_4BPP],
                ((9 * PALETTE_LEN_4BPP) * sizeof(ColorRaw)));
      gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
-@@ -457,7 +552,7 @@ void Task_70_8057054(void)
+@@ -457,13 +567,14 @@ void Task_70_8057054(void)
      s->animSpeed = 0x10;
      s->palId = 0;
      s->frameFlags = 0;
@@ -5547,7 +5792,14 @@ index b47e73d..b811e53 100644
      s->y = DISPLAY_CENTER_Y;
      s->hitboxes[0].index = -1;
      UpdateSpriteAnimation(s);
-@@ -520,7 +615,7 @@ void Task_170_805732C()
+     strc70->unk4 = 0x3C;
+     gWinRegs[WINREG_WININ] = 0x3F00;
+     gBldRegs.bldCnt = 0xAE;
++
+     gBldRegs.bldAlpha = 0;
+     gBldRegs.bldY = 0x10;
+     gCurTask->main = Task_70_8057F7C;
+@@ -520,7 +631,7 @@ void Task_170_805732C()
  
      s = strc170->sprites20;
      strc170->unkA++;
@@ -5556,7 +5808,7 @@ index b47e73d..b811e53 100644
      if (strc170->unkA > 8U) {
          if (strc170->unkC != 0) {
              strc170->unkC -= 0x10;
-@@ -614,13 +709,13 @@ void Task_170_80573AC()
+@@ -614,13 +725,13 @@ void Task_170_80573AC()
      strc170->unk10 += strc170->unk18;
      strc170->unk14 += strc170->unk1C;
      var_r5 = I(strc170->unk10);
@@ -5575,7 +5827,7 @@ index b47e73d..b811e53 100644
      }
  
      var_r5 = var_r5 - gUnknown_080D1D7C[strc170->unk4][1];
-@@ -693,7 +788,7 @@ void Task_170_80575F0()
+@@ -693,7 +804,7 @@ void Task_170_80575F0()
  
          s = &strc170->sprite138;
          s->x = 200 - temp_r5;
@@ -5584,23 +5836,30 @@ index b47e73d..b811e53 100644
          s->frameFlags = 0;
          UpdateSpriteAnimation(s);
          DisplaySprite(s);
-@@ -767,6 +862,15 @@ void sub_8057848(void)
+@@ -767,6 +878,22 @@ void sub_8057848(void)
      if (y > DISPLAY_HEIGHT) {
          y = DISPLAY_HEIGHT;
      }
 +#if PLATFORM_3DS
-+    // (the card CARD_OY lower: its edges at the GBA screen's edges, the screen's)
++    // (the card CARD_OY lower: its edges at the GBA screen's edges, the screen's;
++    // while the white closes onto the strip (half its height 80 down to 12),
++    // from the screen's edges, not the GBA screen's: it jumped there at once)
 +    if (strc170->unk5 - CARD_OY - strc170->unk6 <= 0) {
 +        x = 0;
 +    }
 +    if (strc170->unk5 - CARD_OY + strc170->unk6 >= CARD_H) {
 +        y = DISPLAY_HEIGHT;
 +    }
++    if (gPortWideView && (CARD_OY != 0) && (strc170->unk6 > 12) && (strc170->unk6 <= 80)) {
++        s32 top = strc170->unk5 - 12, bottom = strc170->unk5 + 12;
++        x = top * (80 - strc170->unk6) / (80 - 12);
++        y = bottom + (DISPLAY_HEIGHT - bottom) * (strc170->unk6 - 12) / (80 - 12);
++    }
 +#endif
      gWinRegs[WINREG_WIN0H] = WIN_RANGE(0, DISPLAY_WIDTH);
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
      gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
-@@ -857,6 +961,9 @@ void StageIntro_ShowZoneName(u16 arg0, u16 arg1, u8 arg2)
+@@ -857,6 +984,9 @@ void StageIntro_ShowZoneName(u16 arg0, u16 arg1, u8 arg2)
      s32 sp4;
      StageIntro_84 *strc84;
  
@@ -5610,7 +5869,7 @@ index b47e73d..b811e53 100644
      gDispCnt = 0x1040;
      strc84 = TASK_DATA(TaskCreate(Task_84_8057B70, sizeof(StageIntro_84), 0x2100U, 0U, TaskDestructor_84_80580EC));
      strc84->unk0 = arg2;
-@@ -925,7 +1032,7 @@ void Task_84_8057B70()
+@@ -925,7 +1055,7 @@ void Task_84_8057B70()
  
      gBgCntRegs[0] = 0x140B;
      gBgScrollRegs[0][0] = 0;
@@ -5619,7 +5878,7 @@ index b47e73d..b811e53 100644
      bg = &strc84->bg;
      bg->graphics.dest = BG_CHAR_ADDR(2);
      bg->graphics.anim = 0;
-@@ -1008,12 +1115,21 @@ void Task_84_8057DEC()
+@@ -1008,12 +1138,21 @@ void Task_84_8057DEC()
      strc84->unkC += 8;
      strc84->unk10 -= 8;
      if (strc84->unkC < 68) {

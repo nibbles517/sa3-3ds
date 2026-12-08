@@ -55,6 +55,11 @@ unsigned short gPortFramedZoomCnt;
 // DisplaySprite (sprite.c). 0 in every other view.
 int gPortSceneOffsetX, gPortSceneOffsetY;
 short gPortSprMarginX; // (DisplaySprite: sprites kept past the screen's sides, gba/defines.h)
+int gPortBlackFrames; // (frames drawn wholly black: a scene's first frame, drawn before its registers are latched; ppu_frame.c)
+// The framed view: the area past the GBA screen filled with its backdrop's
+// colour, with the colour effect (a fade of a screen with nothing in it yet
+// across the whole wide screen: ppu_frame.c). Set again by each scene.
+unsigned char gPortFramedFill;
 
 static bool8 sWideWanted = TRUE;
 
@@ -69,6 +74,7 @@ static void SetView(bool8 wide)
     gPortFramedOy = -1;
     gPortFramedDecor = 0;
     gPortFramedZoom = 0;
+    gPortFramedFill = 0;
     gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
     gPortSceneOffsetX = gPortSceneOffsetY = 0;
