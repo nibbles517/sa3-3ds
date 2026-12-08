@@ -54,6 +54,7 @@ unsigned short gPortFramedZoomCnt;
 // (centered: Port_ChooseCenteredSceneView), added to sprites' positions by
 // DisplaySprite (sprite.c). 0 in every other view.
 int gPortSceneOffsetX, gPortSceneOffsetY;
+short gPortSprMarginX; // (DisplaySprite: sprites kept past the screen's sides, gba/defines.h)
 
 static bool8 sWideWanted = TRUE;
 

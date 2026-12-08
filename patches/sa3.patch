@@ -154,10 +154,10 @@ index 49251a5..3e5f167 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b..19bf013 100644
+index 25cbe5b..cb5681c 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,67 @@
+@@ -44,6 +44,71 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -173,6 +173,10 @@ index 25cbe5b..19bf013 100644
 +extern unsigned char gPortLetterbox;  // (the wide view at 400x160, black above and below but for the HUD: view.c)
 +extern unsigned char gPortHudOutside; // (DisplaySprite keeps sprites up to 40 lines past the game's: view.c)
 +#define PORT_SPR_MARGIN_Y (gPortHudOutside ? 40 : 0)
++// (DisplaySprite keeps sprites this far past the screen's sides: the framed
++// view's, shown past the GBA screen's with PORT_FRAMED_OBJ(PORT_FRAME_WRAP))
++extern short gPortSprMarginX;
++#define PORT_SPR_MARGIN_X gPortSprMarginX
 +// ... how its backgrounds (0-3) and sprites (4) show past the GBA screen's
 +// edges there (port/core/pmd/port_view.h): set by a screen as it starts
 +extern unsigned char gPortFramedBg[5];
@@ -225,7 +229,7 @@ index 25cbe5b..19bf013 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +116,7 @@
+@@ -55,7 +120,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -234,7 +238,7 @@ index 25cbe5b..19bf013 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +194,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +198,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -250,7 +254,7 @@ index 25cbe5b..19bf013 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +214,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +218,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1825,7 +1829,7 @@ index ba3910e..e3b37df 100644
          DmaFill16(3, arg0, gBgOffsetsBuffer[0], 0x280);
      } else {
 diff --git a/src/game/sa3/bosses/boss_final.c b/src/game/sa3/bosses/boss_final.c
-index 77e7c62..2bc8373 100644
+index 77e7c62..4c3d7a2 100644
 --- a/src/game/sa3/bosses/boss_final.c
 +++ b/src/game/sa3/bosses/boss_final.c
 @@ -17,6 +17,41 @@
@@ -1964,7 +1968,25 @@ index 77e7c62..2bc8373 100644
                  return;
              }
              emeraldsCut->unk10 = 1U;
-@@ -3835,8 +3897,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
+@@ -3726,9 +3788,17 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+         case 250:
+             player->qSpeedAirY -= 0x2A;
+             player->qWorldY += player->qSpeedAirY;
++#if PLATFORM_3DS
++            // sa3-3ds: until he's gone past the screen's top, which in the
++            // wide view is above the map's (the camera at the bottom)
++            if (I(player->qWorldY) < MIN(-16, gCamera.y - 72)) { // (72: as far past it as on the GBA)
++                emeraldsCut->unk12 = 300;
++            }
++#else
+             if (I(player->qWorldY) < -16) {
+                 emeraldsCut->unk12 = 300;
+             }
++#endif
+             break;
+ 
+         case 601:
+@@ -3835,8 +3905,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
              arg0->unk2 = 0;
              arg0->unk8 = 0x7800;
              arg0->unk4 = arg0->unk8 * 4;
@@ -1975,7 +1997,7 @@ index 77e7c62..2bc8373 100644
              for (var_r5 = 0, var_r7 = 0; var_r5 < ARRAY_COUNT(arg0->unk1C); var_r5++) {
                  var_r0_2 = (COS(var_r7) * arg0->unk4) / 0x4000;
                  var_r0_3 = (SIN(var_r7) * arg0->unk8) / 0x4000;
-@@ -3903,10 +3965,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
+@@ -3903,10 +3973,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
      for (var_r4 = 0; var_r4 < ARRAY_COUNT(sceneEggman->unk14); var_r4++) {
          if (var_r4 != 2) {
              sceneEggman->unk14[var_r4].qWorld.x = Q(gCamera.x + DISPLAY_CENTER_X);
@@ -1989,7 +2011,7 @@ index 77e7c62..2bc8373 100644
          }
          sceneEggman->unk14[var_r4].unk8 = 0;
          sceneEggman->unk14[var_r4].unkC = 0;
-@@ -4219,7 +4281,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+@@ -4219,7 +4289,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
          case 1110:
              subStrc14_0->qWorld.x += subStrc14_0->unk8;
              subStrc14_0->qWorld.y += subStrc14_0->unkC;
@@ -1998,7 +2020,7 @@ index 77e7c62..2bc8373 100644
                  CreateScreenShake(0x800U, 0x40U, 0U, -1U, 0x91U);
                  m4aSongNumStart(VOICE__EGGMAN__OW);
                  subStrc14_0->unkC = -0x400;
-@@ -4232,7 +4294,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+@@ -4232,7 +4302,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
              if (arg0->unk2 != 0x300) {
                  arg0->unk2 -= 8;
              }
@@ -2007,7 +2029,7 @@ index 77e7c62..2bc8373 100644
                  subStrc14_0->unkC = 0;
                  subStrc14_0->unk18 = 1130;
              }
-@@ -4634,7 +4696,15 @@ void sub_8081898(void)
+@@ -4634,7 +4704,15 @@ void sub_8081898(void)
      sub_358_807C14C(boss);
      sub_80816C0(boss);
      if (I(p->qWorldX) > 1644) {
@@ -2112,20 +2134,50 @@ index 3a02712..79cb26a 100644
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491..80ec913 100644
+index 77c1491..f9d48ad 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
-@@ -2764,6 +2764,9 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
+@@ -2764,6 +2764,15 @@ void sub_80A6EBC(CreditsRelated12C *strc12C)
          bg->flags = 0;
          DrawBackground(bg);
      }
 +#if PLATFORM_3DS
-+    PORT_FRAMED_BG(0, PORT_FRAME_WRAP); // (sa3-3ds: the framed view: the sky carried on)
++    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_MIRROR)); // (sa3-3ds: the framed view: the sky carried on, mirrored above)
++    // (the scene at the screen's bottom, as the Altar Emerald fight has it,
++    // its sprites shown past the GBA screen's sides: the ground's blocks
++    // carried on there, sub_80A72F4; the rest are still left out wholly
++    // past them, as DisplaySprite has it)
++    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
++    gPortFramedOy = DISPLAY_HEIGHT_MAX - 160;
 +#endif
  }
  
  void sub_80A6F34(CreditsRelated12C *strc12C)
-@@ -4084,6 +4087,18 @@ void CreateCredRelatedStrc90(u8 arg0)
+@@ -2993,6 +3002,23 @@ void sub_80A72F4(CreditsRelated12C *strc12C, Vec2_u16 *param1)
+     sp0[0] = 24;
+     sp0[1] = 3;
+ 
++#if PLATFORM_3DS
++    if (gPortFramedView) {
++        // sa3-3ds: the ground's blocks (every 60 pixels) carried on past both
++        // of the GBA screen's sides, as far as the wide one shows
++        s32 k;
++        for (k = -3; k < 7; k++) {
++            Sprite *s = &strc12C->spr24;
++
++            s->x = I(strc12C->unkC.x) - param1->x - 24 - 60 * k;
++            s->y = I(strc12C->unkC.y) - 3;
++            gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++            DisplaySprite(s);
++            gPortSprMarginX = 0;
++        }
++        return;
++    }
++#endif
+     for (i = 0; i < 4; i++) {
+         Sprite *s = &strc12C->spr24;
+ 
+@@ -4084,6 +4110,18 @@ void CreateCredRelatedStrc90(u8 arg0)
  #endif
      bg->flags = 4;
      DrawBackground(bg);
@@ -2144,7 +2196,7 @@ index 77c1491..80ec913 100644
  }
  
  void Task_90_80A8858()
-@@ -4348,6 +4363,13 @@ void sub_80A8C80(void)
+@@ -4348,6 +4386,13 @@ void sub_80A8C80(void)
          bg->flags = 4;
          DrawBackground(bg);
      }
@@ -2158,7 +2210,7 @@ index 77c1491..80ec913 100644
  }
  
  void Task_48_A_80A8D24(void)
-@@ -4725,11 +4747,21 @@ void Task_E04_80A94EC(void)
+@@ -4725,11 +4770,21 @@ void Task_E04_80A94EC(void)
          return;
      }
      if (strcE04->unk1 == 0x10) {
@@ -2180,7 +2232,7 @@ index 77c1491..80ec913 100644
          return;
      }
  
-@@ -6720,6 +6752,14 @@ void sub_80ABD44(u8 a)
+@@ -6720,6 +6775,14 @@ void sub_80ABD44(u8 a)
      strc62C->unkC = 0;
      strc62C->unk2 = 0;
      strc62C->unk0 = a;
@@ -3995,7 +4047,7 @@ index be31742..8172abd 100644
  void sub_8E8_80B69B4(Sprite *s)
  {
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e1..9e535a8 100644
+index ebcd6e1..b768657 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -4680,7 +4732,7 @@ index ebcd6e1..9e535a8 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,12 +2259,77 @@ void sub_80512D8(void)
+@@ -1770,11 +2259,93 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -4689,8 +4741,25 @@ index ebcd6e1..9e535a8 100644
      gBgScrollRegs[0][1] = -0x10;
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
- }
- 
++#if PLATFORM_3DS
++    if (gPortWideView) {
++        // sa3-3ds: the Chao Playground's sky (BG3, 20 rows in a 32-row map)
++        // 8 lines lower, its map's rows past the picture (never drawn: other
++        // data showed there) one solid colour below it, as its last row, and
++        // the sky's top row above it
++        u16 *map = (u16 *)BG_SCREEN_ADDR(29);
++        s32 r, c;
++
++        for (r = 20; r < 32; r++) {
++            for (c = 0; c < 32; c++) {
++                map[r * 32 + c] = map[((r < 28) ? 19 : 0) * 32 + c];
++            }
++        }
++        gBgScrollRegs[3][1] = -8;
++    }
++#endif
++}
++
 +#if PLATFORM_3DS
 +// sa3-3ds: the hubs' sky picture continues below the part the GBA shows,
 +// and the wide view shows some of it; there, a number of its tiles were
@@ -4750,16 +4819,15 @@ index ebcd6e1..9e535a8 100644
 +            }
 +        }
 +    }
-+}
+ }
 +#define PORT_HUB_SKY() Port_HubSkyFillBlocks()
 +#else
 +#define PORT_HUB_SKY()
 +#endif
-+
+ 
  void sub_805130C(void)
  {
-     s32 temp_r0;
-@@ -1788,6 +2342,7 @@ void sub_805130C(void)
+@@ -1788,6 +2359,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -4767,7 +4835,7 @@ index ebcd6e1..9e535a8 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2357,10 @@ void sub_8051344(void)
+@@ -1802,6 +2374,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -4778,7 +4846,7 @@ index ebcd6e1..9e535a8 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2373,10 @@ void sub_805137C(void)
+@@ -1814,6 +2390,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -4789,7 +4857,7 @@ index ebcd6e1..9e535a8 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2391,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2408,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -4821,7 +4889,7 @@ index ebcd6e1..9e535a8 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2450,31 @@ void sub_80514C0(void)
+@@ -1880,6 +2467,31 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -4853,7 +4921,7 @@ index ebcd6e1..9e535a8 100644
  }
  
  void sub_80514E0(void)
-@@ -1983,9 +2578,43 @@ void sub_8051634(void)
+@@ -1983,9 +2595,43 @@ void sub_8051634(void)
      gBgCntRegs[3] = 0x9D0A;
  }
  
@@ -4898,7 +4966,7 @@ index ebcd6e1..9e535a8 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2662,23 @@ void Task_8051748(void)
+@@ -2033,7 +2679,23 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -6040,7 +6108,7 @@ index 5828436..cbcb734 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2..86320ca 100644
+index 01961e2..3cdf1ac 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
 @@ -11,6 +11,33 @@
@@ -6088,20 +6156,21 @@ index 01961e2..86320ca 100644
      if (s->frameFlags & SPRITE_FLAG_MASK_17) {
          x -= gSpriteOffset.x;
          y -= gSpriteOffset.y;
-@@ -824,7 +855,12 @@ void DisplaySprite(Sprite *s)
+@@ -824,7 +855,13 @@ void DisplaySprite(Sprite *s)
          }
      }
  
 +#if PLATFORM_3DS // (sa3-3ds: the HUD past the game's lines in the letterboxed view: PORT_SPR_MARGIN_Y)
 +    if ((sprWidth == 0)
-+        || (((x + sprWidth) >= 0) && (x <= DISPLAY_WIDTH) && ((sprHeight + y) >= -PORT_SPR_MARGIN_Y) && (y <= DISPLAY_HEIGHT + PORT_SPR_MARGIN_Y))) {
++        || (((x + sprWidth) >= -PORT_SPR_MARGIN_X) && (x <= DISPLAY_WIDTH + PORT_SPR_MARGIN_X) && ((sprHeight + y) >= -PORT_SPR_MARGIN_Y)
++            && (y <= DISPLAY_HEIGHT + PORT_SPR_MARGIN_Y))) {
 +#else
      if ((sprWidth == 0) || (((x + sprWidth) >= 0) && (x <= DISPLAY_WIDTH) && ((sprHeight + y) >= 0) && (y <= DISPLAY_HEIGHT))) {
 +#endif
          u32 palId = (sp1C + (s->palId << 12)) << 0x10;
          sp14 |= (SPRITE_FLAG_MASK_OBJ_MODE & s->frameFlags) << 3;
          sp1C = (((SPRITE_FLAG_MASK_PRIORITY & s->frameFlags) << 0xE) | palId) >> 0x10;
-@@ -895,7 +931,19 @@ void DisplaySprite(Sprite *s)
+@@ -895,7 +932,19 @@ void DisplaySprite(Sprite *s)
              }
              oam->split.x = (x + sprX);
              oam->split.y = (y + sprY);
@@ -6121,7 +6190,7 @@ index 01961e2..86320ca 100644
              oam->all.attr1 |= sp18;
              oam->all.attr2 |= sp1C;
              if (oam->split.bpp) {
-@@ -963,6 +1011,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -963,6 +1012,10 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
          sprite->numSubFrames = sprDims->numSubframes;
          x = sprite->x;
          y = sprite->y;
@@ -6132,7 +6201,7 @@ index 01961e2..86320ca 100644
  
          if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
              x -= gSpriteOffset.x;
-@@ -995,7 +1047,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -995,7 +1048,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  
          centerOffsetX = x - sprite->x;
          centerOffsetY = y - sprite->y;
@@ -6144,7 +6213,7 @@ index 01961e2..86320ca 100644
              for (subframe = 0; subframe < sprDims->numSubframes; ++subframe) {
                  const u16 *oamData = gRefSpriteTables->oamData[sprite->anim];
                  OamData *oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
-@@ -1077,6 +1133,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -1077,6 +1134,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -6152,7 +6221,7 @@ index 01961e2..86320ca 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1157,10 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1158,10 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -6163,7 +6232,7 @@ index 01961e2..86320ca 100644
      }
  
      return result;
-@@ -1123,6 +1184,11 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1185,11 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;
