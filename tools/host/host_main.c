@@ -401,6 +401,12 @@ int main(int argc, char **argv)
     // renderer copies on this one in turn, to compare with line by line)
     if (getenv("SA3HOST_SPLIT"))
         gPortSplitTest = atoi(getenv("SA3HOST_SPLIT"));
+    // (the drawing list: 1, the frames it takes counted; 2, also drawn from
+    // it in software and checked against the renderer's picture)
+    if (getenv("SA3HOST_LIST")) {
+        extern int gPortListMode;
+        gPortListMode = atoi(getenv("SA3HOST_LIST"));
+    }
     LoadScript(argv[1]);
     if (argc > 2)
         sOutDir = argv[2];

@@ -1914,6 +1914,8 @@ int Ppu_ListLine(int line)
     uint16_t bldcnt = R16(0x50), bldalpha = R16(0x52);
     int effect = (bldcnt >> 6) & 3;
     unsigned first = effect == 1 ? bldcnt & 0x3F : 0, second = (bldcnt >> 8) & 0x3F;
+    if (effect >= 2 && (R16(0x54) & 0x1F) == 0) // (sa3-3ds: brightening/darkening by 0 changes nothing)
+        effect = 0;
     if (effect >= 2 || (first & second) || (first & 0x20)) { l->fallback = GPU_WHY_EFFECT; return 0; }
     static uint16_t sObjBits;
     if (line == 0) {
@@ -2010,6 +2012,8 @@ int Ppu_ListLine(int line)
     for (int b = 0; b < 4; b++) {
         if (!(dispcnt & (0x100 << b)) || !(shown & (1u << b)))
             continue;
+        if (sWide && gPortBgLineEnd[b] && line >= gPortBgLineEnd[b] && R16(0x08 + b * 2) == gPortBgLineEndCnt[b])
+            continue; // (sa3-3ds: as Ppu_RenderLine)
         uint16_t key = GpuKeyBg(R16(0x08 + b * 2) & 3, b);
         sDesc.have = 0;
         sTiledClearC = NULL;
@@ -2135,7 +2139,10 @@ int Ppu_ListObjects(int lines)
             continue;
         if (mode == 2)
             continue; // object window: only with windows (not listed)
-        if (affine) { l->fallback = GPU_WHY_OBJ_AFFINE; return 0; }
+        // sa3-3ds: an affine sprite's pixels as the renderer samples them,
+        // made into a slot its bounding box's size (64 at most: the texture's
+        // largest slots), its look the matrix's too
+        if (affine && (boundW > 64 || boundH > 64)) { l->fallback = GPU_WHY_OBJ_AFFINE; return 0; }
         // Semi-transparent: always a first target, alpha blending (whatever
         // the effect, and the windows' effect bit). Also a second target:
         // a first target background in front of it would blend with it (the
@@ -2175,8 +2182,22 @@ int Ppu_ListObjects(int lines)
                     changed = c;
             }
         int made;
-        uint16_t *dst = GpuList_Obj(x, y, w, h, flags, GpuKeyObj(prio, n),
-                                    GpuObjLook(tileNum, shape, size, color256, palBank, oneD), changed,
+        uint32_t look = GpuObjLook(tileNum, shape, size, color256, palBank, oneD);
+        int16_t pa = 0, pb = 0, pc = 0, pd = 0;
+        if (affine) {
+            unsigned p = ((a1 >> 9) & 0x1F) * 32;
+            pa = (int16_t)(gPortOam[p + 6] | (gPortOam[p + 7] << 8));
+            pb = (int16_t)(gPortOam[p + 14] | (gPortOam[p + 15] << 8));
+            pc = (int16_t)(gPortOam[p + 22] | (gPortOam[p + 23] << 8));
+            pd = (int16_t)(gPortOam[p + 30] | (gPortOam[p + 31] << 8));
+            uint32_t hsh = 2166136261u; // (FNV-1a of the look and the matrix)
+            uint32_t parts[5] = { look | (((a0 >> 9) & 1u) << 20), (uint16_t)pa, (uint16_t)pb, (uint16_t)pc, (uint16_t)pd };
+            for (int i = 0; i < 5; i++)
+                for (int k2 = 0; k2 < 4; k2++) { hsh ^= (parts[i] >> (k2 * 8)) & 0xFF; hsh *= 16777619u; }
+            look = 0x20000000u | (hsh & 0x1FFFFFFFu);
+            flags &= ~(GQ_HFLIP | GQ_VFLIP); // (the matrix flips: the bits mean its number)
+        }
+        uint16_t *dst = GpuList_Obj(x, y, boundW, boundH, flags, GpuKeyObj(prio, n), look, changed,
                                     color256 ? 0xFFFF : (uint16_t)palBank, &made);
         if (semiBgs && (made || dst != NULL)) {
             if (sSemiN == SEMI_MAX) { l->fallback = GPU_WHY_OBJ_SEMI; return 0; }
@@ -2190,6 +2211,20 @@ int Ppu_ListObjects(int lines)
             continue; // (its slot has it)
         if (dst == NULL) { l->fallback = l->quadCount >= GPU_MAX_QUADS ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
         unsigned bankBase = color256 ? 0 : palBank * 16; // (colour numbers: the list colours them)
+        if (affine) {
+            for (int row = 0; row < boundH; row++, dst += GPU_OBJ_W) {
+                int cy = row - boundH / 2;
+                int fx = pa * (-boundW / 2) + pb * cy, fy = pc * (-boundW / 2) + pd * cy;
+                for (int bx = 0; bx < boundW; bx++, fx += pa, fy += pc) {
+                    int tx = (fx >> 8) + w / 2, ty = (fy >> 8) + h / 2;
+                    unsigned idx = 0;
+                    if ((unsigned)tx < (unsigned)w && (unsigned)ty < (unsigned)h)
+                        idx = ObjTexel(tileNum + (ty >> 3) * rowStride + (tx >> 3) * tileStep, tx, ty, color256);
+                    dst[bx] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
+                }
+            }
+            continue;
+        }
         for (int ty = 0; ty < h; ty++, dst += GPU_OBJ_W) {
             unsigned rowTile = tileNum + (ty >> 3) * rowStride;
             for (int tx = 0; tx < w; tx++) {

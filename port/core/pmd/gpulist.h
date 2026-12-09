@@ -92,7 +92,9 @@ typedef struct {
 
 enum {
     GPU_WHY_NONE, GPU_WHY_BLANK, GPU_WHY_MODE, GPU_WHY_WINDOW, GPU_WHY_EFFECT, GPU_WHY_OBJ_CHANGE,
-    GPU_WHY_OBJ_AFFINE, GPU_WHY_OBJ_SEMI, GPU_WHY_OBJ_MOSAIC, GPU_WHY_FULL, GPU_WHY_OBJ_WINDOW, GPU_WHY_OBJ_FULL, GPU_WHY_STRIP_FULL, GPU_WHY_COUNT
+    GPU_WHY_OBJ_AFFINE, GPU_WHY_OBJ_SEMI, GPU_WHY_OBJ_MOSAIC, GPU_WHY_FULL, GPU_WHY_OBJ_WINDOW, GPU_WHY_OBJ_FULL, GPU_WHY_STRIP_FULL,
+    GPU_WHY_PALETTE, GPU_WHY_VRAM, // (sa3-3ds: the palettes, or tiles or sprites, changed down the screen)
+    GPU_WHY_COUNT
 };
 extern const char *const gGpuWhy[GPU_WHY_COUNT];
 
@@ -131,6 +133,9 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
 extern uint32_t gGpuObjTileChanged[1024];
 int GpuList_ObjOverlap(const GpuQuad *a, const GpuQuad *b);
 void GpuList_ObjTiles(const uint8_t *objVram);
+// The pixels GpuList_Obj last asked for won't be made after all (the frame
+// isn't listed): its slot forgotten, so it isn't taken as made later
+void GpuList_ObjForget(void);
 static inline uint32_t GpuObjLook(unsigned tile, int shape, int size, int color256, unsigned bank, int oneD)
 {
     return 0x80000000u | (tile & 0x3FF) | ((unsigned)shape << 10) | ((unsigned)size << 12) | ((unsigned)color256 << 14)
@@ -153,5 +158,7 @@ extern GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
 
 // Draws the list in software: dst holds the picture (stride pixels a row)
 void GpuList_Draw(const GpuList *l, uint16_t *dst, int stride);
+// ... with these rectangles instead of its own
+void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16_t *dst, int stride);
 
 #endif

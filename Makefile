@@ -81,7 +81,7 @@ romdata-list:
 test:
 	@mkdir -p $(BUILD)
 	@cc -O2 -Wall -Wno-unused-parameter -o $(BUILD)/test_renderer tools/test/test_renderer.c tools/test/ppu_ref.c \
-		port/core/pmd/ppu.c port/core/pmd/bgcache.c port/core/pmd/pmd_glue.c -Iport/core/pmd
+		port/core/pmd/ppu.c port/core/pmd/bgcache.c port/core/pmd/pmd_glue.c port/core/pmd/gpulist.c -Iport/core/pmd
 	@$(BUILD)/test_renderer
 
 # A frame dump from the 3DS rendered on this computer (tools/test/render_dump.c):
@@ -89,7 +89,7 @@ test:
 render_dump:
 	@mkdir -p $(BUILD)
 	@cc -O2 -Wall -Wno-unused-parameter -o $(BUILD)/render_dump tools/test/render_dump.c tools/test/ppu_ref.c \
-		port/core/pmd/ppu.c port/core/pmd/bgcache.c port/core/pmd/pmd_glue.c -Iport/core/pmd
+		port/core/pmd/ppu.c port/core/pmd/bgcache.c port/core/pmd/pmd_glue.c port/core/pmd/gpulist.c -Iport/core/pmd
 	@echo "  ->   $(BUILD)/render_dump"
 
 clean:

@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "global.h"
 #include "core.h"
@@ -15,6 +16,13 @@
 #include "port.h"
 
 extern IntrFunc gIntrTable[16];
+
+// The drawing list (pmd/gpulist.h, pmd/listframe.c): see DrawSplit
+int Ppu_ListLine(int line);
+int Ppu_ListObjects(int lines);
+void Ppu_ListBegin(int w, int h);
+void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH);
+extern int gPortListMode;
 
 // pmd/ppu.c's profile (pmd_glue.c): the renderer's parts, summed
 extern uint64_t (*gPpuTicks)(void);
@@ -453,6 +461,10 @@ static int SplitPalCheck(int *ver)
     return 1;
 }
 
+static int sListOk; // (the frame is being described for the drawing list: Ppu_DrawFramePmd, DrawSplit)
+void Ppu_ListFail(int why); // (pmd/listframe.c: the frame not listed, and why)
+enum { LIST_WHY_PALETTE = 100, LIST_WHY_VRAM };
+
 static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, int oy, int bg2Lines, uint16_t *noObj)
 {
     PpuB_SetLineRegs(NULL); // (the frame's setup from the live registers, as the first copy's)
@@ -506,6 +518,20 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         j->palVer = ver;
         j->bar = 0;
         TrackLine(j, 0);
+        if (sListOk) { // (the drawing list: the line described, from the live registers)
+            if (ver != 0) {
+                Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
+                sListOk = 0;
+            }
+            else {
+                if (gPortWideView)
+                    SetWideMaps();
+                if (line == 0)
+                    sListOk = Ppu_ListObjects(outH);
+                if (sListOk)
+                    sListOk = Ppu_ListLine(line);
+            }
+        }
         if (line == DISPLAY_HEIGHT - 1) {
             for (int s = DISPLAY_HEIGHT + oy; s < outH; s++) {
                 struct LineJob *b = &sJobs[s];
@@ -523,8 +549,13 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         }
         LineEnd();
     }
-    if (gPortDmaVideo & 2)
+    if (gPortDmaVideo & 2) {
         ok = 0;
+        if (sListOk) {
+            Ppu_ListFail(LIST_WHY_VRAM); // (tiles or sprites changed down the screen)
+            sListOk = 0;
+        }
+    }
     if (!ok) {
         sSplitSeqFrames = 60; // (VRAM/OAM written, or too many palette changes: one core for a while)
         static unsigned sFallbacks;
@@ -632,15 +663,28 @@ void Ppu_DrawFramePmd(uint16_t *out)
         memcpy(&bg2Line0.x, &REG_BASE[0x28], 4);
         memcpy(&bg2Line0.y, &REG_BASE[0x2C], 4);
     }
-    if (!dump && (gPortSplitHelper || gPortSplitTest) && sSplitSeqFrames == 0) {
+    // (the drawing list: described as the frame's interrupts run ahead of
+    // the drawing, DrawSplit; the frames it can take so far, the wide
+    // view's and the GBA-sized one's)
+    int listMode = dump ? 0 : gPortListMode;
+    if (!dump && (gPortSplitHelper || gPortSplitTest || listMode) && sSplitSeqFrames == 0) {
         sSplitZoom = zoom;
+        sListOk = listMode && !framed && !bars && !zoom && gPortBlackFrames <= 0;
+        if (listMode)
+            Ppu_ListBegin(outW, outH);
         DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines, zoomNoObj ? sNoObj : NULL);
         if (zoom)
             DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy, zoomNoObj ? sNoObj : NULL);
+        if (listMode)
+            Ppu_ListDone(sListOk, out, outW, outH);
         goto end;
     }
     if (sSplitSeqFrames > 0)
         sSplitSeqFrames--;
+    if (listMode) { // (not described: drawn on one core, below)
+        Ppu_ListBegin(outW, outH);
+        Ppu_ListDone(0, out, outW, outH);
+    }
     Ppu_SplitNone();
     for (int s = 0; s < oy; s++) {
         if (bg2Lines)
