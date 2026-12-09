@@ -506,8 +506,13 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             sTrY[i] = Sx28(sTrLY[i]);
         }
     }
+    uint64_t (*ticks)(void) = gPpuTicks; // (the profile: debug.txt)
+    uint64_t tIntr = 0, tSnap = 0, tList = 0;
     for (int line = 0; line < DISPLAY_HEIGHT; line++) {
+        uint64_t ta = ticks ? ticks() : 0;
         LineStart(line);
+        uint64_t tb = ticks ? ticks() : 0;
+        tIntr += tb - ta;
         if (sIntrRan || (gPortDmaVideo & 1)) {
             sIntrRan = 0;
             gPortDmaVideo &= ~1;
@@ -519,6 +524,8 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         j->palVer = ver;
         j->bar = 0;
         TrackLine(j, 0);
+        uint64_t tc = ticks ? ticks() : 0;
+        tSnap += tc - tb;
         if (sListOk) { // (the drawing list: the line described, from the live registers)
             if (ver != 0) {
                 Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
@@ -533,6 +540,8 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
                     sListOk = Ppu_ListLine(line);
             }
         }
+        uint64_t td = ticks ? ticks() : 0;
+        tList += td - tc;
         if (line == DISPLAY_HEIGHT - 1) {
             for (int s = DISPLAY_HEIGHT + oy; s < outH; s++) {
                 struct LineJob *b = &sJobs[s];
@@ -548,8 +557,14 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             memcpy(sPostRegs, REG_BASE, SPLIT_REGS);
             sPostBackdrop = PLTT[0];
         }
+        uint64_t te = ticks ? ticks() : 0;
         LineEnd();
+        if (ticks)
+            tIntr += ticks() - te;
     }
+    sProf[PROF_LINES_OTHER] += tIntr;
+    sProf[PROF_SNAPSHOT] += tSnap;
+    sProf[PROF_LIST] += tList;
     if (gPortDmaVideo & 2) {
         ok = 0;
         if (sListOk) {

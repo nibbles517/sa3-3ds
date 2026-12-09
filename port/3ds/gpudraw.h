@@ -18,7 +18,8 @@ bool GpuDraw_Init(int projLoc);
 // scaled, bilinear, through a canvas). Its textures are written first.
 void GpuDraw_List(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, int w, int h);
 
-// The meter (port.log): the time writing the textures took since the last call, ms per drawn list
-float GpuDraw_TakeUploadMs(uint32_t lists);
+// The meter (port.log): the time writing the textures took since the last
+// call, ms per drawn list (parts: where it went, as text)
+float GpuDraw_TakeUploadMs(uint32_t lists, char *parts, int size);
 
 #endif

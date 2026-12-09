@@ -27,6 +27,7 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <string.h>
+#include <stdio.h>
 #include "gpudraw.h"
 #include "../core/pmd/gpulist.h"
 #include "../core/pmd/bgcache.h"
@@ -52,6 +53,8 @@ static const bool sCanvasFlip = false;
 static uint16_t sGlMorton[8][8];  // (y, x) in a tile -> its place in the tile
 static uint8_t sGlPair[8][4];     // (y, x / 2) -> the place of texels x, x + 1 (together: Z order) in 32-bit words
 static u64 sGlUploadTicks;        // the meter: writing the textures
+static u64 sSumBg, sSumStrip, sSumObj, sSumFlush; // ... its parts, and the tiles written
+static uint32_t sSumTiles, sSumObjTiles;
 static u64 sGlFrameFlush;
 
 // The CPU's writes to linear memory, out of its cache for the GPU (through
@@ -456,6 +459,7 @@ static void GpuListUpload(const GpuList *l)
                     }
                 }
                 memcpy(GlTile(obj, tx, ty), buf32, sizeof(buf32));
+                sSumObjTiles++;
             }
         GlTouch(o->y, o->y + o->h);
     }
@@ -463,6 +467,11 @@ static void GpuListUpload(const GpuList *l)
     u64 t3 = svcGetSystemTick();
     sGlFrameObj = t3 - t2;
     sGlUploadTicks += t3 - start;
+    sSumBg += sGlFrameBg;
+    sSumStrip += sGlFrameStrip;
+    sSumObj += sGlFrameObj;
+    sSumFlush += sGlFrameFlush;
+    sSumTiles += (uint32_t)sGlFrameTiles;
 }
 
 // A texture coordinate: v at the top edge of image row y (v = 0: the top row,
@@ -712,9 +721,14 @@ void GpuDraw_List(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, i
         GpuDrawCanvas(target, proj, l, l->quads, l->quadCount, 255, x, y, w, h);
 }
 
-float GpuDraw_TakeUploadMs(uint32_t lists)
+float GpuDraw_TakeUploadMs(uint32_t lists, char *parts, int size)
 {
-    float ms = lists ? (float)sGlUploadTicks * 1000.0f / SYSCLOCK_ARM11 / lists : 0.0f;
-    sGlUploadTicks = 0;
+    float k = lists ? 1000.0f / SYSCLOCK_ARM11 / lists : 0.0f;
+    float ms = (float)sGlUploadTicks * k;
+    snprintf(parts, size, "backgrounds %.2f (%lu tiles) strips %.2f sprites %.2f (%lu tiles), of which flushing %.2f",
+             (double)(sSumBg * k), (unsigned long)(lists ? sSumTiles / lists : 0), (double)(sSumStrip * k),
+             (double)(sSumObj * k), (unsigned long)(lists ? sSumObjTiles / lists : 0), (double)(sSumFlush * k));
+    sGlUploadTicks = sSumBg = sSumStrip = sSumObj = sSumFlush = 0;
+    sSumTiles = sSumObjTiles = 0;
     return ms;
 }

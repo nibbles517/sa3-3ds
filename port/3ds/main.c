@@ -86,6 +86,7 @@ static u64 sPartTicks[T_COUNT];
 static u64 sFrameTicks[T_COUNT], sWorst[T_COUNT];
 static u64 sMarkTick;
 static u32 sMeterFrames, sMeterLate, sMeterDrawn, sMeterListed;
+static u64 sListDescribe, sListGpuWait; // (GPU Drawing: listed frames' describing (the draw part), waiting for the GPU)
 static u64 sMeterStart;
 static float sFps, sDrawnFps;
 static u64 sProfTotal[PROF_COUNT];
@@ -193,10 +194,12 @@ static void MeterEndFrame(void)
         Backend_Log("  slowest frame, ms:%s", worst);
         uint64_t prof[PROF_COUNT];
         Port_TakeProfile(prof);
-        Backend_Log("  drawing, ms per drawn frame: backgrounds %.2f sprites %.2f compose %.2f prepare %.2f interrupts %.2f",
+        Backend_Log("  drawing, ms per drawn frame: backgrounds %.2f sprites %.2f compose %.2f prepare %.2f interrupts %.2f"
+                    " line copies %.2f describing %.2f",
                     (double)TicksToMs(prof[PROF_BG], sMeterDrawn), (double)TicksToMs(prof[PROF_OBJ], sMeterDrawn),
                     (double)TicksToMs(prof[PROF_COMPOSE], sMeterDrawn), (double)TicksToMs(prof[PROF_PREPARE], sMeterDrawn),
-                    (double)TicksToMs(prof[PROF_LINES_OTHER], sMeterDrawn));
+                    (double)TicksToMs(prof[PROF_LINES_OTHER], sMeterDrawn), (double)TicksToMs(prof[PROF_SNAPSHOT], sMeterDrawn),
+                    (double)TicksToMs(prof[PROF_LIST], sMeterDrawn));
         uint32_t st[STAT_COUNT];
         Port_TakeStats(st);
         float lines = st[STAT_LINES] ? (float)st[STAT_LINES] : 1.0f, frames = sMeterDrawn ? (float)sMeterDrawn : 1.0f;
@@ -211,18 +214,28 @@ static void MeterEndFrame(void)
                     (double)(st[STAT_BG_CACHED] / frames), (double)(st[STAT_BG_DIRECT] / frames),
                     (double)(st[STAT_BG_MOSAIC] / frames), (double)(st[STAT_BG_AFFINE] / frames));
         if (sGpuDraw) {
-            char why[200];
+            char why[200], parts[200];
             unsigned others;
             int listed = Port_GpuListMeter(why, sizeof(why), &others);
-            Backend_Log("  gpu drawing: %d of %lu drawn frames, textures %.2f ms a frame; not listed:%s", listed,
-                        (unsigned long)sMeterDrawn, (double)GpuDraw_TakeUploadMs((uint32_t)listed), others ? why : " none");
+            float up = GpuDraw_TakeUploadMs((uint32_t)listed, parts, sizeof(parts));
+            Backend_Log("  gpu drawing: %d of %lu drawn frames; per listed frame: describing %.2f ms, textures %.2f ms"
+                        " (%s), waiting for the GPU %.2f ms; not listed:%s", listed, (unsigned long)sMeterDrawn,
+                        (double)TicksToMs(sListDescribe, listed), (double)up, parts,
+                        (double)TicksToMs(sListGpuWait, listed), others ? why : " none");
         }
     } else if (sLog) {
         uint64_t prof[PROF_COUNT];
         uint32_t st[STAT_COUNT];
         Port_TakeProfile(prof); // (only the logged second's)
         Port_TakeStats(st);
+        if (sGpuDraw) {
+            char why[200];
+            unsigned others;
+            Port_GpuListMeter(why, sizeof(why), &others);
+            GpuDraw_TakeUploadMs(0, why, sizeof(why));
+        }
     }
+    sListDescribe = sListGpuWait = 0;
     (void)sProfTotal;
     memset(sPartTicks, 0, sizeof(sPartTicks));
     memset(sWorst, 0, sizeof(sWorst));
@@ -717,8 +730,11 @@ void Backend_PresentList(int width, int height)
         outH = TOP_H;
     int ox = (TOP_W - outW) / 2;
     int oy = (TOP_H - outH) / 2;
+    sListDescribe += sMarkTick - sDrawStartTick;
+    u64 w0 = svcGetSystemTick();
     C3D_FrameBegin(0); // (waits for the last frame: the GPU is done with the textures)
     GpuWaitForSwap();
+    sListGpuWait += svcGetSystemTick() - w0;
     GpuDraw_List(sTargetTop, &sProjTop, ox, oy, outW, outH);
     sListedLast = true;
     sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
@@ -826,7 +842,10 @@ uint16_t Backend_PollKeys(void)
 // (and at start) some silence goes in first, to build the lead up again.
 // The 3DS refreshes at ~59.83 Hz, a little slower than the 48 kHz played
 // out takes 800 samples a frame: the rate it is played at follows how much
-// is queued, to keep the lead about the same (a fraction of a percent).
+// is queued, slowly (over a couple of seconds) and by 0.4% at most, to keep
+// the lead about the same. (Following it faster, by up to 1%, bent the
+// pitch audibly up and down around slowdowns.) Far too much queued (the
+// game caught up after a slowdown): a frame's sound is left out.
 #define AUDIO_LEAD 4
 
 static int sAudioRate;
@@ -893,12 +912,14 @@ void Backend_QueueAudio(const int16_t *stereo, int count, int rate)
         queued = AUDIO_LEAD - 1;
         sAudioQueued = AUDIO_LEAD;
     }
-    sAudioQueued += ((float)queued - sAudioQueued) / 32.0f;
-    float adjust = 1.0f + 0.01f * (sAudioQueued - (AUDIO_LEAD - 0.5f));
-    if (adjust < 0.99f)
-        adjust = 0.99f;
-    else if (adjust > 1.01f)
-        adjust = 1.01f;
+    if (queued >= AUDIO_LEAD + 6)
+        return; // (far ahead: this frame's left out)
+    sAudioQueued += ((float)queued - sAudioQueued) / 128.0f;
+    float adjust = 1.0f + 0.002f * (sAudioQueued - (AUDIO_LEAD - 0.5f));
+    if (adjust < 0.996f)
+        adjust = 0.996f;
+    else if (adjust > 1.004f)
+        adjust = 1.004f;
     float playRate = (float)rate * adjust;
     float change = playRate - sAudioPlayRate;
     if (rate != sAudioRate || change > 2.0f || change < -2.0f) {
@@ -907,7 +928,6 @@ void Backend_QueueAudio(const int16_t *stereo, int count, int rate)
         ndspChnSetRate(0, playRate);
     }
     AudioAdd(stereo, count);
-    // (every buffer still queued: the game is running ahead; this chunk is dropped)
 }
 
 // --- Saves -------------------------------------------------------------------------

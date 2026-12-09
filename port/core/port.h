@@ -70,7 +70,8 @@ void Ppu_RunFrameUndrawn(void);
 // --- Profiling (only while switched on: it costs a little) ----------------------
 // Where drawing time goes, summed since the last Port_TakeProfile: the parts
 // below, in ticks of the function given.
-enum { PROF_BG, PROF_OBJ, PROF_COMPOSE, PROF_PREPARE, PROF_LINES_OTHER, PROF_COUNT };
+enum { PROF_BG, PROF_OBJ, PROF_COMPOSE, PROF_PREPARE, PROF_LINES_OTHER, PROF_LIST, PROF_SNAPSHOT, PROF_COUNT };
+// (PROF_LIST: describing frames for the drawing list; PROF_SNAPSHOT: the two-core drawing's copies of each line's registers)
 void Port_SetProfiling(uint64_t (*ticks)(void)); // NULL: off
 void Port_TakeProfile(uint64_t out[PROF_COUNT]);
 // ... and the renderer's counts since the last call (same order as
