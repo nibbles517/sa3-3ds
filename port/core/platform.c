@@ -190,10 +190,14 @@ void VBlankIntrWait(void)
     sStep = STEP_DRAW;
     if (Backend_ShouldDraw()) {
         Backend_DrawStart();
+        gPortListMode = Backend_GpuListMode();
         Ppu_DrawFramePmd(sFrame);
         REG_VCOUNT = DISPLAY_HEIGHT + 1; // in VBlank
         sStep = STEP_PRESENT;
-        Backend_Present(sFrame, Port_DisplayWidth(), Port_DisplayHeight());
+        if (gPortFrameListed) // (GPU Drawing: the frame's list, drawn by the backend)
+            Backend_PresentList(Port_DisplayWidth(), Port_DisplayHeight());
+        else
+            Backend_Present(sFrame, Port_DisplayWidth(), Port_DisplayHeight());
     } else {
         Backend_Mark(MARK_GAME);
         Ppu_RunFrameUndrawn();

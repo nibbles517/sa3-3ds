@@ -52,6 +52,16 @@ void Port_Describe(char *buf, int size);
 // Ppu_DrawFramePmd: pmd-red-3ds's renderer (ppu_frame.c, pmd/), 240x160 only.
 // Ppu_DrawFrameSdl: sa3's own (ppu_sdl.c), any size.
 void Ppu_DrawFramePmd(uint16_t *out);
+// GPU Drawing (pmd/gpulist.h): gPortListMode, as Backend_GpuListMode says
+// (0 off; 3 the backend draws listed frames: the frame isn't drawn into out,
+// gPortFrameListed is set, and Backend_PresentList is called instead of
+// Backend_Present; the host runner's 1 and 2: listed frames counted, and
+// checked against the renderer's picture)
+extern int gPortListMode, gPortFrameListed;
+// The meter: frames listed since the last call, and why the others weren't (text)
+int Port_GpuListMeter(char *buf, int size, unsigned *notListed);
+// The host runner: the last list drawn in software (GpuList_Draw)
+void Port_GpuListDrawSoftware(uint16_t *dst, int stride);
 void Ppu_DrawFrameSdl(uint16_t *out);
 // A frame not drawn (frame skip): the same line-by-line interrupts and HBlank
 // DMAs, so the game's mid-frame effects run as always, but no pixels.
@@ -123,6 +133,12 @@ extern int gPortSplitHelper, gPortSplitTest;
 bool Backend_ShouldDraw(void);
 // The finished picture: width x height GBA colours (BGR555).
 void Backend_Present(const uint16_t *frame, int width, int height);
+// GPU Drawing: 3 if the backend draws the frames the core can describe as a
+// drawing list (gpulist.h), else 0 (asked before each frame); a described
+// frame (width x height) is then given to Backend_PresentList (the list:
+// pmd/gpulist.h's gGpuList), not drawn.
+int Backend_GpuListMode(void);
+void Backend_PresentList(int width, int height);
 uint16_t Backend_PollKeys(void); // PORT_KEY_* bits, active high
 // End of a frame: shows it, waits for the screen's refresh, services the OS
 // (may exit the program).

@@ -198,6 +198,17 @@ void Backend_HelperWait(void) { }
 void Backend_HelperSignal(void) { }
 void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1) { (void)frame; (void)width; (void)y0; (void)y1; }
 
+// GPU Drawing (SA3HOST_LIST): 1 and 2 the core's counting and checking;
+// 3 as the 3DS, the listed frames given here, drawn from their list in software
+static int sListMode;
+int Backend_GpuListMode(void) { return sListMode; }
+void Backend_PresentList(int width, int height)
+{
+    static uint16_t pic[400 * 240];
+    Port_GpuListDrawSoftware(pic, width);
+    Backend_Present(pic, width, height);
+}
+
 void Backend_Present(const uint16_t *frame, int width, int height)
 {
     static int timeOn = -1;
@@ -403,10 +414,8 @@ int main(int argc, char **argv)
         gPortSplitTest = atoi(getenv("SA3HOST_SPLIT"));
     // (the drawing list: 1, the frames it takes counted; 2, also drawn from
     // it in software and checked against the renderer's picture)
-    if (getenv("SA3HOST_LIST")) {
-        extern int gPortListMode;
-        gPortListMode = atoi(getenv("SA3HOST_LIST"));
-    }
+    if (getenv("SA3HOST_LIST"))
+        sListMode = atoi(getenv("SA3HOST_LIST"));
     LoadScript(argv[1]);
     if (argc > 2)
         sOutDir = argv[2];

@@ -23,6 +23,7 @@ int Ppu_ListObjects(int lines);
 void Ppu_ListBegin(int w, int h);
 void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH);
 extern int gPortListMode;
+int gPortFrameListed; // (port.h: the frame was described, not drawn: Backend_PresentList)
 
 // pmd/ppu.c's profile (pmd_glue.c): the renderer's parts, summed
 extern uint64_t (*gPpuTicks)(void);
@@ -564,6 +565,15 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
                         (gPortDmaVideo & 2) ? "VRAM/OAM written" : "palettes changed too often", sFallbacks);
     }
 
+    // GPU Drawing: a frame described is drawn by the backend, not here
+    if (sListOk && gPortListMode == 3) {
+        memcpy(sPostRegs, REG_BASE, SPLIT_REGS);
+        sDrawing = 0;
+        Ppu_SetLineRegs(NULL);
+        Ppu_SetLinePalette(NULL, 0);
+        return; // (the worker told: Ppu_SplitNone, platform.c)
+    }
+
     // The lines, on both cores
     sSplitOut = out;
     sSplitOutW = outW;
@@ -677,10 +687,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
             DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy, zoomNoObj ? sNoObj : NULL);
         if (listMode)
             Ppu_ListDone(sListOk, out, outW, outH);
+        gPortFrameListed = listMode == 3 && sListOk;
         goto end;
     }
     if (sSplitSeqFrames > 0)
         sSplitSeqFrames--;
+    gPortFrameListed = 0;
     if (listMode) { // (not described: drawn on one core, below)
         Ppu_ListBegin(outW, outH);
         Ppu_ListDone(0, out, outW, outH);

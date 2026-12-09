@@ -114,10 +114,18 @@ APP_AUTHOR := SAT-R / sa3-3ds
 PORT_BUILD ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 3DS_ELF := $(BUILD)/sa3-3ds.elf
 
-$(3DS_OBJ)/main.o: port/3ds/main.c port/3ds/present_shbin.h port/core/port.h
+$(3DS_OBJ)/main.o: port/3ds/main.c port/3ds/present_shbin.h port/3ds/gpudraw.h port/core/port.h
 	@mkdir -p $(dir $@)
 	@$(CC_3DS) -O2 -g -Wall $(ARCH_3DS) -D__3DS__ -DPORT_BUILD='"$(PORT_BUILD)"' -I$(CTRU)/include -c $< -o $@
 	@echo "  CC   $<"
+
+# GPU Drawing (the drawing list on the GPU): the 3DS side
+$(3DS_OBJ)/gpudraw.o: port/3ds/gpudraw.c port/3ds/gpudraw.h port/core/pmd/gpulist.h port/core/pmd/bgcache.h
+	@mkdir -p $(dir $@)
+	@$(CC_3DS) -O2 -g -Wall $(ARCH_3DS) -D__3DS__ -I$(CTRU)/include -c $< -o $@
+	@echo "  CC   $<"
+
+3DS_OBJS := $(3DS_OBJ)/main.o $(3DS_OBJ)/gpudraw.o
 
 $(PRELINK):
 	@echo "Missing $(PRELINK). Put sa3-game.o in the build folder (or run make prelink)."
@@ -130,18 +138,18 @@ LINK_3DS = $(CC_3DS) -specs=3dsx.specs -g $(ARCH_3DS) -Wl,--no-warn-rwx-segments
 NM_3DS   := $(DEVKITARM)/bin/arm-none-eabi-nm
 # (Without python3, as in a plain devkitPro shell, it is linked once, without.)
 PYTHON_3DS := $(shell command -v python3 2>/dev/null)
-$(3DS_ELF): $(3DS_OBJ)/main.o $(PRELINK) tools/crash_syms.py
+$(3DS_ELF): $(3DS_OBJS) $(PRELINK) tools/crash_syms.py
 ifneq ($(PYTHON_3DS),)
-	@$(LINK_3DS) -o $(BUILD)/sa3-3ds-nosyms.elf $(3DS_OBJ)/main.o $(PRELINK) -L$(CTRU)/lib -lcitro3d -lctru -lm
+	@$(LINK_3DS) -o $(BUILD)/sa3-3ds-nosyms.elf $(3DS_OBJS) $(PRELINK) -L$(CTRU)/lib -lcitro3d -lctru -lm
 	@$(PYTHON_3DS) tools/crash_syms.py $(NM_3DS) $(BUILD)/sa3-3ds-nosyms.elf > $(3DS_OBJ)/syms.s
 	@$(CC_3DS) $(ARCH_3DS) -c $(3DS_OBJ)/syms.s -o $(3DS_OBJ)/syms.o
 	@$(LINK_3DS) -Wl,-Map,$(BUILD)/sa3-3ds.map \
-		-o $@ $(3DS_OBJ)/main.o $(PRELINK) $(3DS_OBJ)/syms.o -L$(CTRU)/lib -lcitro3d -lctru -lm
+		-o $@ $(3DS_OBJS) $(PRELINK) $(3DS_OBJ)/syms.o -L$(CTRU)/lib -lcitro3d -lctru -lm
 	@$(PYTHON_3DS) tools/crash_syms.py $(NM_3DS) $(BUILD)/sa3-3ds-nosyms.elf --check $@
 	@rm -f $(BUILD)/sa3-3ds-nosyms.elf
 else
 	@$(LINK_3DS) -Wl,-Map,$(BUILD)/sa3-3ds.map \
-		-o $@ $(3DS_OBJ)/main.o $(PRELINK) -L$(CTRU)/lib -lcitro3d -lctru -lm
+		-o $@ $(3DS_OBJS) $(PRELINK) -L$(CTRU)/lib -lcitro3d -lctru -lm
 endif
 	@echo "  LD   $@"
 

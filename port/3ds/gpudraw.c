@@ -1,0 +1,720 @@
+// GPU Drawing (gpudraw.h): the drawing list (port/core/pmd/gpulist.h) on
+// the GPU. pmd-red-3ds's (port/3ds/main.c, "GPU Drawing", docs/GPU.md), for
+// sa3-3ds: one screen, no screen change fade (level 255), no stereo 3D.
+//
+// A frame the core could describe is drawn by the GPU straight onto the
+// screen at the picture's place (scaled: into a canvas 1:1 first, then the
+// canvas on the screen, bilinear): the backdrop, then the list's rectangles
+// back to front. Its textures are in linear memory, written by the CPU in
+// the GPU's own layout (8x8 tiles, the pixels of each in Z order), as
+// RGBA5551 (alpha 0: transparent):
+//   - one per background cache (512x512): only its tiles that changed (the
+//     cache marks them, gpuDirty) and that the frame shows are written;
+//   - the strip and sprite textures: only where the frame's rectangles read.
+// They are written just before the GPU draws the frame (after
+// C3D_FrameBegin: the GPU is done with the last one).
+//
+// Transparent texels are left out by the alpha test. Alpha blending, as the
+// list says: the stencil buffer holds, per pixel, whether what is there is a
+// second target (cleared to the backdrop's); a rectangle that isn't a first
+// target covers what is there and sets it to whether it is a second target;
+// one that is draws where it is 0 as it is, then where it is 1 blended with
+// what is there (the blend colour: eva, evb), setting it to 0.
+//
+// Rows: texture coordinate v = y / 512 for the image's row y, which the GPU
+// reads from memory row 511 - y: the rows are written bottom row first.
+
+#include <3ds.h>
+#include <citro3d.h>
+#include <string.h>
+#include "gpudraw.h"
+#include "../core/pmd/gpulist.h"
+#include "../core/pmd/bgcache.h"
+
+void Backend_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+#define GL_TEX 512 // every list texture is 512x512
+static C3D_Tex sGlBg[4], sGlStrip, sGlObj;
+static const bool sGlFlip = true; // (the rows bottom first: see above)
+static int sProjLoc;
+static int sGlFrameW, sGlFrameH, sGlOx, sGlOy; // where the list goes in the frame (the frame: the list's own size)
+// Scaled (the picture not 1:1 on the screen): the list is drawn 1:1 into the
+// canvas, a texture the GPU draws into, which is then drawn on the screen
+// scaled, bilinear (drawing the list's rectangles scaled, each texture's
+// texels blended with their neighbours would blend in what is past each
+// rectangle: the next tile, a sprite's transparent edge).
+#define CANVAS_W 512
+#define CANVAS_H 256
+static C3D_Tex sCanvas;
+static C3D_RenderTarget *sCanvasTarget;
+static C3D_Mtx sProjCanvas;
+static const bool sCanvasFlip = false;
+static uint16_t sGlMorton[8][8];  // (y, x) in a tile -> its place in the tile
+static uint8_t sGlPair[8][4];     // (y, x / 2) -> the place of texels x, x + 1 (together: Z order) in 32-bit words
+static u64 sGlUploadTicks;        // the meter: writing the textures
+static u64 sGlFrameFlush;
+
+// The CPU's writes to linear memory, out of its cache for the GPU (through
+// the kernel, on this core; GSP's way waits for the system core)
+static void GlFlushRange(const void *p, u32 size)
+{
+    if (R_FAILED(svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)p, size)))
+        GSPGPU_FlushDataCache(p, size);
+}
+
+bool GpuDraw_Init(int projLoc)
+{
+    sProjLoc = projLoc;
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++)
+            sGlMorton[y][x] = (uint16_t)((x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3));
+    for (int y = 0; y < 8; y++)
+        for (int k = 0; k < 4; k++)
+            sGlPair[y][k] = (uint8_t)(sGlMorton[y][2 * k] >> 1);
+    C3D_Tex *all[6] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj };
+    for (int i = 0; i < 6; i++) {
+        if (!C3D_TexInit(all[i], GL_TEX, GL_TEX, GPU_RGBA5551)) { // (linear memory)
+            Backend_Log("gpu drawing: not available (no memory for its textures)");
+            for (int k = 0; k < i; k++)
+                C3D_TexDelete(all[k]);
+            return false;
+        }
+        memset(all[i]->data, 0, GL_TEX * GL_TEX * 2);
+        GlFlushRange(all[i]->data, GL_TEX * GL_TEX * 2);
+        C3D_TexSetFilter(all[i], GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(all[i], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    }
+    // The canvas (in VRAM, as the screen's buffers; with a stencil buffer)
+    if (C3D_TexInitVRAM(&sCanvas, CANVAS_W, CANVAS_H, GPU_RGBA8)) {
+        sCanvasTarget = C3D_RenderTargetCreateFromTex(&sCanvas, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24_STENCIL8);
+        if (sCanvasTarget == NULL)
+            C3D_TexDelete(&sCanvas);
+    }
+    if (sCanvasTarget != NULL) {
+        C3D_TexSetFilter(&sCanvas, GPU_LINEAR, GPU_LINEAR);
+        C3D_TexSetWrap(&sCanvas, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        // Its pixels, y down (as citro2d draws into a texture): row y is at v = 1 - y / CANVAS_H
+        Mtx_Ortho(&sProjCanvas, 0.0f, CANVAS_W, CANVAS_H, 0.0f, 1.0f, -1.0f, true);
+    }
+    else
+        Backend_Log("gpu drawing: no canvas (scaled: each rectangle scaled)");
+    Backend_Log("gpu drawing: ready");
+    return true;
+}
+
+// GBA BGR555 (bit 15: transparent) -> RGBA5551
+static inline uint16_t To5551(uint16_t c)
+{
+    if (c & 0x8000)
+        return 0;
+    return (uint16_t)(((c & 0x1F) << 11) | ((c & 0x3E0) << 1) | ((c >> 9) & 0x3E) | 1);
+}
+
+// Two pixels at once (the low half: the left one), as To5551
+static inline uint32_t To5551x2(uint32_t p)
+{
+    uint32_t clear = ((p >> 15) & 0x00010001u) * 0xFFFFu; // (bit 15: transparent)
+    uint32_t c = ((p & 0x001F001Fu) << 11) | ((p & 0x03E003E0u) << 1) | ((p >> 9) & 0x003E003Eu) | 0x00010001u;
+    return c & ~clear;
+}
+
+// Texel (x, y) of a list texture: not needed here
+// The rows of a texture written since the last flush (in memory order)
+static int sGlLo, sGlHi;
+static void GlTouch(int y0, int y1) // (image rows y0 .. y1 - 1)
+{
+    int a = sGlFlip ? GL_TEX - y1 : y0, b = sGlFlip ? GL_TEX - y0 : y1;
+    a &= ~7;
+    b = (b + 7) & ~7;
+    if (a < sGlLo) sGlLo = a;
+    if (b > sGlHi) sGlHi = b;
+}
+static void GlFlush(C3D_Tex *t)
+{
+    if (sGlHi > sGlLo) {
+        u64 t0 = svcGetSystemTick();
+        GlFlushRange((uint16_t *)t->data + sGlLo * GL_TEX, (sGlHi - sGlLo) * GL_TEX * 2);
+        sGlFrameFlush += svcGetSystemTick() - t0;
+    }
+    sGlLo = GL_TEX;
+    sGlHi = 0;
+}
+
+
+// The list's textures. Colours come from the list's base palette (as
+// RGBA5551: sGlLut), so during a fade (only its amount changes) nothing is
+// written again. Backgrounds: their tiles that the frame's rectangles show
+// and that changed: decoded again (gpuDirty, the cache's) or using a palette
+// bank whose base colours changed (added to gpuDirty here); the others stay
+// marked until they're shown. Then the strips (pixels) and the sprites
+// (colour numbers) where the rectangles read.
+static uint16_t sGlLut[512], sGlLastBase[512];
+static bool sGlLastBaseOk;
+
+// The colour of each colour number as a background tile's texel: sGlLut
+// with colour 0 clear (and, 16 colours a bank, the wide map's black: 0x10)
+static uint16_t sGlLut16[256], sGlLut256[256];
+
+// A tile's 64 texels are together in the texture, in Z order. They're made
+// in a buffer first and copied whole: the texture's memory isn't in the
+// cache, and 64 scattered 2-byte writes to it cost far more than one copy.
+static inline uint16_t *GlTile(uint16_t *tex, int tx, int ty)
+{
+    return tex + (((sGlFlip ? GL_TEX / 8 - 1 - ty : ty) * (GL_TEX / 8) + tx) << 6);
+}
+
+// The colours each background tile in the GPU's textures uses (made when
+// it is written): 16 colours a bank, bit n: colour n of its bank (not 0);
+// 256 colours, bit n: one of colours 16n..16n+15 (not 0). A palette change
+// writes again only the tiles using a changed colour, without reading them.
+static uint16_t sGlTileUse[4][64][64];
+
+// Each colour number's texel (low half) and its bit of sGlTileUse (high
+// half), 16 colours a bank and 256: a texel is one look-up (the bench on an
+// Old 3DS: making a tile was most of writing one, and not the memory's
+// waiting: the arithmetic per texel)
+static uint32_t sGlTab16[256], sGlTab256[256];
+
+// A tile of colour numbers (8 rows, BGC_STRIDE apart) into buf32 in the
+// texture's layout; returns the colours it uses (sGlTileUse)
+static inline unsigned GlMakeIdx(const uint8_t *idx, const uint32_t *tab, uint32_t *buf32)
+{
+    uint32_t use = 0;
+    for (int r = 0; r < 8; r++, idx += BGC_STRIDE) {
+        int y = sGlFlip ? 7 - r : r;
+        uint32_t *o = buf32 + ((y & 1) | ((y & 2) << 1) | ((y & 4) << 2)); // (texels x, x + 1: o[0], o[2], o[8], o[10])
+        uint32_t w0, w1;
+        memcpy(&w0, idx, 4);
+        memcpy(&w1, idx + 4, 4);
+        uint32_t e0 = tab[w0 & 0xFF], e1 = tab[(w0 >> 8) & 0xFF], e2 = tab[(w0 >> 16) & 0xFF], e3 = tab[w0 >> 24];
+        uint32_t e4 = tab[w1 & 0xFF], e5 = tab[(w1 >> 8) & 0xFF], e6 = tab[(w1 >> 16) & 0xFF], e7 = tab[w1 >> 24];
+        o[0] = (e0 & 0xFFFF) | (e1 << 16);
+        o[2] = (e2 & 0xFFFF) | (e3 << 16);
+        o[8] = (e4 & 0xFFFF) | (e5 << 16);
+        o[10] = (e6 & 0xFFFF) | (e7 << 16);
+        use |= e0 | e1 | e2 | e3 | e4 | e5 | e6 | e7;
+    }
+    return use >> 16;
+}
+
+static void GlBgTile(BgCache *c, int layer, uint16_t *tex, int tx, int ty)
+{
+    uint32_t buf32[32];
+    int x0 = tx * 8, y0 = ty * 8;
+    if (c->indexOk) // (colour numbers: 0 is clear, as their pixels say)
+        sGlTileUse[layer][ty][tx] = (uint16_t)GlMakeIdx(&c->idx[y0 * BGC_STRIDE + x0],
+                                                         c->color256 ? sGlTab256 : sGlTab16, buf32);
+    else {
+        const uint16_t *px = &c->px[y0 * BGC_STRIDE + x0];
+        for (int r = 0; r < 8; r++, px += BGC_STRIDE) {
+            const uint8_t *m = sGlPair[sGlFlip ? 7 - r : r];
+            for (int k = 0; k < 4; k++)
+                buf32[m[k]] = To5551x2(px[2 * k] | ((uint32_t)px[2 * k + 1] << 16));
+        }
+    }
+    memcpy(GlTile(tex, tx, ty), buf32, sizeof(buf32));
+    GlTouch(y0, y0 + 8);
+}
+
+static bool sGlNoBudget;
+static int sGlFramePalTiles; // (... of which a palette animation's)
+static int sGlFrameTiles; // (the slow frame lines: this frame's texture writing)
+static u64 sGlFrameBg, sGlFrameStrip, sGlFrameObj;
+
+static void GpuListUpload(const GpuList *l)
+{
+    u64 start = svcGetSystemTick();
+    sGlFrameTiles = 0;
+    sGlFramePalTiles = 0;
+    sGlFrameFlush = 0;
+
+    // The base palette's colours; the BG and OBJ banks whose colours changed
+    // (and which BG colours: a palette animation changes a few of a bank's)
+    static uint8_t changedEntry[256];
+    unsigned changedBanks = 0, changedObj = 0;
+    for (int i = 0; i < 512; i++) {
+        uint16_t b = l->base[i];
+        int changed = !sGlLastBaseOk || b != sGlLastBase[i];
+        if (i < 256)
+            changedEntry[i] = (uint8_t)changed;
+        if (changed) {
+            if (i < 256)
+                changedBanks |= 1u << (i >> 4);
+            else
+                changedObj |= 1u << ((i - 256) >> 4);
+            sGlLastBase[i] = b;
+        }
+        sGlLut[i] = (uint16_t)(To5551(b) | 1);
+    }
+    sGlLastBaseOk = true;
+    // Which colours changed, as sGlTileUse has them: 16 colours a bank (each
+    // bank's colours 1-15), 256 colours (the groups of 16)
+    uint16_t changed16[16] = { 0 }, changed256 = 0;
+    int changedCount = 0;
+    for (int i = 0; i < 256; i++)
+        if (changedEntry[i]) {
+            changedCount++;
+            if (i & 15)
+                changed16[i >> 4] |= (uint16_t)(1u << (i & 15));
+            if (i)
+                changed256 |= (uint16_t)(1u << (i >> 4));
+        }
+    memcpy(sGlLut16, sGlLut, sizeof(sGlLut16));
+    memcpy(sGlLut256, sGlLut, sizeof(sGlLut256));
+    sGlLut16[0] = sGlLut256[0] = 0;
+    sGlLut16[0x10] = 1; // (the wide map's black)
+    for (int n = 0; n < 256; n++) {
+        sGlTab16[n] = sGlLut16[n] | ((n & 15) ? 1u << (16 + (n & 15)) : 0); // (colour 0 of a bank: clear, or the black)
+        sGlTab256[n] = sGlLut256[n] | (n ? 1u << (16 + (n >> 4)) : 0);
+    }
+    // The tiles using a changed colour: written again when shown (a tile
+    // already marked will be written anyway, and its sGlTileUse is old).
+    // A palette animation (the base colours changing, steady or under a
+    // fade) can change hundreds of tiles every few frames (the world map:
+    // ~800 every 6; the ground maps: ~575 every 10, also while they fade in
+    // and out, where it was the fades' stutter), a few microseconds each on
+    // an Old 3DS: those are written a part a frame (sGlPalPending), a tile
+    // a frame or two late at most. (A new scene's tiles are decoded again:
+    // gpuDirty, not spread.)
+    static uint32_t sGlPalPending[4][64][2];
+    static bool sGlPalAny[4];
+    // (Not when the base colours change meaning: from or to the palettes as
+    // they are (GPU_PAL_OTHER: a fade the GPU can't do, the dungeon's
+    // brightness at times), or after a black or held frame: every tile
+    // changes then, and written a part a frame the dungeon's first floor
+    // came in in chunks, some still in the old colours.)
+    static int sGlLastClass = -1;
+    // (Nor when most colours change at once: a scene writing its palette
+    // over, not animating it (the ending's flash to white and back, the team
+    // base faded in by its colours), whose tiles left in the old colours
+    // showed as blocks for frames. A palette animation changes a few.)
+    // (Nor when the colours change again within a few frames: an animation
+    // changing them every frame or two (the personality test's colours
+    // cycling across the whole screen) never caught up, 250 tiles a frame,
+    // and the screen's bottom showed old colours in a band.)
+    static int sGlFramesSincePal = 1 << 20;
+    bool recent = sGlFramesSincePal < 4;
+    if (changedCount > 0)
+        sGlFramesSincePal = 0;
+    else if (sGlFramesSincePal < (1 << 20))
+        sGlFramesSincePal++;
+    bool spread = l->palette != GPU_PAL_OTHER && sGlLastClass >= 0 && sGlLastClass != GPU_PAL_OTHER
+                  && changedCount <= 48 && !recent;
+    sGlLastClass = (l->quadCount == 0 || sGlNoBudget) ? -1 : l->palette;
+    for (int b = 0; !spread && b < 4; b++) // (tiles still waiting from a palette animation: now, whole)
+        if (sGlPalAny[b]) {
+            for (int ty = 0; ty < 64; ty++)
+                for (int w = 0; w < 2; w++) {
+                    gBgCache[b].gpuDirty[ty][w] |= sGlPalPending[b][ty][w];
+                    sGlPalPending[b][ty][w] = 0;
+                }
+            sGlPalAny[b] = false;
+            gBgCache[b].gpuAny = 1;
+        }
+    for (int b = 0; changedBanks && b < 4; b++) {
+        BgCache *c = &gBgCache[b];
+        if (!c->valid || !c->indexOk)
+            continue; // (no colour numbers: their pixels, marked by the cache)
+        int any = 0;
+        for (int ty = 0; ty < c->tilesH; ty++) {
+            const uint16_t *use = sGlTileUse[b][ty];
+            uint32_t *dirty = spread ? sGlPalPending[b][ty] : c->gpuDirty[ty];
+            for (int tx = 0; tx < c->tilesW; tx++) {
+                unsigned ch = c->color256 ? changed256 : changed16[c->entry[ty * 64 + tx] >> 12];
+                if (use[tx] & ch) {
+                    dirty[tx >> 5] |= 1u << (tx & 31);
+                    any = 1;
+                }
+            }
+        }
+        if (any) {
+            if (spread)
+                sGlPalAny[b] = true;
+            else
+                c->gpuAny = 1;
+        }
+    }
+
+    // While a fade has the screen black (or nearly: under 10%), little shows:
+    // a scene's new tiles (which come with its new palette, on the first
+    // frame of its fade in) are written a part a frame instead of all at
+    // once; one not written yet shows its old tile at that brightness
+    int dark = l->fadeOn && !(l->fade.add[0] | l->fade.add[1] | l->fade.add[2]);
+    // (spread only over frames that show nothing: black. Spread over dim
+    // ones, a dungeon's first floor faded in half a screen at a time)
+    int budget = dark && l->fade.mul == 0 ? 400 : 1 << 30;
+    int palBudget = 250;
+    if (sGlNoBudget) // (Backend_UploadList: the screen is black, nothing to keep on time)
+        budget = palBudget = 1 << 30;
+    sGlLo = GL_TEX;
+    sGlHi = 0;
+    for (int b = 0; b < 4; b++) {
+        BgCache *c = &gBgCache[b];
+        if (!c->gpuAny && !sGlPalAny[b])
+            continue;
+        bool palLeft = false;
+        uint16_t *tex = (uint16_t *)sGlBg[b].data;
+        for (int i = 0; i < l->quadCount; i++) {
+            const GpuQuad *q = &l->quads[i];
+            if (q->tex != b)
+                continue;
+            for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3; ty++)
+                for (int tx = q->sx >> 3; tx <= (q->sx + q->w - 1) >> 3; tx++) {
+                    uint32_t bit = 1u << (tx & 31);
+                    uint32_t *dirty = &c->gpuDirty[ty][tx >> 5], *pal = &sGlPalPending[b][ty][tx >> 5];
+                    if (*dirty & bit) {
+                        if (budget <= 0)
+                            continue;
+                        budget--;
+                    } else if (*pal & bit) {
+                        if (palBudget <= 0) {
+                            palLeft = true;
+                            continue;
+                        }
+                        palBudget--;
+                        sGlFramePalTiles++;
+                    } else {
+                        continue;
+                    }
+                    *dirty &= ~bit;
+                    *pal &= ~bit;
+                    GlBgTile(c, b, tex, tx, ty);
+                    sGlFrameTiles++;
+                }
+        }
+        if (!palLeft) { // (those not shown: written when they are, whole: as if decoded again)
+            for (int ty = 0; sGlPalAny[b] && ty < 64; ty++)
+                for (int w = 0; w < 2; w++) {
+                    c->gpuDirty[ty][w] |= sGlPalPending[b][ty][w];
+                    sGlPalPending[b][ty][w] = 0;
+                }
+            sGlPalAny[b] = false;
+        }
+        GlFlush(&sGlBg[b]);
+    }
+    u64 t1 = svcGetSystemTick();
+    sGlFrameBg = t1 - start;
+    // The strips (pixels): the tiles their rectangles read, each once and
+    // whole (gGpuStrip has this frame's rows; texels of a tile no rectangle
+    // reads are never shown)
+    static uint32_t stripTiles[GL_TEX / 8][GL_TEX / 8 / 32];
+    int stripTy0 = GL_TEX / 8, stripTy1 = 0;
+    for (int i = 0; i < l->quadCount; i++) {
+        const GpuQuad *q = &l->quads[i];
+        if (q->tex != GTEX_STRIP || q->w <= 0 || q->h <= 0)
+            continue;
+        int ty0 = q->sy >> 3, ty1 = (q->sy + q->h - 1) >> 3;
+        for (int ty = ty0; ty <= ty1; ty++)
+            for (int tx = q->sx >> 3; tx <= (q->sx + q->w - 1) >> 3; tx++)
+                stripTiles[ty][tx >> 5] |= 1u << (tx & 31);
+        if (ty0 < stripTy0) stripTy0 = ty0;
+        if (ty1 + 1 > stripTy1) stripTy1 = ty1 + 1;
+    }
+    uint16_t *strip = (uint16_t *)sGlStrip.data;
+    for (int ty = stripTy0; ty < stripTy1; ty++) {
+        for (int w = 0; w < GL_TEX / 8 / 32; w++)
+            for (uint32_t bits = stripTiles[ty][w]; bits; bits &= bits - 1) {
+                int tx = w * 32 + __builtin_ctz(bits);
+                uint32_t buf32[32];
+                            for (int r = 0; r < 8; r++) {
+                    const uint16_t *src = &gGpuStrip[ty * 8 + r][tx * 8];
+                    const uint8_t *m = sGlPair[sGlFlip ? 7 - r : r];
+                    for (int k = 0; k < 4; k++)
+                        buf32[m[k]] = To5551x2(src[2 * k] | ((uint32_t)src[2 * k + 1] << 16));
+                }
+                memcpy(GlTile(strip, tx, ty), buf32, sizeof(buf32));
+            }
+        memset(stripTiles[ty], 0, sizeof(stripTiles[ty]));
+        GlTouch(ty * 8, ty * 8 + 8);
+    }
+    GlFlush(&sGlStrip);
+    u64 t2 = svcGetSystemTick();
+    sGlFrameStrip = t2 - t1;
+    // The sprites (colour numbers): the slots shown this frame that were made
+    // again, or whose bank's base colours changed (those not shown: later)
+    uint16_t *obj = (uint16_t *)sGlObj.data;
+    for (int i = 0; i < GPU_OBJ_SLOTS; i++) {
+        GpuObjSlot *o = &gGpuObjSlots[i];
+        if (!o->look)
+            continue;
+        if (changedObj && (o->bank == 0xFFFF || ((changedObj >> o->bank) & 1)))
+            o->gpuDirty = 1;
+        if (!o->gpuDirty || o->used != l->frame)
+            continue;
+        o->gpuDirty = 0;
+        for (int ty = o->y >> 3; ty < (o->y + o->h) >> 3; ty++) // (slots are whole tiles)
+            for (int tx = o->x >> 3; tx < (o->x + o->w) >> 3; tx++) {
+                uint32_t buf32[32];
+                            for (int r = 0; r < 8; r++) {
+                    const uint16_t *src = &gGpuObj[ty * 8 + r][tx * 8];
+                    const uint8_t *m = sGlPair[sGlFlip ? 7 - r : r];
+                    for (int k = 0; k < 4; k++) {
+                        unsigned a = src[2 * k], b = src[2 * k + 1];
+                        uint32_t ta = (a & 0x8000) ? 0 : sGlLut[256 + (a & 0xFF)];
+                        uint32_t tb = (b & 0x8000) ? 0 : sGlLut[256 + (b & 0xFF)];
+                        buf32[m[k]] = ta | (tb << 16);
+                    }
+                }
+                memcpy(GlTile(obj, tx, ty), buf32, sizeof(buf32));
+            }
+        GlTouch(o->y, o->y + o->h);
+    }
+    GlFlush(&sGlObj);
+    u64 t3 = svcGetSystemTick();
+    sGlFrameObj = t3 - t2;
+    sGlUploadTicks += t3 - start;
+}
+
+// A texture coordinate: v at the top edge of image row y (v = 0: the top row,
+// as the picture textures; where the row is in memory is GlTexel's)
+static inline float GlV(int y)
+{
+    return (float)y / GL_TEX;
+}
+
+static int sGlState = -1; // (the last GlSetBlend's, -1: unknown)
+static void GlSetBlend(bool blend, int stencilRef, GPU_TESTFUNC test, GPU_STENCILOP pass)
+{
+    int state = (blend ? 1 : 0) | (stencilRef << 1) | ((int)test << 2) | ((int)pass << 6);
+    if (state == sGlState)
+        return;
+    sGlState = state;
+    if (blend)
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_CONSTANT_ALPHA, GPU_ONE, GPU_ZERO);
+    else
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_StencilTest(true, test, stencilRef, 0xFF, 0xFF);
+    C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, pass);
+}
+
+// The list on its screen: picture (x, y, w, h) on the screen is the frame
+// The list on `target`: the frame at (fx, fy), fw x fh
+static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,
+                        int quadCount, unsigned level, int fx, int fy, int fw, int fh)
+{
+    const float sx = (float)fw / sGlFrameW, sy = (float)fh / sGlFrameH;
+    const float px = fx + sGlOx * sx, py = fy + sGlOy * sy;
+    C3D_Tex *texs[6] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj };
+    static uint16_t order[GPU_MAX_QUADS], start[1024];
+
+    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, (u32)(l->bdSecond ? 1 : 0) << 24);
+    C3D_FrameDrawOn(target);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, proj);
+    C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_COLOR); // (no depth: the stencil's ops on "pass")
+
+    // The backdrop: the list's area in its colour (base entry 0, faded, and
+    // as the screen change fades)
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    unsigned rgb[3];
+    for (int k = 0; k < 3; k++) {
+        unsigned c8 = ((l->base[0] >> (5 * k)) & 31) * 255 / 31;
+        unsigned f = c8 * l->fade.mul / 256 + l->fade.add[k];
+        rgb[k] = (f > 255 ? 255 : f) * level / 255;
+    }
+    unsigned r = rgb[0], g = rgb[1], b = rgb[2];
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_TexEnvColor(env, 0xFF000000 | (b << 16) | (g << 8) | r);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    if (l->border & 0x8000) {
+        // The framed view's border in the picture's colour (gPortBorderFill):
+        // the whole frame, the backdrop drawn over it
+        unsigned c[3];
+        for (int k = 0; k < 3; k++)
+            c[k] = ((l->border >> (5 * k)) & 31) * 255 / 31 * level / 255;
+        C3D_TexEnvColor(env, 0xFF000000 | (c[2] << 16) | (c[1] << 8) | c[0]);
+        float x0 = (float)fx, y0 = (float)fy;
+        float x1 = x0 + (float)fw, y1 = y0 + (float)fh;
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmDrawEnd();
+        C3D_TexEnvColor(env, 0xFF000000 | (b << 16) | (g << 8) | r);
+    }
+    {
+        float x0 = px, y0 = py, x1 = px + l->w * sx, y1 = py + l->h * sy;
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmDrawEnd();
+    }
+
+    // The rectangles: texel * mul + add (the list's fade: stages 0 and 1; not
+    // for those already coloured, GQ_PREFADED), times the screen change
+    // fade's grey (stage 2); transparent texels left out
+    env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_CONSTANT, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+    C3D_TexEnv *env1 = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(env1);
+    C3D_TexEnvSrc(env1, C3D_Both, GPU_PREVIOUS, GPU_CONSTANT, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env1, C3D_RGB, GPU_ADD);
+    C3D_TexEnvFunc(env1, C3D_Alpha, GPU_REPLACE);
+    C3D_TexEnv *env2 = C3D_GetTexEnv(2);
+    C3D_TexEnvInit(env2);
+    C3D_TexEnvSrc(env2, C3D_Both, GPU_PREVIOUS, GPU_CONSTANT, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env2, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvFunc(env2, C3D_Alpha, GPU_REPLACE);
+    C3D_TexEnvColor(env2, 0xFF000000 | (level << 16) | (level << 8) | level);
+    unsigned mul = l->fade.mul >= 256 ? 255 : l->fade.mul;
+    const u32 fadeMul = 0xFF000000 | (mul << 16) | (mul << 8) | mul;
+    const u32 fadeAdd = 0xFF000000 | ((u32)l->fade.add[2] << 16) | ((u32)l->fade.add[1] << 8) | l->fade.add[0];
+    int prefadedNow = -1;
+    C3D_AlphaTest(true, GPU_GREATER, 0);
+    sGlState = -1;
+    unsigned eva = l->eva * 255 / 16, evb = l->evb * 255 / 16;
+    C3D_BlendingColor((evb << 24) | (eva << 16) | (eva << 8) | eva);
+
+    // Back to front: the keys from the largest down (each key's in the order added)
+    memset(start, 0, sizeof(start));
+    for (int i = 0; i < quadCount; i++)
+        start[1023 - (quads[i].key & 1023)]++;
+    for (int k = 0, sum = 0; k < 1024; k++) {
+        int c = start[k];
+        start[k] = (uint16_t)sum;
+        sum += c;
+    }
+    for (int i = 0; i < quadCount; i++)
+        order[start[1023 - (quads[i].key & 1023)]++] = (uint16_t)i;
+
+    // Batches: the rectangles in a row with the same texture and state go in
+    // one draw (as triangles); a first target's (two passes) only with its
+    // own layer's (the same key: they don't overlap, so each pass can take
+    // them all), as overlapping ones must be drawn in their order
+    typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1; } GlRect;
+    static GlRect batch[128];
+    int bn = 0, bTex = -1, bFlags = 0, bKey = -1, boundTex = -1;
+#define GL_FLUSH_BATCH() do { \
+        if (bn) { \
+            if (bTex != boundTex) { C3D_TexBind(0, texs[bTex]); boundTex = bTex; } \
+            int prefaded = (bFlags & GQ_PREFADED) ? 1 : 0; \
+            if (prefaded != prefadedNow) { \
+                C3D_TexEnvColor(env, prefaded ? 0xFFFFFFFF : fadeMul); \
+                C3D_TexEnvColor(env1, prefaded ? 0xFF000000 : fadeAdd); \
+                C3D_DirtyTexEnv(env); \
+                C3D_DirtyTexEnv(env1); \
+                prefadedNow = prefaded; \
+            } \
+            int passes = (bFlags & GQ_BLEND) ? 2 : 1; \
+            for (int pass = 0; pass < passes; pass++) { \
+                if (passes == 1) /* covers; the flag: whether it is a second target */ \
+                    GlSetBlend(false, (bFlags & GQ_SECOND) ? 1 : 0, GPU_ALWAYS, GPU_STENCIL_REPLACE); \
+                else if (pass == 0) /* a first target over what isn't a second one: as it is */ \
+                    GlSetBlend(false, 0, GPU_EQUAL, GPU_STENCIL_KEEP); \
+                else /* ... over a second target: blended, and the flag cleared */ \
+                    GlSetBlend(true, 1, GPU_EQUAL, GPU_STENCIL_ZERO); \
+                C3D_ImmDrawBegin(GPU_TRIANGLES); \
+                for (int k = 0; k < bn; k++) { \
+                    const GlRect *r = &batch[k]; \
+                    C3D_ImmSendAttrib(r->x0, r->y0, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u0, r->v0, 0.0f, 0.0f); \
+                    C3D_ImmSendAttrib(r->x1, r->y0, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u1, r->v0, 0.0f, 0.0f); \
+                    C3D_ImmSendAttrib(r->x0, r->y1, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u0, r->v1, 0.0f, 0.0f); \
+                    C3D_ImmSendAttrib(r->x1, r->y0, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u1, r->v0, 0.0f, 0.0f); \
+                    C3D_ImmSendAttrib(r->x1, r->y1, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u1, r->v1, 0.0f, 0.0f); \
+                    C3D_ImmSendAttrib(r->x0, r->y1, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u0, r->v1, 0.0f, 0.0f); \
+                } \
+                C3D_ImmDrawEnd(); \
+            } \
+            bn = 0; \
+        } \
+    } while (0)
+
+    for (int n = 0; n < quadCount; n++) {
+        const GpuQuad *q = &quads[order[n]];
+        // Cut to the list's area (sprites can reach past it)
+        int dx0 = q->dx, dy0 = q->dy, dx1 = q->dx + q->w, dy1 = q->dy + q->h;
+        int cx0 = dx0 < 0 ? 0 : dx0, cy0 = dy0 < 0 ? 0 : dy0;
+        int cx1 = dx1 > l->w ? l->w : dx1, cy1 = dy1 > l->h ? l->h : dy1;
+        if (cx0 >= cx1 || cy0 >= cy1)
+            continue;
+        // The texels at the cut rectangle's edges (flips: read from the other end)
+        int u0, u1, t0, t1;
+        if (q->flags & GQ_HFLIP) { u0 = q->sx + (dx1 - cx0); u1 = q->sx + (dx1 - cx1); }
+        else                     { u0 = q->sx + (cx0 - dx0); u1 = q->sx + (cx1 - dx0); }
+        if (q->flags & GQ_VFLIP) { t0 = q->sy + (dy1 - cy0); t1 = q->sy + (dy1 - cy1); }
+        else                     { t0 = q->sy + (cy0 - dy0); t1 = q->sy + (cy1 - dy0); }
+        int flags = q->flags & (GQ_BLEND | GQ_SECOND | GQ_PREFADED);
+        if (bn && (q->tex != bTex || flags != bFlags || ((flags & GQ_BLEND) && q->key != bKey)
+                   || bn == (int)(sizeof(batch) / sizeof(batch[0]))))
+            GL_FLUSH_BATCH();
+        bTex = q->tex;
+        bFlags = flags;
+        bKey = q->key;
+        GlRect *r = &batch[bn++];
+        r->x0 = px + cx0 * sx; r->y0 = py + cy0 * sy; r->x1 = px + cx1 * sx; r->y1 = py + cy1 * sy;
+        r->u0 = (float)u0 / GL_TEX; r->u1 = (float)u1 / GL_TEX; r->v0 = GlV(t0); r->v1 = GlV(t1);
+    }
+    GL_FLUSH_BATCH();
+#undef GL_FLUSH_BATCH
+
+    // Back to how the pictures are drawn
+    C3D_TexEnvInit(C3D_GetTexEnv(1));
+    C3D_TexEnvInit(C3D_GetTexEnv(2));
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+}
+
+
+// Scaled: the list 1:1 into the canvas, then the canvas on the screen,
+// bilinear (the edges' pixels at the edges' texel centres: nothing past the
+// frame blended in)
+static void GpuDrawCanvas(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,
+                          int quadCount, unsigned level, int x, int y, int w, int h)
+{
+    GpuDrawList(sCanvasTarget, &sProjCanvas, l, quads, quadCount, level, 0, 0, sGlFrameW, sGlFrameH);
+    float x0 = (float)x, y0 = (float)y;
+    float x1 = (float)(x + w), y1 = (float)(y + h);
+    float u0 = 0.5f / CANVAS_W, u1 = (sGlFrameW - 0.5f) / CANVAS_W;
+    float v0 = 0.5f / CANVAS_H, v1 = (sGlFrameH - 0.5f) / CANVAS_H;
+    if (!sCanvasFlip) {
+        v0 = 1.0f - v0;
+        v1 = 1.0f - v1;
+    }
+    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, 0); // black borders
+    C3D_FrameDrawOn(target);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, proj);
+    C3D_TexEnv *env = C3D_GetTexEnv(0); // (the screen change fade: in the canvas already)
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_TexBind(0, &sCanvas);
+    C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+    C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v0, 0.0f, 0.0f);
+    C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(u1, v0, 0.0f, 0.0f);
+    C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v1, 0.0f, 0.0f);
+    C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u1, v1, 0.0f, 0.0f);
+    C3D_ImmDrawEnd();
+}
+
+
+void GpuDraw_List(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, int w, int h)
+{
+    const GpuList *l = &gGpuList;
+    GpuListUpload(l);
+    sGlFrameW = l->w;
+    sGlFrameH = l->h;
+    sGlOx = sGlOy = 0;
+    bool direct = (w == l->w && h == l->h) || sCanvasTarget == NULL || l->w > CANVAS_W || l->h > CANVAS_H;
+    if (direct)
+        GpuDrawList(target, proj, l, l->quads, l->quadCount, 255, x, y, w, h);
+    else
+        GpuDrawCanvas(target, proj, l, l->quads, l->quadCount, 255, x, y, w, h);
+}
+
+float GpuDraw_TakeUploadMs(uint32_t lists)
+{
+    float ms = lists ? (float)sGlUploadTicks * 1000.0f / SYSCLOCK_ARM11 / lists : 0.0f;
+    sGlUploadTicks = 0;
+    return ms;
+}

@@ -74,6 +74,14 @@ and Drawn.
 CPU copy it instead (as the first builds did), create an empty
 `SD:/3ds/sa3-3ds/cpu-video.txt`.
 
+**GPU Drawing:** frames that the drawing list can describe (most of the
+gameplay: see docs/GPU.md) are drawn by the GPU instead of the CPU's
+renderer; the others are drawn by the renderer, frame by frame. An empty
+`SD:/3ds/sa3-3ds/no-gpu-drawing.txt` turns it off (the bottom screen's Video
+line says "GPU (drawing)" while it's on). The log's `gpu drawing:` lines give
+how many frames the GPU drew, the time writing its textures took, and why
+the others weren't.
+
 For a log, create an empty `SD:/3ds/sa3-3ds/debug.txt`: the port then writes
 `port.log` next to it, every 5 seconds two lines: the game's and the drawn
 frame rates, the milliseconds of game logic and waiting per frame, of drawing

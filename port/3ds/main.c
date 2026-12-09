@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "../core/port.h"
+#include "gpudraw.h"
 
 #define DATA_DIR "sdmc:/3ds/sa3-3ds"
 #define SAVE_PATH DATA_DIR "/sa3.sav"
@@ -32,6 +33,7 @@
 #define DEBUG_FLAG DATA_DIR "/debug.txt"
 #define CPU_VIDEO_FLAG DATA_DIR "/cpu-video.txt" // the picture copied by the CPU, not the GPU
 #define NOSYSCORE_FLAG DATA_DIR "/nosyscore.txt" // Old 3DS: the system core left alone (no worker)
+#define NOGPUDRAW_FLAG DATA_DIR "/no-gpu-drawing.txt" // GPU Drawing off: the CPU draws every frame (gpudraw.c)
 
 const int Backend_Version8_UpdateRepoIfMissing = 1;
 
@@ -47,6 +49,7 @@ static int sSkipOn = 1; // frame skip (touching the bottom screen switches it)
 static int sDumpNote;   // the status line about frame dumps: 1 asked for, 2 saved, 3 failed
 static int sDumpNum;    // the last dump's number
 static bool sGpu;       // the GPU puts the picture on the screen (else the CPU copies it)
+static bool sGpuDraw;   // ... and draws the frames the core describes (GPU Drawing: gpudraw.c)
 static int sWorkerCore = -1;    // the worker's core (the game's sound); -1: none
 static volatile u64 sWorkTicks; // the work's time on its core (meter window)
 
@@ -82,7 +85,7 @@ static const char *const sPartNames[T_COUNT] = { "game", "draw", "present", "und
 static u64 sPartTicks[T_COUNT];
 static u64 sFrameTicks[T_COUNT], sWorst[T_COUNT];
 static u64 sMarkTick;
-static u32 sMeterFrames, sMeterLate, sMeterDrawn;
+static u32 sMeterFrames, sMeterLate, sMeterDrawn, sMeterListed;
 static u64 sMeterStart;
 static float sFps, sDrawnFps;
 static u64 sProfTotal[PROF_COUNT];
@@ -207,6 +210,13 @@ static void MeterEndFrame(void)
         Backend_Log("  background lines per frame: cached %.0f decoded %.0f mosaic %.0f rotated %.0f",
                     (double)(st[STAT_BG_CACHED] / frames), (double)(st[STAT_BG_DIRECT] / frames),
                     (double)(st[STAT_BG_MOSAIC] / frames), (double)(st[STAT_BG_AFFINE] / frames));
+        if (sGpuDraw) {
+            char why[200];
+            unsigned others;
+            int listed = Port_GpuListMeter(why, sizeof(why), &others);
+            Backend_Log("  gpu drawing: %d of %lu drawn frames, textures %.2f ms a frame; not listed:%s", listed,
+                        (unsigned long)sMeterDrawn, (double)GpuDraw_TakeUploadMs((uint32_t)listed), others ? why : " none");
+        }
     } else if (sLog) {
         uint64_t prof[PROF_COUNT];
         uint32_t st[STAT_COUNT];
@@ -218,7 +228,7 @@ static void MeterEndFrame(void)
     memset(sWorst, 0, sizeof(sWorst));
     sWorkTicks = 0;
     sSpikesLogged = 0;
-    sMeterFrames = sMeterLate = sMeterDrawn = 0;
+    sMeterFrames = sMeterLate = sMeterDrawn = sMeterListed = 0;
     sMeterStart = now;
 }
 
@@ -428,7 +438,7 @@ static void GpuInit(void)
         Backend_Log("video: CPU (cpu-video.txt)");
         return;
     }
-    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE)) {
+    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 8)) { // (room for GPU Drawing's rectangles)
         Backend_Log("video: CPU (citro3d did not start)");
         return;
     }
@@ -463,6 +473,28 @@ static void GpuInit(void)
     Mtx_OrthoTilt(&sProjTop, 0.0f, 400.0f, 240.0f, 0.0f, 1.0f, -1.0f, true);
     sGpu = true;
     Backend_Log("video: GPU");
+    flag = fopen(NOGPUDRAW_FLAG, "r");
+    if (flag != NULL) {
+        fclose(flag);
+        Backend_Log("gpu drawing: off (no-gpu-drawing.txt)");
+    }
+    else
+        sGpuDraw = GpuDraw_Init(sProjLoc);
+}
+
+// The picture's drawing: its texture as it is (GPU Drawing changes these)
+static void GpuPictureState(void)
+{
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_TexEnvInit(C3D_GetTexEnv(1));
+    C3D_TexEnvInit(C3D_GetTexEnv(2));
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
 }
 
 // GBA BGR555 to RGB565, two pixels at a time (as ToRgb565)
@@ -515,6 +547,8 @@ void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1)
     __atomic_fetch_add(&sConvertedRows, y1 - y0, __ATOMIC_RELEASE);
 }
 
+static bool sListedLast; // (the last frame was drawn from its list: GPU Drawing's state left)
+
 static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int outW, int outH)
 {
     // (unless its lines were all converted as they were drawn)
@@ -542,6 +576,9 @@ static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int ou
     C3D_RenderTargetClear(sTargetTop, C3D_CLEAR_ALL, 0x000000FF, 0); // black borders
     C3D_FrameDrawOn(sTargetTop);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, &sProjTop);
+    if (sListedLast)
+        GpuPictureState(); // (after a list: as the picture is drawn)
+    sListedLast = false;
     C3D_TexBind(0, &sTex);
     C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
     C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v0, 0.0f, 0.0f);
@@ -650,6 +687,46 @@ void Backend_Present(const uint16_t *frame, int width, int height)
     sDrawCost = (sDrawCost * 7 + (sMarkTick - sDrawStartTick)) / 8;
 }
 
+// --- GPU Drawing (gpudraw.c) ------------------------------------------------------
+
+int Backend_GpuListMode(void)
+{
+    return sGpu && sGpuDraw ? 3 : 0;
+}
+
+// The frame's drawing list (width x height), drawn by the GPU where the
+// picture would be (Backend_Present's place and scale)
+void Backend_PresentList(int width, int height)
+{
+    static int lastW, lastH;
+    sShotFrame = NULL; // (the crash handler's screenshot: no picture in memory)
+    Part(T_DRAW);
+    sMeterDrawn++;
+    sMeterListed++;
+    if (width != lastW || height != lastH) {
+        lastW = width;
+        lastH = height;
+        PrintStatus();
+    }
+    int scaled = sScaled && width * 3 / 2 <= TOP_W && height * 3 / 2 <= TOP_H;
+    int outW = scaled ? width * 3 / 2 : width;
+    int outH = scaled ? height * 3 / 2 : height;
+    if (outW > TOP_W)
+        outW = TOP_W;
+    if (outH > TOP_H)
+        outH = TOP_H;
+    int ox = (TOP_W - outW) / 2;
+    int oy = (TOP_H - outH) / 2;
+    C3D_FrameBegin(0); // (waits for the last frame: the GPU is done with the textures)
+    GpuWaitForSwap();
+    GpuDraw_List(sTargetTop, &sProjTop, ox, oy, outW, outH);
+    sListedLast = true;
+    sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the textures were flushed)
+    Part(T_PRESENT);
+    sDrawCost = (sDrawCost * 7 + (sMarkTick - sDrawStartTick)) / 8;
+}
+
 // --- Bottom screen: status text ---------------------------------------------------
 
 static void PrintStatus(void)
@@ -659,7 +736,7 @@ static void PrintStatus(void)
     printf("sa3-3ds (early test build)\n\n");
     printf("Picture: %dx%d %s   \n", Port_DisplayWidth(), Port_DisplayHeight(),
            (sScaled && Port_DisplayWidth() * 3 / 2 <= TOP_W) ? "1.5x" : "1:1 ");
-    printf("Video  : %s\n", sGpu ? "GPU" : "CPU");
+    printf("Video  : %s\n", !sGpu ? "CPU" : sGpuDraw ? "GPU (drawing)" : "GPU");
     if (sWorkerCore < 0)
         printf("Sound  : main core\n");
     else

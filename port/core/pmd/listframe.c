@@ -78,7 +78,7 @@ void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH)
         else
             sListStats.why[l->fallback]++;
     }
-    if (sListStats.frames % 300 == 0) {
+    if (gPortListMode != 3 && sListStats.frames % 300 == 0) { // (the host runner; the 3DS: its meter, Port_GpuListMeter)
         char why[256];
         int n = snprintf(why, sizeof(why), " view %lu", (unsigned long)sListStats.notView);
         for (int i = 1; i < GPU_WHY_COUNT; i++)
@@ -91,3 +91,32 @@ void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH)
     }
 }
 
+
+// The meter (port.h): frames listed since the last call; why the others weren't
+int Port_GpuListMeter(char *buf, int size, unsigned *notListed)
+{
+    static uint32_t lastListed, lastWhy[GPU_WHY_COUNT], lastView;
+    int n = 0;
+    unsigned other = 0;
+    buf[0] = 0;
+    if (sListStats.notView != lastView) {
+        n += snprintf(buf + n, size - n, " view %lu", (unsigned long)(sListStats.notView - lastView));
+        other += sListStats.notView - lastView;
+        lastView = sListStats.notView;
+    }
+    for (int i = 1; i < GPU_WHY_COUNT && n < size; i++)
+        if (sListStats.why[i] != lastWhy[i]) {
+            n += snprintf(buf + n, size - n, " %s %lu", gGpuWhy[i], (unsigned long)(sListStats.why[i] - lastWhy[i]));
+            other += sListStats.why[i] - lastWhy[i];
+            lastWhy[i] = sListStats.why[i];
+        }
+    int listed = (int)(sListStats.listed - lastListed);
+    lastListed = sListStats.listed;
+    *notListed = other;
+    return listed;
+}
+
+void Port_GpuListDrawSoftware(uint16_t *dst, int stride)
+{
+    GpuList_Draw(&gGpuList, dst, stride);
+}
