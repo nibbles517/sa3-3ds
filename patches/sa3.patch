@@ -6760,10 +6760,16 @@ index 51e181e..b58c660 100644
      }
  }
 diff --git a/src/platform/shared/audio/m4a_sound_mixer.c b/src/platform/shared/audio/m4a_sound_mixer.c
-index 192e07d..8515f78 100644
+index 192e07d..61ef46a 100644
 --- a/src/platform/shared/audio/m4a_sound_mixer.c
 +++ b/src/platform/shared/audio/m4a_sound_mixer.c
-@@ -26,6 +26,14 @@ static void ChnVolSetAsm(struct MixerSource *chan, struct MP2KTrack *track);
+@@ -1,4 +1,5 @@
+ #include "global.h"
++#include <math.h>
+ 
+ #include "lib/m4a/m4a_internal.h"
+ 
+@@ -26,6 +27,14 @@ static void ChnVolSetAsm(struct MixerSource *chan, struct MP2KTrack *track);
  #endif
  
  static float audioBuffer[PCM_DMA_BUF_SIZE];
@@ -6778,7 +6784,7 @@ index 192e07d..8515f78 100644
  static struct SoundMixerState sSoundInfo = { 0 };
  struct SoundMixerState *SOUND_INFO_PTR = &sSoundInfo;
  
-@@ -62,7 +70,11 @@ void SoundMain(void)
+@@ -62,7 +71,11 @@ void SoundMain(void)
      }
  
      SampleMixer(mixer, maxScanlines, samplesPerFrame, pcmBuffer, dmaCounter, PCM_DMA_BUF_SIZE);
@@ -6790,7 +6796,104 @@ index 192e07d..8515f78 100644
  }
  
  static void SampleMixer(struct SoundMixerState *mixer, u32 scanlineLimit, u16 samplesPerFrame, float *pcmBuffer, u8 dmaCounter,
-@@ -265,6 +277,11 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
+@@ -82,8 +95,17 @@ static void SampleMixer(struct SoundMixerState *mixer, u32 scanlineLimit, u16 sa
+         }
+         u16 i = 0;
+         do {
++#if PLATFORM_3DS
++            // (as the GBA's driver: its 8-bit samples, its rounding)
++            s32 r = ((s32)tmp1[0] + (s32)tmp1[1] + (s32)tmp2[0] + (s32)tmp2[1]) * (s32)reverb >> 9;
++            if (r & 0x80) {
++                r++;
++            }
++            float s = (s8)r;
++#else
+             float s = tmp1[0] + tmp1[1] + tmp2[0] + tmp2[1];
+             s *= ((float)reverb / 512.0f);
++#endif
+             tmp1[0] = tmp1[1] = s;
+             tmp1 += 2;
+             tmp2 += 2;
+@@ -243,6 +265,78 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
+     signed envR = chan->data.sound.envelopeVolR;
+     signed envL = chan->data.sound.envelopeVolL;
+ 
++#if PLATFORM_3DS
++    // sa3-3ds: mixed as the GBA's driver mixes (m4a0.s, SoundMainRAM), in
++    // its integers: each channel's sample times its volume, its top byte
++    // added to the frame's 8-bit samples (wrapping, as the GBA's do);
++    // fixed-rate samples one per mixed sample, the others interpolated
++    // linearly at its 23-bit precision. (sa3's portable mixer mixes in
++    // floats, interpolating everything: smoother than the GBA sounds.)
++    if (chan->type & TONEDATA_TYPE_FIX) {
++        for (u16 i = 0; i < samplesPerFrame; i++, pcmBuffer += 2) {
++            s32 c = *(current++);
++            pcmBuffer[1] = (s8)((s32)pcmBuffer[1] + ((c * envR) >> 8));
++            pcmBuffer[0] = (s8)((s32)pcmBuffer[0] + ((c * envL) >> 8));
++            if (--samplesLeftInWav == 0) {
++                samplesLeftInWav = loopLen;
++                if (loopLen != 0) {
++                    current = loopStart;
++                } else {
++                    chan->status = 0;
++                    return;
++                }
++            }
++        }
++        chan->data.sound.ct = samplesLeftInWav;
++        chan->current = current;
++    } else {
++        u32 divFreq = ((u32)(0x1000000 / mixer->sampleRate) + 1) >> 1;
++        u32 step = divFreq * chan->data.sound.freq;
++        u32 fw = (u32)(chan->data.sound.fw * 8388608.0f);
++        s32 b = current[0];
++        s32 m = current[1] - b;
++        current += 1;
++
++        for (u16 i = 0; i < samplesPerFrame; i++, pcmBuffer += 2) {
++            s32 sample = b + ((s32)(fw * (u32)m) >> 23);
++            pcmBuffer[1] = (s8)((s32)pcmBuffer[1] + ((sample * envR) >> 8));
++            pcmBuffer[0] = (s8)((s32)pcmBuffer[0] + ((sample * envL) >> 8));
++
++            fw += step;
++            u32 coarse = fw >> 23;
++            if (coarse != 0) {
++                fw &= 0x7FFFFF;
++                samplesLeftInWav -= coarse;
++                if (samplesLeftInWav <= 0) {
++                    if (loopLen != 0) {
++                        current = loopStart;
++                        coarse = -samplesLeftInWav;
++                        samplesLeftInWav += loopLen;
++                        while (samplesLeftInWav <= 0) {
++                            coarse -= loopLen;
++                            samplesLeftInWav += loopLen;
++                        }
++                        b = current[coarse];
++                        m = current[coarse + 1] - b;
++                        current += coarse + 1;
++                    } else {
++                        chan->status = 0;
++                        return;
++                    }
++                } else {
++                    b = current[coarse - 1];
++                    m = current[coarse] - b;
++                    current += coarse;
++                }
++            }
++        }
++
++        chan->data.sound.fw = fw / 8388608.0f;
++        chan->data.sound.ct = samplesLeftInWav;
++        chan->current = current - 1;
++    }
++    return;
++#endif
+     if (chan->type & TONEDATA_TYPE_CGB) {
+         for (u16 i = 0; i < samplesPerFrame; i++, pcmBuffer += 2) {
+             s8 c = *(current++);
+@@ -265,6 +359,11 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
      } else {
          float finePos = chan->data.sound.fw;
          float romSamplesPerOutputSample = chan->data.sound.freq * sampleRateReciprocal;
@@ -6802,7 +6905,7 @@ index 192e07d..8515f78 100644
  
          s16 b = current[0];
          s16 m = current[1] - b;
-@@ -273,7 +290,12 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
+@@ -273,7 +372,12 @@ static inline void GenerateAudio(struct SoundMixerState *mixer, struct MixerSour
          for (u16 i = 0; i < samplesPerFrame; i++, pcmBuffer += 2) {
              // Use linear interpolation to calculate a value between the current sample in the wav
              // and the next sample. Also cancel out the 9.23 stuff
@@ -6815,7 +6918,7 @@ index 192e07d..8515f78 100644
  
              pcmBuffer[1] += (sample * envR) / 32768.0f;
              pcmBuffer[0] += (sample * envL) / 32768.0f;
-@@ -372,6 +394,13 @@ void MP2K_event_fine(struct MP2KPlayerState *unused, struct MP2KTrack *track)
+@@ -372,6 +476,13 @@ void MP2K_event_fine(struct MP2KPlayerState *unused, struct MP2KTrack *track)
  void MP2K_event_goto(struct MP2KPlayerState *unused, struct MP2KTrack *track)
  {
      u8 *cmdPtr = track->cmdPtr;
@@ -6829,7 +6932,7 @@ index 192e07d..8515f78 100644
      uintptr_t addr = 0;
      for (size_t i = sizeof(uintptr_t) - 1; i > 0; i--) {
          addr |= cmdPtr[i];
-@@ -386,7 +415,12 @@ void MP2K_event_patt(struct MP2KPlayerState *unused, struct MP2KTrack *track)
+@@ -386,7 +497,12 @@ void MP2K_event_patt(struct MP2KPlayerState *unused, struct MP2KTrack *track)
  {
      u8 level = track->patternLevel;
      if (level < 3) {
@@ -6842,7 +6945,7 @@ index 192e07d..8515f78 100644
          track->patternLevel++;
          MP2K_event_goto(unused, track);
      } else {
-@@ -916,6 +950,32 @@ void m4aSoundVSync(void)
+@@ -916,6 +1032,37 @@ void m4aSoundVSync(void)
              m4aBuffer += samplesPerFrame * (mixer->framesPerDmaCycle - (dmaCounter - 1));
          }
  
@@ -6855,7 +6958,12 @@ index 192e07d..8515f78 100644
 +            for (u32 i = 0; i < PORT_OUTPUT_SAMPLES; i++) {
 +                u32 j = (i * n / PORT_OUTPUT_SAMPLES) * 2;
 +                for (u32 c = 0; c < 2; c++) {
-+                    float v = m4aBuffer[j + c] + cgbBuffer[i * 2 + c];
++                    // (the mix's 8-bit samples as the GBA's DAC takes them:
++                    // at full volume, 2 to its sample's 1, with the Game Boy
++                    // channels, out at 8 bits of its 10, so in steps of 4:
++                    // 1/64 here, a Direct Sound sample's 1 being 1/128)
++                    float v = m4aBuffer[j + c] / 128.0f + cgbBuffer[i * 2 + c];
++                    v = floorf(v * 64.0f) / 64.0f;
 +                    if (v > 1.0f) {
 +                        v = 1.0f;
 +                    } else if (v < -1.0f) {
@@ -6875,7 +6983,7 @@ index 192e07d..8515f78 100644
          for (u32 i = 0; i < samplesPerFrame; i++) {
              audioBuffer[i] = (m4aBuffer[i] + cgbBuffer[i]) * MASTER_VOLUME_REDUCE;
              if (audioBuffer[i] != 0) {
-@@ -927,6 +987,7 @@ void m4aSoundVSync(void)
+@@ -927,6 +1074,7 @@ void m4aSoundVSync(void)
  
              Platform_QueueAudio(audioBuffer, samplesPerFrame * 4);
          }
