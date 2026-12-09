@@ -481,3 +481,36 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
         }
     }
 }
+
+// sa3-3ds: the background palettes changed during the frame (the water's
+// VCount interrupt puts in its underwater colours at the water's line:
+// ppu_frame.c). The lines below look the colours up from the palettes as
+// they are now, as after a fade (byIndex), not the colours made at the
+// frame's start; caches without colour numbers drawn from VRAM instead,
+// made again next frame.
+void BgCache_PaletteMidFrame(void)
+{
+    unsigned palChanged = 0;
+    for (int bank = 0; bank < 16; bank++) {
+        if (memcmp(&sPalCopy[bank * 16], &PAL16[bank * 16], 32) != 0) {
+            memcpy(&sPalCopy[bank * 16], &PAL16[bank * 16], 32);
+            palChanged |= 1u << bank;
+        }
+    }
+    if (!palChanged)
+        return;
+    for (int bg = 0; bg < 4; bg++) {
+        BgCache *c = &gBgCache[bg];
+        if (!c->valid)
+            continue;
+        if (!c->indexOk) {
+            c->valid = 0;
+            continue;
+        }
+        BuildTable(c);
+        c->byIndex = 1;
+        c->catchUp = 0;
+        c->catchStart = 0;
+        memset(c->recolor, 0xFF, sizeof(c->recolor));
+    }
+}

@@ -6479,10 +6479,49 @@ index e48ea24..6fbbe45 100644
                              oamAllocated->split.x = ((rx - gCamera.x) - dimensions->offsetX);
                              oamAllocated->split.y = ((ry - gCamera.y) - dimensions->offsetY);
 diff --git a/src/game/shared/stage/water_effects.c b/src/game/shared/stage/water_effects.c
-index a7179b0..e00f822 100644
+index a7179b0..46c5347 100644
 --- a/src/game/shared/stage/water_effects.c
 +++ b/src/game/shared/stage/water_effects.c
-@@ -345,6 +345,13 @@ void TaskDestructor_8052C18(Task *t)
+@@ -154,7 +154,14 @@ void Task_StageWaterTask(void)
+ {
+     u16 sp00[6];
+     u16 sp0C[16];
++#if PLATFORM_3DS
++    // sa3-3ds: the water's surface across the whole screen (the GBA's 16
++    // sprites, 16 wide, cover 256 of the wide screen's 400)
++    Vec2_16 surfaceSpritePositions[(DISPLAY_WIDTH_MAX + 16) / 16];
++    s32 surfaceCount = (DISPLAY_WIDTH + 16) / 16 - 1;
++#else
+     Vec2_16 surfaceSpritePositions[15];
++#endif
+     struct Camera *sp68;
+     Sprite *s;
+     Water *water;
+@@ -274,6 +281,15 @@ void Task_StageWaterTask(void)
+             var_r4 = &surfaceSpritePositions[0];
+             DisplaySprite(s);
+ 
++#if PLATFORM_3DS
++            for (sprIdx = surfaceCount; sprIdx > 0; sprIdx--, var_r4++) {
++                baseX += 16;
++                var_r4->x = baseX;
++                var_r4->y = theY;
++            }
++
++            DisplaySprites(s, surfaceSpritePositions, surfaceCount);
++#else
+             for (sprIdx = ARRAY_COUNT(surfaceSpritePositions); sprIdx > 0; sprIdx--, var_r4++) {
+                 baseX += 16;
+                 var_r4->x = baseX;
+@@ -281,6 +297,7 @@ void Task_StageWaterTask(void)
+             }
+ 
+             DisplaySprites(s, surfaceSpritePositions, ARRAY_COUNT(surfaceSpritePositions));
++#endif
+         }
+     }
+ 
+@@ -345,6 +362,13 @@ void TaskDestructor_8052C18(Task *t)
  
  void sub_8052C54(void)
  {

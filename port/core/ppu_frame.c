@@ -49,13 +49,21 @@ void Port_TakeProfile(uint64_t out[PROF_COUNT])
     gPpuProf[0] = gPpuProf[1] = gPpuProf[2] = 0;
 }
 
+void BgCache_PaletteMidFrame(void); // (pmd/bgcache.c)
+static int sDrawing; // (the frame drawn: Ppu_DrawFramePmd)
+
 static inline void LineStart(int line)
 {
     REG_VCOUNT = line;
     if (((REG_DISPSTAT >> 8) & 0xFF) == REG_VCOUNT) {
         REG_DISPSTAT |= INTR_FLAG_VCOUNT;
-        if (REG_DISPSTAT & DISPSTAT_VCOUNT_INTR)
+        if (REG_DISPSTAT & DISPSTAT_VCOUNT_INTR) {
             gIntrTable[INTR_INDEX_VCOUNT]();
+            // (sa3-3ds: palettes changed there, e.g. the water's: the lines
+            // below drawn with them, not the background cache's colours)
+            if (sDrawing)
+                BgCache_PaletteMidFrame();
+        }
     }
 }
 
@@ -286,6 +294,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
     gPortGameH = DISPLAY_HEIGHT; // (ppu.c: WinBottom)
     SetWideMaps();
     BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
+    sDrawing = 1;
     Ppu_BeginFrame();
     uint64_t t1 = ticks ? ticks() : 0;
     sProf[PROF_PREPARE] += t1 - t0;
@@ -361,6 +370,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
         uint64_t d = ticks ? ticks() : 0;
         sProf[PROF_LINES_OTHER] += (b - a) + (d - c); // the interrupts and DMAs
     }
+    sDrawing = 0;
     if (gPortBlackFrames > 0) {
         gPortBlackFrames--;
         memset(out, 0, (size_t)outW * outH * sizeof(*out));
