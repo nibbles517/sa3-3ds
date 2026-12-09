@@ -6807,7 +6807,7 @@ index 51e181e..b58c660 100644
      }
  }
 diff --git a/src/platform/shared/audio/cgb_audio.c b/src/platform/shared/audio/cgb_audio.c
-index 787a65f..bbf9ef3 100644
+index 787a65f..f536e4e 100644
 --- a/src/platform/shared/audio/cgb_audio.c
 +++ b/src/platform/shared/audio/cgb_audio.c
 @@ -11,6 +11,9 @@ static u8 apuCycle;
@@ -6913,6 +6913,24 @@ index 787a65f..bbf9ef3 100644
                  int ch4Out = 0;
                  if (gb.ch4LFSR[lfsrMode] & 1) {
                      ch4Out++;
+@@ -259,8 +293,17 @@ void cgb_audio_generate(u16 samplesPerFrame)
+                     outputR += gb.Vol[3] * sample / 15.0f;
+             }
+         }
++#if PLATFORM_3DS
++        // sa3-3ds: the GBA's balance against the mixed sound (1.0 its full
++        // +-512): a channel at full volume swings 240 of the GBA's 1024
++        // (15 << 3, times 8 for SOUNDCNT_L's 7, a quarter at SOUNDCNT_H's
++        // 100%), not 256: the Game Boy channels were 0.6 dB too loud.
++        outBuffer[0] = outputL * (0.25f * 15 / 16);
++        outBuffer[1] = outputR * (0.25f * 15 / 16);
++#else
+         outBuffer[0] = outputL * 0.25f;
+         outBuffer[1] = outputR * 0.25f;
++#endif
+     }
+ }
+ 
 diff --git a/src/platform/shared/audio/m4a_sound_mixer.c b/src/platform/shared/audio/m4a_sound_mixer.c
 index 192e07d..61ef46a 100644
 --- a/src/platform/shared/audio/m4a_sound_mixer.c
