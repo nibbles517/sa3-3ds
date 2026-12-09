@@ -187,7 +187,10 @@ static void SavePpm(const char *name)
 }
 
 bool Backend_ShouldDraw(void) { return true; }
-void Backend_DrawStart(void) { }
+#include <time.h>
+static double sDrawT0;
+static double NowMs(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+void Backend_DrawStart(void) { sDrawT0 = NowMs(); }
 void Backend_Mark(int what) { (void)what; }
 bool Backend_StartWorker(void (*fn)(void *), void *arg) { (void)fn; (void)arg; return false; }
 void Backend_WaitWorker(void) { }
@@ -197,6 +200,11 @@ void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1) { (voi
 
 void Backend_Present(const uint16_t *frame, int width, int height)
 {
+    static int timeOn = -1;
+    if (timeOn < 0)
+        timeOn = getenv("SA3HOST_TIME") != NULL;
+    if (timeOn)
+        fprintf(stderr, "drawtime %u %.3f\n", (unsigned)Port_FrameCount(), NowMs() - sDrawT0);
     sW = width;
     sH = height;
     memcpy(sFrame, frame, (size_t)width * height * 2);

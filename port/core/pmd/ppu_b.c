@@ -22,8 +22,10 @@
 #define gPortWideBg gPortWideBgB
 #define gPpuProf gPpuProfB
 #define gPpuStat gPpuStatB
+#define gPortRenderNoObj gPortRenderNoObjB
 
 #include "ppu.c"
 
 uint64_t gPpuProfB[3];
 uint32_t gPpuStatB[PPU_ST_COUNT];
+int gPortRenderNoObjB;

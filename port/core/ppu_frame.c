@@ -250,39 +250,28 @@ static uint16_t sNoObj[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
 static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const uint16_t *noObj)
 {
     static uint16_t src[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
-    static uint16_t obj[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
-    static uint8_t objAt[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX];
+    static uint16_t col[DISPLAY_WIDTH_MAX]; // (the source column of each screen column; 0xFFFF: black)
     int n = gPortFramedZoom;
     int sx = ox + gPortFramedZoomRect[0], sy = oy + gPortFramedZoomRect[1];
     int sw = gPortFramedZoomRect[2], sh = gPortFramedZoomRect[3];
     int dw = sw * n, dh = sh * n, dx = (outW - dw) / 2, dy = (outH - dh) / 2;
     const uint16_t *from = noObj ? noObj : out;
     for (int y = 0; y < sh; y++)
-        for (int x = 0; x < sw; x++)
-            src[y * sw + x] = from[(sy + y) * outW + sx + x];
-    if (noObj) {
-        for (int i = 0; i < outW * outH; i++) {
-            objAt[i] = out[i] != noObj[i];
-            obj[i] = out[i];
+        memcpy(&src[y * sw], &from[(sy + y) * outW + sx], sw * sizeof(uint16_t));
+    for (int x = 0; x < outW; x++)
+        col[x] = (x >= dx && x < dx + dw) ? (uint16_t)((x - dx) / n) : 0xFFFF;
+    for (int y = 0; y < outH; y++) {
+        uint16_t *d = &out[y * outW];
+        const uint16_t *no = noObj ? &noObj[y * outW] : NULL;
+        int in = y >= dy && y < dy + dh;
+        const uint16_t *s = in ? &src[((y - dy) / n) * sw] : NULL;
+        for (int x = 0; x < outW; x++) {
+            if (no && d[x] != no[x])
+                continue; // (a sprite: kept at its own size and place)
+            unsigned c = col[x];
+            d[x] = (in && c != 0xFFFF) ? s[c] : 0;
         }
     }
-    memset(out, 0, outW * outH * sizeof(uint16_t));
-    for (int y = 0; y < dh; y++) {
-        int oyy = dy + y;
-        if (oyy < 0 || oyy >= outH)
-            continue;
-        const uint16_t *s = &src[(y / n) * sw];
-        uint16_t *d = &out[oyy * outW];
-        for (int x = 0; x < dw; x++) {
-            int oxx = dx + x;
-            if (oxx >= 0 && oxx < outW)
-                d[oxx] = s[x / n];
-        }
-    }
-    if (noObj)
-        for (int i = 0; i < outW * outH; i++)
-            if (objAt[i])
-                out[i] = obj[i];
 }
 
 // --- The frame's lines on two cores ------------------------------------------------
@@ -317,7 +306,10 @@ static uint16_t *sSplitOut;
 static int sSplitOutW, sSplitN;
 static volatile int sSplitNext; // (the next chunk of lines to draw)
 static volatile int sSplitDone; // (chunks drawn)
-static int sSplitPost;          // (the lines changed after: the framed view's fill, frame, black)
+static int sSplitPost;          // (the lines changed after: the framed view's fill, frame, black, zoom)
+static uint16_t *sSplitNoObj;   // (the zoom's lines without the sprites, or NULL)
+static int sSplitZoom;          // (the frame is zoomed after: DrawZoom)
+extern int gPortRenderNoObj, gPortRenderNoObjB;
 static int sSplitSeqFrames;     // frames to draw on one core (VRAM/OAM written mid-frame)
 volatile int gPortDmaVideo;     // (shared/dma.c: DMAs into the palettes 1, VRAM or OAM 2)
 int gPortSplitHelper;           // (platform.c: the other core helps draw this frame)
@@ -390,6 +382,9 @@ static void DrawJobs(int b, int s0, int s1)
             struct LineJob *j = &sJobs[s];
             uint16_t *dst = &sSplitOut[s * sSplitOutW];
             const void *pal = sPalV[j->palVer];
+            // (the zoom's lines without the sprites too: mode 0, so drawing
+            // a line twice changes nothing)
+            int noObj = sSplitNoObj && !j->bar && j->gameLine >= 0 && j->gameLine < DISPLAY_HEIGHT;
             if (!b) {
                 Ppu_SetLineRegs(j->regs);
                 Ppu_SetLinePalette(pal, j->palVer);
@@ -399,6 +394,11 @@ static void DrawJobs(int b, int s0, int s1)
                     Ppu_RenderObjBarLine(j->gameLine, dst, DISPLAY_HEIGHT);
                 else
                     Ppu_RenderLine(j->gameLine, dst);
+                if (noObj) {
+                    gPortRenderNoObj = 1;
+                    Ppu_RenderLine(j->gameLine, &sSplitNoObj[s * sSplitOutW]);
+                    gPortRenderNoObj = 0;
+                }
             } else {
                 PpuB_SetLineRegs(j->regs);
                 PpuB_SetLinePalette(pal, j->palVer);
@@ -408,6 +408,11 @@ static void DrawJobs(int b, int s0, int s1)
                     PpuB_RenderObjBarLine(j->gameLine, dst, DISPLAY_HEIGHT);
                 else
                     PpuB_RenderLine(j->gameLine, dst);
+                if (noObj) {
+                    gPortRenderNoObjB = 1;
+                    PpuB_RenderLine(j->gameLine, &sSplitNoObj[s * sSplitOutW]);
+                    gPortRenderNoObjB = 0;
+                }
             }
         }
     }
@@ -448,7 +453,7 @@ static int SplitPalCheck(int *ver)
     return 1;
 }
 
-static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, int oy, int bg2Lines)
+static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, int oy, int bg2Lines, uint16_t *noObj)
 {
     PpuB_SetLineRegs(NULL); // (the frame's setup from the live registers, as the first copy's)
     PpuB_SetLinePalette(NULL, 0);
@@ -532,7 +537,9 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     sSplitOut = out;
     sSplitOutW = outW;
     sSplitN = outH;
-    sSplitPost = (framed && (gPortFramedFill || gPortFramedDecor)) || gPortBlackFrames > 0;
+    sSplitNoObj = noObj;
+    sSplitPost = (framed && (gPortFramedFill || gPortFramedDecor)) || sSplitZoom
+                 || gPortBlackFrames > 0;
     __atomic_store_n(&sSplitDone, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&sSplitNext, 0, __ATOMIC_RELEASE);
     if (gPortSplitHelper) {
@@ -625,8 +632,11 @@ void Ppu_DrawFramePmd(uint16_t *out)
         memcpy(&bg2Line0.x, &REG_BASE[0x28], 4);
         memcpy(&bg2Line0.y, &REG_BASE[0x2C], 4);
     }
-    if (!dump && !zoom && (gPortSplitHelper || gPortSplitTest) && sSplitSeqFrames == 0) {
-        DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines);
+    if (!dump && (gPortSplitHelper || gPortSplitTest) && sSplitSeqFrames == 0) {
+        sSplitZoom = zoom;
+        DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines, zoomNoObj ? sNoObj : NULL);
+        if (zoom)
+            DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy, zoomNoObj ? sNoObj : NULL);
         goto end;
     }
     if (sSplitSeqFrames > 0)

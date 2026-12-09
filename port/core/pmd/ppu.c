@@ -1722,7 +1722,7 @@ static void FramedObjClip(int line)
 }
 
 #ifndef PPU_INSTANCE_B
-int gPortRenderNoObj; // (sa3-3ds: lines drawn without the sprites: ppu_frame.c's zoom)
+int gPortRenderNoObj; // (sa3-3ds: lines drawn without the sprites: ppu_frame.c's zoom; each copy its own)
 #else
 extern int gPortRenderNoObj;
 #endif

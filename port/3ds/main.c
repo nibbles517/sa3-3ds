@@ -327,7 +327,7 @@ void Backend_WaitWorker(void)
 // 30), every other frame is drawn instead, steadily (30 a second, evenly
 // apart, rather than an uneven mix of 60 and 30). Back to every frame once
 // a drawn frame's work (the game and its drawing) has fit well within one
-// frame for two seconds of drawn frames. The rule above still applies when
+// frame for two thirds of a second of drawn frames. The rule above still applies when
 // even that falls behind.
 
 #define MAX_SKIP 3
@@ -382,7 +382,7 @@ static void PacingFrameEnd(void)
         sHalfFits++;
     else
         sHalfFits = 0;
-    if (sHalfFits >= 60 || !sSkipOn) { // (two seconds of drawn frames, at 30 a second)
+    if (sHalfFits >= 20 || !sSkipOn) { // (two thirds of a second of drawn frames, at 30 a second)
         sHalf = 0;
         sSkipHistory = 0;
         Backend_Log("pacing: every frame");
