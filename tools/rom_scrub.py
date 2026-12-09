@@ -5,6 +5,9 @@
 data sections that is the ROM's own bytes (not counting the words the linker
 fills in) is zeroed in a copy of the object, and listed in a table the game
 reads at start to copy them back from the player's ROM (port/core/romdata.c).
+The sections are then made zero-filled space (.bss.rom...), so they take no
+room in the .3dsx: the few bytes in them that are neither the ROM's nor zero,
+and the linker's pointers in them, go in small tables romdata.c puts back too.
 
 sa3 has no map of where its matching build puts each object, so the stretches
 are found by looking for them anywhere in the ROM, each one stretched as far
@@ -24,6 +27,7 @@ import lzma
 import os
 import struct
 import subprocess
+import re
 import sys
 
 MIN_RUN = 8  # shorter matches are left (chance agreement; not worth a table entry)
@@ -81,6 +85,38 @@ class Elf:
                 width = 2 if rtype == 11 else 1 if rtype == 8 else 4  # (R_ARM_THM_CALL: two halfwords)
                 cover.update(range(r_off, r_off + width))
         return cover
+
+    def symbols(self):
+        """ELF32: (name, value, binding, type, section index) by symbol index."""
+        for t in self.sections:
+            if t['type'] != 2:  # SHT_SYMTAB
+                continue
+            names = self.sections[t['link']]
+            out = []
+            for k in range(t['size'] // 16):
+                nm, value, size, info, other, shndx = struct.unpack_from('<IIIBBH', self.data, t['off'] + k * 16)
+                end = self.data.index(b'\0', names['off'] + nm)
+                out.append((self.data[names['off'] + nm:end].decode(), value, info >> 4, info & 15, shndx))
+            return out
+        return []
+
+    def abs32_relocs(self, sec_idx):
+        """ELF32: a section's relocations as (offset, symbol index), if all
+        are R_ARM_ABS32 on whole words in SHT_REL; else None."""
+        if self.is64:
+            return None
+        out = []
+        for s in self.sections:
+            if s['info'] != sec_idx or s['type'] not in (9, 4):
+                continue
+            if s['type'] != 9:
+                return None
+            for k in range(s['size'] // 8):
+                r_off, r_info = struct.unpack_from('<II', self.data, s['off'] + k * 8)
+                if r_info & 0xFF != 2 or r_off % 4:
+                    return None
+                out.append((r_off, r_info >> 8))
+        return out
 
     def save(self, path):
         open(path, 'wb').write(self.data)
@@ -196,7 +232,7 @@ def scrub_section(elf, s, runs):
         elf.data[s['off'] + off:s['off'] + off + length] = bytes(length)
 
 
-def write_table(path, entries, check):
+def write_table(path, entries, check, rest=(), ptrs=()):
     """The table for romdata.c. Per section (in the order of where they start
     in the ROM): its start, its number of runs (ULEB128), then each run as
     ULEB128 bytes from the last run's end, SLEB128 ROM offset from the last
@@ -223,7 +259,27 @@ def write_table(path, entries, check):
                 end, rom_end = off + length, rom_off + length
             f.write(''.join(vals))
             f.write('.balign 4\n')
+        # the bytes of the zero-filled sections that are not the ROM's: per
+        # section its start and (ULEB128) number of pieces, then each piece
+        # as ULEB128 bytes on from the last one's end, ULEB128 length, bytes
+        bysym = {}
+        for sym, off, data in rest:
+            bysym.setdefault(sym, []).append((off, data))
+        f.write('.balign 4\n.global gPortRomRestGroups\ngPortRomRestGroups:\n.4byte %d\n' % len(bysym))
+        f.write('.global gPortRomRest\ngPortRomRest:\n')
+        for sym, pieces in bysym.items():
+            f.write('.4byte %s\n.uleb128 %d\n' % (sym, len(pieces)))
+            end = 0
+            for off, data in sorted(pieces):
+                f.write('.uleb128 %d\n.uleb128 %d\n.byte %s\n' % (off - end, len(data), ','.join(str(b) for b in data)))
+                end = off + len(data)
+            f.write('.balign 4\n')
 
+        # the pointers in them: where, and what to
+        f.write('.global gPortRomPtrCount\ngPortRomPtrCount:\n.4byte %d\n' % len(ptrs))
+        f.write('.global gPortRomPtrs\ngPortRomPtrs:\n')
+        for sym, off, target, addend in ptrs:
+            f.write('.4byte %s+%d, %s%+d\n' % (sym, off, target, addend))
 
 def main():
     args = sys.argv[1:]
@@ -286,7 +342,7 @@ def main():
                 continue
             rel, sec, off, rom_off, length = line.split()
             listed.setdefault(rel, []).append((sec, int(off), int(rom_off), int(length)))
-        entries = []
+        entries, rest, ptrs = [], [], []
         for n, p in enumerate(objs):
             rel = rel_name(p)
             out = os.path.join(out_dir, rel)
@@ -295,7 +351,8 @@ def main():
             by_sec = {}
             for sec, off, rom_off, length in listed.pop(rel, []):
                 by_sec.setdefault(sec, []).append((off, rom_off, length))
-            opts = []
+            opts, moved, aliases = [], set(), {}
+            syms = None
             for s in elf.sections:
                 if s['name'] not in by_sec:
                     continue
@@ -310,11 +367,32 @@ def main():
                              'or was built another way (remake it: make romdata-list)' % (rel, s['name']))
                 scrub_section(elf, s, [(o, l) for o, _, l in runs])
                 # a symbol at the section's start, for the table; and read-only
-                # sections made writable (.data.rom...), to be written at start
+                # sections made writable (.data.rom...) or zero-filled (.bss.rom...), to be written at start
                 sym = 'port_romdata_%d_%d' % (n, s['idx'])
                 opts.append('--add-symbol=%s=%s:0,global' % (sym, s['name']))
                 for off, rom_off, length in runs:
                     entries.append((sym, off, rom_off, length))
+                # its pointers (the linker's words in it) moved to a table,
+                # so it too can be left out of the .3dsx (see below)
+                relocs = elf.abs32_relocs(s['idx'])
+                if relocs:
+                    if syms is None:
+                        syms = elf.symbols()
+                    for r_off, si in relocs:
+                        name, value, bind, typ, shndx = syms[si]
+                        if bind == 0 or not name:  # local: a global name for it
+                            if shndx == 0 or shndx >= 0xFF00:
+                                sys.exit('rom_scrub: %s: a pointer to an odd symbol' % rel)
+                            name = aliases.get(si)
+                            if name is None:
+                                name = aliases[si] = 'port_romtgt_%d_%d' % (n, si)
+                                opts.append('--add-symbol=%s=%s:%d,global' % (name, elf.sections[shndx]['name'], value))
+                        at = s['off'] + r_off
+                        addend = struct.unpack_from('<i', elf.data, at)[0]
+                        elf.data[at:at + 4] = bytes(4)
+                        ptrs.append((sym, r_off, name, addend))
+                    opts.append('--remove-relocations=%s' % s['name'])
+                    moved.add(s['name'])
             elf.save(out)
             if opts:
                 subprocess.check_call([objcopy] + opts + [out])
@@ -322,10 +400,14 @@ def main():
                 for s in elf.sections:
                     if s['name'] not in by_sec:
                         continue
-                    whole = sum(l for _, _, l in by_sec[s['name']]) == s['size']
-                    if whole and s['name'].startswith(('.rodata', '.data')):
-                        # all of it the ROM's: no bytes in the .3dsx at all,
-                        # only room (zeroed at load) for romdata.c to fill
+                    if s['name'] in moved or not elf.reloc_bytes(s['idx']):
+                        # nothing for the linker to write in it: no bytes in
+                        # the .3dsx at all, only room (zeroed at load) for
+                        # romdata.c to fill, and the few bytes that are not
+                        # the ROM's and not zero kept in a table of their own
+                        data = bytes(elf.data[s['off']:s['off'] + s['size']])
+                        for m in re.finditer(rb'[^\0](?:\0{0,7}[^\0])*', data):
+                            rest.append(('port_romdata_%d_%d' % (n, s['idx']), m.start(), m.group()))
                         renames.append('--rename-section=%s=.bss.rom%s,alloc' % (s['name'], s['name']))
                     elif not (s['flags'] & 1):
                         renames.append('--rename-section=%s=.data.rom%s,alloc,load,contents,data' % (s['name'], s['name']))
@@ -333,9 +415,9 @@ def main():
                     subprocess.check_call([objcopy] + renames + [out])
         if listed:
             sys.exit('rom_scrub: objects in the list not given: ' + ' '.join(sorted(listed)[:10]))
-        write_table(table_path, entries, check)
-        print('rom_scrub: %d objects, %d runs, %d bytes left to the ROM' %
-              (len(objs), len(entries), sum(e[3] for e in entries)))
+        write_table(table_path, entries, check, rest, ptrs)
+        print('rom_scrub: %d objects, %d runs, %d bytes left to the ROM, %d bytes kept in %d pieces, %d pointers' %
+              (len(objs), len(entries), sum(e[3] for e in entries), sum(len(r[2]) for r in rest), len(rest), len(ptrs)))
         return
 
     print(__doc__)

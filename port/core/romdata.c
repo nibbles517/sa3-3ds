@@ -25,6 +25,38 @@ extern const uint32_t gPortRomDataCount;
 extern const uint32_t gPortRomDataSum;
 extern const uint32_t gPortRomDataGroups;
 extern const uint32_t gPortRomData[];
+// gPortRomRest: the bytes of those sections that are not the ROM's and not
+// zero (the sections take no room in the .3dsx: they are zeroed at load).
+// Per section, its address and (ULEB128) number of pieces, then each piece
+// as ULEB128 bytes on from the last one's end, ULEB128 length, its bytes;
+// each section's padded to 4 bytes.
+extern const uint32_t gPortRomRestGroups;
+extern const uint32_t gPortRomRest[];
+// gPortRomPtrs: the pointers in them, as pairs of where and what to.
+extern const uint32_t gPortRomPtrCount;
+extern const uint32_t gPortRomPtrs[];
+
+static uint32_t Uleb(const uint8_t **p);
+
+static void PutRest(void)
+{
+    const uint32_t *g = gPortRomRest;
+    for (uint32_t gi = 0; gi < gPortRomRestGroups; gi++) {
+        uint8_t *out = (uint8_t *)(uintptr_t)g[0];
+        const uint8_t *p = (const uint8_t *)(g + 1);
+        uint32_t pieces = Uleb(&p);
+        for (uint32_t i = 0; i < pieces; i++) {
+            out += Uleb(&p);
+            uint32_t len = Uleb(&p);
+            memcpy(out, p, len);
+            out += len;
+            p += len;
+        }
+        g = (const uint32_t *)(((uintptr_t)p + 3) & ~(uintptr_t)3);
+    }
+    for (uint32_t i = 0; i < gPortRomPtrCount; i++)
+        *(uint32_t *)(uintptr_t)gPortRomPtrs[2 * i] = gPortRomPtrs[2 * i + 1];
+}
 
 typedef struct {
     uint8_t *dest;
@@ -101,6 +133,7 @@ void Port_LoadRomData(void)
 {
     if (!Port_RomDataNeeded())
         return;
+    PutRest();
     char path[320];
     void *f = OpenRom(path, sizeof(path));
     if (f == NULL)
