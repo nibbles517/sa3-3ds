@@ -35,7 +35,7 @@
 #include <sys/stat.h>
 #include "../../port/core/port.h"
 
-const int Backend_Version7_UpdateRepoIfMissing = 1;
+const int Backend_Version8_UpdateRepoIfMissing = 1;
 
 enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME,
     CMD_INTRO, CMD_WARP };
@@ -191,6 +191,9 @@ void Backend_DrawStart(void) { }
 void Backend_Mark(int what) { (void)what; }
 bool Backend_StartWorker(void (*fn)(void *), void *arg) { (void)fn; (void)arg; return false; }
 void Backend_WaitWorker(void) { }
+void Backend_HelperWait(void) { }
+void Backend_HelperSignal(void) { }
+void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1) { (void)frame; (void)width; (void)y0; (void)y1; }
 
 void Backend_Present(const uint16_t *frame, int width, int height)
 {
@@ -386,6 +389,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s script.txt [output folder]\n", argv[0]);
         return 1;
     }
+    // (SA3HOST_SPLIT: the frames drawn as the 3DS does on two cores, both
+    // renderer copies on this one in turn, to compare with line by line)
+    if (getenv("SA3HOST_SPLIT"))
+        gPortSplitTest = atoi(getenv("SA3HOST_SPLIT"));
     LoadScript(argv[1]);
     if (argc > 2)
         sOutDir = argv[2];

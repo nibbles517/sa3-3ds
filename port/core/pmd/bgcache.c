@@ -46,6 +46,11 @@ static inline int MapEntry(const BgCache *c, int tx, int ty)
     return *(const uint16_t *)&gPortVram[off];
 }
 
+// (sa3-3ds: a bit of a word shared with the other core's lines; release:
+// what was written before it is seen first)
+#define BIT_SET(p, b) __atomic_fetch_or((p), (b), __ATOMIC_RELEASE)
+#define BIT_CLEAR(p, b) __atomic_fetch_and((p), ~(b), __ATOMIC_RELEASE)
+
 void BgCache_Decode(BgCache *c, int tx, int ty)
 {
     int e = MapEntry(c, tx, ty);
@@ -134,22 +139,24 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
     // The row bits
     int w = tx >> 5;
     uint32_t bit = 1u << (tx & 31);
+    // (sa3-3ds: atomically, with the pixels written first: the lines are
+    // drawn on two cores, which can decode tiles of the same word's columns)
     for (int r = 0; r < 8; r++) {
         unsigned st = (rows >> (r * 2)) & 3;
         int y = ty * 8 + r;
-        if (st) c->any[y][w] |= bit;
-        else c->any[y][w] &= ~bit;
-        if (st == 2) c->full[y][w] |= bit;
-        else c->full[y][w] &= ~bit;
+        if (st) BIT_SET(&c->any[y][w], bit);
+        else BIT_CLEAR(&c->any[y][w], bit);
+        if (st == 2) BIT_SET(&c->full[y][w], bit);
+        else BIT_CLEAR(&c->full[y][w], bit);
     }
     c->entry[ty * 64 + tx] = (uint16_t)e;
-    c->recolor[ty][w] &= ~bit;
-    c->todo[ty][w] &= ~bit;
+    BIT_CLEAR(&c->recolor[ty][w], bit);
+    BIT_CLEAR(&c->todo[ty][w], bit);
     // The GPU's texture: made from the colour numbers (indexOk), else the
     // pixels; a tile decoded again as it was (an animation rewriting the
     // tiles or map with what's there) isn't sent again
     if (c->indexOk ? dIdx : dPx) {
-        c->gpuDirty[ty][w] |= bit;
+        BIT_SET(&c->gpuDirty[ty][w], bit);
         c->gpuAny = 1;
     }
 }
@@ -172,26 +179,31 @@ void BgCache_Recolor(BgCache *c, int tx, int ty)
         memcpy(dst + 4, &p2, 4);
         memcpy(dst + 6, &p3, 4);
     }
-    c->recolor[ty][tx >> 5] &= ~(1u << (tx & 31));
+    BIT_CLEAR(&c->recolor[ty][tx >> 5], 1u << (tx & 31));
     if (!c->indexOk) { // (the GPU's textures: from the colour numbers, but for these)
-        c->gpuDirty[ty][tx >> 5] |= 1u << (tx & 31);
+        BIT_SET(&c->gpuDirty[ty][tx >> 5], 1u << (tx & 31));
         c->gpuAny = 1;
     }
 }
 
 // The colour of each colour number, from the palettes as they are now
-static void BuildTable(BgCache *c)
+static void BuildTableFrom(const BgCache *c, uint16_t *table, const uint16_t *pal)
 {
     for (int n = 0; n < 256; n++)
-        c->table[n] = PAL16[n] & 0x7FFF;
+        table[n] = pal[n] & 0x7FFF;
     if (c->color256) {
-        c->table[0] = TRANSPARENT;
+        table[0] = TRANSPARENT;
     }
     else {
         for (int n = 0; n < 256; n += 16)
-            c->table[n] = TRANSPARENT;
-        c->table[0x10] = 0; // (the wide map's black)
+            table[n] = TRANSPARENT;
+        table[0x10] = 0; // (the wide map's black)
     }
+}
+
+static void BuildTable(BgCache *c)
+{
+    BuildTableFrom(c, c->table, PAL16);
     for (int n = 0; n < 256; n++)
         c->table32[n] = c->table[n];
 }
@@ -513,4 +525,28 @@ void BgCache_PaletteMidFrame(void)
         c->catchStart = 0;
         memset(c->recolor, 0xFF, sizeof(c->recolor));
     }
+}
+
+// sa3-3ds: (bgcache.h) the palettes as they are after change number ver of
+// the frame. Caches without colour numbers can't look colours up: drawn from
+// VRAM this frame (each line with its palettes), made again next frame.
+void BgCache_PaletteVersion(int ver, const uint16_t *pal)
+{
+    if (ver < 1 || ver > BGC_PAL_VERSIONS)
+        return;
+    for (int bg = 0; bg < 4; bg++) {
+        BgCache *c = &gBgCache[bg];
+        if (!c->valid)
+            continue;
+        if (!c->indexOk) {
+            c->valid = 0;
+            continue;
+        }
+        BuildTableFrom(c, c->tableV[ver - 1], pal);
+        c->byIndex = 1;
+        c->catchUp = 0;
+        c->catchStart = 0;
+        memset(c->recolor, 0xFF, sizeof(c->recolor));
+    }
+    memcpy(sPalCopy, pal, sizeof(sPalCopy)); // (next frame: what changed from these)
 }

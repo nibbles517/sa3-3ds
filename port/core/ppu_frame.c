@@ -21,14 +21,17 @@ extern uint64_t (*gPpuTicks)(void);
 extern uint64_t gPpuProf[3];
 
 extern uint32_t gPpuStat[STAT_COUNT];
+extern uint64_t gPpuProfB[3]; // (pmd/ppu_b.c: the second core's copy)
+extern uint32_t gPpuStatB[];
 
 static uint64_t sProf[PROF_COUNT];
 
 void Port_TakeStats(uint32_t out[STAT_COUNT])
 {
     for (int i = 0; i < STAT_COUNT; i++) {
-        out[i] = gPpuStat[i];
+        out[i] = gPpuStat[i] + gPpuStatB[i]; // (both cores' lines)
         gPpuStat[i] = 0;
+        gPpuStatB[i] = 0;
     }
 }
 
@@ -39,18 +42,21 @@ void Port_SetProfiling(uint64_t (*ticks)(void))
 
 void Port_TakeProfile(uint64_t out[PROF_COUNT])
 {
-    sProf[PROF_BG] = gPpuProf[0];
-    sProf[PROF_OBJ] = gPpuProf[1];
-    sProf[PROF_COMPOSE] = gPpuProf[2];
+    sProf[PROF_BG] = gPpuProf[0] + gPpuProfB[0]; // (both cores' time)
+    sProf[PROF_OBJ] = gPpuProf[1] + gPpuProfB[1];
+    sProf[PROF_COMPOSE] = gPpuProf[2] + gPpuProfB[2];
     for (int i = 0; i < PROF_COUNT; i++)
         out[i] = sProf[i];
     for (int i = 0; i < PROF_COUNT; i++)
         sProf[i] = 0;
     gPpuProf[0] = gPpuProf[1] = gPpuProf[2] = 0;
+    gPpuProfB[0] = gPpuProfB[1] = gPpuProfB[2] = 0;
 }
 
 void BgCache_PaletteMidFrame(void); // (pmd/bgcache.c)
-static int sDrawing; // (the frame drawn: Ppu_DrawFramePmd)
+static int sDrawing; // (the frame drawn: Ppu_DrawFramePmd; 2: its interrupts run ahead of the drawing, DrawSplit)
+static int sIntrRan; // (an interrupt ran since the palettes were last looked at: DrawSplit)
+extern u8 gNumHBlankIntrs; // (core.c: the HBlank interrupt's functions)
 
 static inline void LineStart(int line)
 {
@@ -61,8 +67,9 @@ static inline void LineStart(int line)
             gIntrTable[INTR_INDEX_VCOUNT]();
             // (sa3-3ds: palettes changed there, e.g. the water's: the lines
             // below drawn with them, not the background cache's colours)
-            if (sDrawing)
+            if (sDrawing == 1)
                 BgCache_PaletteMidFrame();
+            sIntrRan = 1; // (DrawSplit: the palettes looked at)
         }
     }
 }
@@ -71,8 +78,11 @@ static inline void LineEnd(void)
 {
     REG_DISPSTAT |= INTR_FLAG_HBLANK;
     RunDMAs(DMA_HBLANK);
-    if (REG_DISPSTAT & DISPSTAT_HBLANK_INTR)
+    if (REG_DISPSTAT & DISPSTAT_HBLANK_INTR) {
         gIntrTable[INTR_INDEX_HBLANK]();
+        if (gNumHBlankIntrs)
+            sIntrRan = 1;
+    }
     REG_DISPSTAT &= ~INTR_FLAG_HBLANK;
     REG_DISPSTAT &= ~INTR_FLAG_VCOUNT;
 }
@@ -142,6 +152,23 @@ void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH);
 void Ppu_SetView(int wide);
 void Ppu_SetFramedView(int ox, int oy);
 void BgCache_Prepare(const uint8_t *regs, int wide);
+void BgCache_PaletteVersion(int ver, const uint16_t *pal);
+#define BGC_PAL_VERSIONS 3 // (pmd/bgcache.h)
+// The renderer's two copies (pmd/ppu.c, pmd/ppu_b.c): the frame's lines drawn
+// on two cores at once (DrawSplit below)
+void Ppu_SetLineRegs(const uint8_t *regs);
+void Ppu_SetLinePalette(const void *pltt, int ver);
+void Ppu_SetAffineState(const int32_t x[2], const int32_t y[2], const uint32_t lx[2], const uint32_t ly[2]);
+void Ppu_WideMapsFromRegs(int wide);
+void PpuB_SetLineRegs(const uint8_t *regs);
+void PpuB_SetLinePalette(const void *pltt, int ver);
+void PpuB_SetAffineState(const int32_t x[2], const int32_t y[2], const uint32_t lx[2], const uint32_t ly[2]);
+void PpuB_WideMapsFromRegs(int wide);
+void PpuB_BeginFrame(void);
+void PpuB_RenderLine(int line, uint16_t *dst);
+void PpuB_RenderObjBarLine(int line, uint16_t *dst, int gameH);
+void PpuB_SetView(int wide);
+void PpuB_SetFramedView(int ox, int oy);
 extern int gPortScreenW, gPortScreenH;
 struct PortWideBg {
     uint16_t *map;
@@ -258,6 +285,290 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const ui
                 out[i] = obj[i];
 }
 
+// --- The frame's lines on two cores ------------------------------------------------
+//
+// The interrupts and HBlank DMAs of all the frame's lines are run first, on
+// the main core, each line's registers copied as they are when the line is
+// drawn (as Ppu_RenderLine would read them), with its affine backgrounds'
+// reference points (worked out as the renderer does), and the palettes
+// copied wherever they changed (the water's colours, from its line down).
+// Then the lines are drawn by both cores at once, eight at a time, each with
+// its own copy of the renderer (pmd/ppu.c, pmd/ppu_b.c); the background
+// cache's tiles are decoded by whichever gets to them first (bgcache.c).
+//
+// A frame whose interrupts write VRAM or OAM (seen through the DMAs: the
+// lines drawn after all of them would see the writes too early) is drawn
+// that way once, then the next frames line by line on one core.
+
+#define SPLIT_REGS 0x60
+#define SPLIT_CHUNK 8
+struct LineJob {
+    uint8_t regs[SPLIT_REGS];
+    int32_t affX[2], affY[2];
+    uint32_t latchX[2], latchY[2];
+    int16_t gameLine;
+    uint8_t palVer, bar;
+};
+static struct LineJob sJobs[DISPLAY_HEIGHT_MAX];
+static uint8_t sPalV[BGC_PAL_VERSIONS + 1][PLTT_SIZE] __attribute__((aligned(4)));
+static uint8_t sPostRegs[SPLIT_REGS];
+static uint16_t sPostBackdrop;
+static uint16_t *sSplitOut;
+static int sSplitOutW, sSplitN;
+static volatile int sSplitNext; // (the next chunk of lines to draw)
+static volatile int sSplitDone; // (chunks drawn)
+static int sSplitPost;          // (the lines changed after: the framed view's fill, frame, black)
+static int sSplitSeqFrames;     // frames to draw on one core (VRAM/OAM written mid-frame)
+volatile int gPortDmaVideo;     // (shared/dma.c: DMAs into the palettes 1, VRAM or OAM 2)
+int gPortSplitHelper;           // (platform.c: the other core helps draw this frame)
+int gPortSplitTest;             // (the host runner: both copies used on one core, to test them)
+static volatile int sSplitReady; // 1: lines to draw, 2: none (DrawSplit / Ppu_SplitNone)
+
+// The affine reference points as the renderer keeps them (pmd/ppu.c:
+// BeginFrame, AffineReloadIfWritten, AffineAdvance)
+static int32_t sTrX[2], sTrY[2];
+static uint32_t sTrLX[2], sTrLY[2];
+static inline uint32_t Rg32(const uint8_t *r, unsigned o) { uint32_t v; memcpy(&v, &r[o], 4); return v; }
+static inline int16_t Rg16s(const uint8_t *r, unsigned o) { int16_t v; memcpy(&v, &r[o], 2); return v; }
+static inline int32_t Sx28(uint32_t v) { return (int32_t)(v << 4) >> 4; }
+
+static void TrackStart(const uint8_t *r, int oy)
+{
+    for (int i = 0; i < 2; i++) {
+        sTrLX[i] = Rg32(r, 0x28 + i * 0x10);
+        sTrLY[i] = Rg32(r, 0x2C + i * 0x10);
+        sTrX[i] = Sx28(sTrLX[i]) - oy * Rg16s(r, 0x22 + i * 0x10);
+        sTrY[i] = Sx28(sTrLY[i]) - oy * Rg16s(r, 0x26 + i * 0x10);
+    }
+}
+
+static void TrackLine(struct LineJob *j, int force)
+{
+    for (int i = 0; i < 2; i++) {
+        uint32_t x = Rg32(j->regs, 0x28 + i * 0x10), y = Rg32(j->regs, 0x2C + i * 0x10);
+        if (force || x != sTrLX[i]) { sTrLX[i] = x; sTrX[i] = Sx28(x); }
+        if (force || y != sTrLY[i]) { sTrLY[i] = y; sTrY[i] = Sx28(y); }
+        j->affX[i] = sTrX[i];
+        j->affY[i] = sTrY[i];
+        j->latchX[i] = sTrLX[i];
+        j->latchY[i] = sTrLY[i];
+        sTrX[i] += Rg16s(j->regs, 0x22 + i * 0x10);
+        sTrY[i] += Rg16s(j->regs, 0x26 + i * 0x10);
+    }
+}
+
+static void JobAffineOverride(struct LineJob *j, int s)
+{
+    memcpy(&j->regs[0x20], gPortFramedBg2Lines[s].p, 8);
+    memcpy(&j->regs[0x28], &gPortFramedBg2Lines[s].x, 4);
+    memcpy(&j->regs[0x2C], &gPortFramedBg2Lines[s].y, 4);
+}
+
+// Draws chunks of lines until none are left, with one copy of the renderer
+static void DrawJobs(int b, int s0, int s1);
+static void DrawChunks(int b)
+{
+    for (;;) {
+        int k = __atomic_fetch_add(&sSplitNext, 1, __ATOMIC_ACQ_REL);
+        int s0 = k * SPLIT_CHUNK;
+        if (s0 >= sSplitN)
+            return;
+        int s1 = s0 + SPLIT_CHUNK > sSplitN ? sSplitN : s0 + SPLIT_CHUNK;
+        if (gPortSplitTest)
+            b = gPortSplitTest == 2 ? 0 : k & 1; // (one core, both copies: in turn; 2: the first only)
+        DrawJobs(b, s0, s1);
+        if (!sSplitPost)
+            Backend_LinesDrawn(sSplitOut, sSplitOutW, s0, s1); // (converted for the screen there, by this core)
+        __atomic_fetch_add(&sSplitDone, 1, __ATOMIC_RELEASE);
+    }
+}
+
+static void DrawJobs(int b, int s0, int s1)
+{
+    {
+        for (int s = s0; s < s1; s++) {
+            struct LineJob *j = &sJobs[s];
+            uint16_t *dst = &sSplitOut[s * sSplitOutW];
+            const void *pal = sPalV[j->palVer];
+            if (!b) {
+                Ppu_SetLineRegs(j->regs);
+                Ppu_SetLinePalette(pal, j->palVer);
+                Ppu_SetAffineState(j->affX, j->affY, j->latchX, j->latchY);
+                Ppu_WideMapsFromRegs(gPortWideView);
+                if (j->bar)
+                    Ppu_RenderObjBarLine(j->gameLine, dst, DISPLAY_HEIGHT);
+                else
+                    Ppu_RenderLine(j->gameLine, dst);
+            } else {
+                PpuB_SetLineRegs(j->regs);
+                PpuB_SetLinePalette(pal, j->palVer);
+                PpuB_SetAffineState(j->affX, j->affY, j->latchX, j->latchY);
+                PpuB_WideMapsFromRegs(gPortWideView);
+                if (j->bar)
+                    PpuB_RenderObjBarLine(j->gameLine, dst, DISPLAY_HEIGHT);
+                else
+                    PpuB_RenderLine(j->gameLine, dst);
+            }
+        }
+    }
+}
+
+// The other core's part (platform.c: after the frame's sound): waits until
+// the main core has run the frame's interrupts, then draws chunks of lines
+// with the second copy (or nothing, the frame not drawn that way)
+void Ppu_SplitHelp(void)
+{
+    while (!__atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE))
+        Backend_HelperWait();
+    if (sSplitReady == 1)
+        DrawChunks(1);
+}
+
+// A new frame: nothing for the other core yet (platform.c, before starting it)
+void Ppu_SplitBegin(void) { __atomic_store_n(&sSplitReady, 0, __ATOMIC_RELEASE); }
+
+// No lines for the other core this frame (not drawn, or drawn on one core)
+void Ppu_SplitNone(void)
+{
+    if (gPortSplitHelper && !sSplitReady) {
+        __atomic_store_n(&sSplitReady, 2, __ATOMIC_RELEASE);
+        Backend_HelperSignal();
+    }
+}
+
+static int SplitPalCheck(int *ver)
+{
+    if (memcmp(PLTT, sPalV[*ver], PLTT_SIZE) == 0)
+        return 1;
+    if (*ver >= BGC_PAL_VERSIONS)
+        return 0; // (more changes than kept apart: the last kept for the rest)
+    (*ver)++;
+    memcpy(sPalV[*ver], PLTT, PLTT_SIZE);
+    BgCache_PaletteVersion(*ver, (const uint16_t *)sPalV[*ver]);
+    return 1;
+}
+
+static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, int oy, int bg2Lines)
+{
+    PpuB_SetLineRegs(NULL); // (the frame's setup from the live registers, as the first copy's)
+    PpuB_SetLinePalette(NULL, 0);
+    if (framed)
+        PpuB_SetView(1), PpuB_SetFramedView((outW - DISPLAY_WIDTH) / 2, oy);
+    else
+        PpuB_SetView(gPortWideView);
+    PpuB_BeginFrame();
+
+    int ver = 0, ok = 1;
+    memcpy(sPalV[0], PLTT, PLTT_SIZE);
+    gPortDmaVideo = 0;
+    sIntrRan = 0;
+    sDrawing = 2;
+
+    // The frame's interrupts, each line's registers (the lines above the
+    // game's: its first registers; below: its last)
+    TrackStart(REG_BASE, framed ? oy : 0);
+    for (int s = 0; s < oy; s++) {
+        struct LineJob *j = &sJobs[s];
+        memcpy(j->regs, REG_BASE, SPLIT_REGS);
+        j->gameLine = s - oy;
+        j->palVer = 0;
+        j->bar = bars;
+        if (bg2Lines)
+            JobAffineOverride(j, s);
+        if (!bars)
+            TrackLine(j, bg2Lines);
+    }
+    if (bg2Lines && oy > 0) {
+        struct LineJob tmp;
+        memcpy(tmp.regs, REG_BASE, SPLIT_REGS);
+        for (int i = 0; i < 2; i++) { // (line 0's put back: a reload)
+            sTrLX[i] = Rg32(tmp.regs, 0x28 + i * 0x10);
+            sTrLY[i] = Rg32(tmp.regs, 0x2C + i * 0x10);
+            sTrX[i] = Sx28(sTrLX[i]);
+            sTrY[i] = Sx28(sTrLY[i]);
+        }
+    }
+    for (int line = 0; line < DISPLAY_HEIGHT; line++) {
+        LineStart(line);
+        if (sIntrRan || (gPortDmaVideo & 1)) {
+            sIntrRan = 0;
+            gPortDmaVideo &= ~1;
+            ok &= SplitPalCheck(&ver);
+        }
+        struct LineJob *j = &sJobs[line + oy];
+        memcpy(j->regs, REG_BASE, SPLIT_REGS);
+        j->gameLine = line;
+        j->palVer = ver;
+        j->bar = 0;
+        TrackLine(j, 0);
+        if (line == DISPLAY_HEIGHT - 1) {
+            for (int s = DISPLAY_HEIGHT + oy; s < outH; s++) {
+                struct LineJob *b = &sJobs[s];
+                memcpy(b->regs, REG_BASE, SPLIT_REGS);
+                b->gameLine = s - oy;
+                b->palVer = ver;
+                b->bar = bars;
+                if (bg2Lines)
+                    JobAffineOverride(b, s);
+                if (!bars)
+                    TrackLine(b, bg2Lines);
+            }
+            memcpy(sPostRegs, REG_BASE, SPLIT_REGS);
+            sPostBackdrop = PLTT[0];
+        }
+        LineEnd();
+    }
+    if (gPortDmaVideo & 2)
+        ok = 0;
+    if (!ok) {
+        sSplitSeqFrames = 60; // (VRAM/OAM written, or too many palette changes: one core for a while)
+        static unsigned sFallbacks;
+        if (++sFallbacks <= 20 || sFallbacks % 100 == 0)
+            Backend_Log("split: one core for 60 frames (%s mid-frame; %u times)",
+                        (gPortDmaVideo & 2) ? "VRAM/OAM written" : "palettes changed too often", sFallbacks);
+    }
+
+    // The lines, on both cores
+    sSplitOut = out;
+    sSplitOutW = outW;
+    sSplitN = outH;
+    sSplitPost = (framed && (gPortFramedFill || gPortFramedDecor)) || gPortBlackFrames > 0;
+    __atomic_store_n(&sSplitDone, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&sSplitNext, 0, __ATOMIC_RELEASE);
+    if (gPortSplitHelper) {
+        __atomic_store_n(&sSplitReady, 1, __ATOMIC_RELEASE);
+        Backend_HelperSignal();
+    }
+    DrawChunks(0);
+    int chunks = (outH + SPLIT_CHUNK - 1) / SPLIT_CHUNK;
+    while (__atomic_load_n(&sSplitDone, __ATOMIC_ACQUIRE) < chunks)
+        ; // (the other core's last lines: at most a chunk)
+    sDrawing = 0;
+    Ppu_SetLineRegs(NULL);
+    Ppu_SetLinePalette(NULL, 0);
+
+    // What the last line's registers decide (the framed view's fill and
+    // picture frame), with them
+    uint8_t live[SPLIT_REGS];
+    memcpy(live, REG_BASE, SPLIT_REGS);
+    memcpy(REG_BASE, sPostRegs, SPLIT_REGS);
+    if (framed && gPortFramedFill) {
+        uint16_t bd = sPostBackdrop;
+        uint16_t fill = DecorColor(bd & 31, (bd >> 5) & 31, (bd >> 10) & 31);
+        int ox = (outW - DISPLAY_WIDTH) / 2;
+        for (int y = 0; y < outH; y++) {
+            uint16_t *row = &out[y * outW];
+            int inside = y >= oy && y < oy + DISPLAY_HEIGHT;
+            for (int x = 0; x < outW; x++)
+                if (!inside || x < ox || x >= ox + DISPLAY_WIDTH)
+                    row[x] = fill;
+        }
+    }
+    if (framed && gPortFramedDecor && (*(u16 *)&REG_BASE[0] & 0x100) && *(u16 *)&REG_BASE[0x08] == gPortFramedDecorCnt)
+        DrawDecor(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy);
+    memcpy(REG_BASE, live, SPLIT_REGS);
+}
+
 void Ppu_DrawFramePmd(uint16_t *out)
 {
     extern int gPortHoldFrames, gPortBlackFrames;
@@ -314,6 +625,13 @@ void Ppu_DrawFramePmd(uint16_t *out)
         memcpy(&bg2Line0.x, &REG_BASE[0x28], 4);
         memcpy(&bg2Line0.y, &REG_BASE[0x2C], 4);
     }
+    if (!dump && !zoom && (gPortSplitHelper || gPortSplitTest) && sSplitSeqFrames == 0) {
+        DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines);
+        goto end;
+    }
+    if (sSplitSeqFrames > 0)
+        sSplitSeqFrames--;
+    Ppu_SplitNone();
     for (int s = 0; s < oy; s++) {
         if (bg2Lines)
             Ppu_SetAffineLine(0, gPortFramedBg2Lines[s].p, gPortFramedBg2Lines[s].x, gPortFramedBg2Lines[s].y);
@@ -371,6 +689,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
         sProf[PROF_LINES_OTHER] += (b - a) + (d - c); // the interrupts and DMAs
     }
     sDrawing = 0;
+end:
     if (gPortBlackFrames > 0) {
         gPortBlackFrames--;
         memset(out, 0, (size_t)outW * outH * sizeof(*out));

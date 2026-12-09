@@ -7031,7 +7031,7 @@ index 192e07d..61ef46a 100644
              mixer->dmaCounter = mixer->framesPerDmaCycle;
      }
 diff --git a/src/platform/shared/dma.c b/src/platform/shared/dma.c
-index 8177621..335a793 100644
+index 8177621..fe52b61 100644
 --- a/src/platform/shared/dma.c
 +++ b/src/platform/shared/dma.c
 @@ -4,7 +4,7 @@
@@ -7043,6 +7043,25 @@ index 8177621..335a793 100644
  {
      for (int dmaNum = 0; dmaNum < DMA_COUNT; dmaNum++) {
          struct DMATransfer *dma = &DMAList[dmaNum];
+@@ -21,6 +21,18 @@ void RunDMAs(u32 type)
+ 
+         if ((dma->control & DMA_ENABLE) && (((dma->control & DMA_START_MASK) >> 12) == type)) {
+             // printf("DMA%d src=%p, dest=%p, control=%d\n", dmaNum, dma->src, dma->dst, dma->control);
++#if PLATFORM_3DS
++            {
++                // sa3-3ds: DMAs into the palettes, VRAM or OAM, for the frame
++                // drawn on two cores (ppu_frame.c: its interrupts run first)
++                extern volatile int gPortDmaVideo;
++                uintptr_t d = (uintptr_t)dma->dst;
++                if (d - (uintptr_t)PLTT < PLTT_SIZE)
++                    gPortDmaVideo |= 1;
++                else if (d - (uintptr_t)VRAM < VRAM_SIZE || d - (uintptr_t)OAM < OAM_SIZE)
++                    gPortDmaVideo |= 2;
++            }
++#endif
+             for (int i = 0; i < dma->size; i++) {
+                 if ((dma->control) & DMA_32BIT)
+                     *dma->dst32 = *dma->src32;
 diff --git a/src/platform/shared/stub.c b/src/platform/shared/stub.c
 index 5828436..cbcb734 100644
 --- a/src/platform/shared/stub.c

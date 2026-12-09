@@ -27,7 +27,7 @@ extern uint8_t FLASH_BASE[FLASH_ROM_SIZE_1M * SECTORS_PER_BANK];
 extern void AgbMain(void);
 
 // (a backend from another version of the repo fails to link: see port.h)
-__attribute__((used)) static const int *const sBackendVersion = &Backend_Version7_UpdateRepoIfMissing;
+__attribute__((used)) static const int *const sBackendVersion = &Backend_Version8_UpdateRepoIfMissing;
 
 static uint16_t sFrame[DISPLAY_WIDTH_MAX * DISPLAY_HEIGHT_MAX] __attribute__((aligned(64)));
 static uint32_t sFrameCount;
@@ -162,6 +162,14 @@ static void RunSound(void *arg)
         SoundMain();
 }
 
+// The worker's frame: the sound, then its part of the drawing (ppu_frame.c:
+// the lines are drawn on both cores)
+static void WorkerFrame(void *arg)
+{
+    RunSound(arg);
+    Ppu_SplitHelp();
+}
+
 // --- Frame loop ---------------------------------------------------------------
 
 // The game waits here for the next frame: draw this one (running the
@@ -173,7 +181,9 @@ void VBlankIntrWait(void)
 
     int sound = sSoundRequests;
     sSoundRequests = 0;
-    bool soundAsync = sound > 0 && Backend_StartWorker(RunSound, (void *)(intptr_t)sound);
+    Ppu_SplitBegin();
+    bool soundAsync = Backend_StartWorker(WorkerFrame, (void *)(intptr_t)sound);
+    gPortSplitHelper = soundAsync; // (the worker draws lines too)
     if (sound > 0 && !soundAsync)
         RunSound((void *)(intptr_t)sound); // (no other core: here, as the game would)
 
@@ -190,8 +200,10 @@ void VBlankIntrWait(void)
         REG_VCOUNT = DISPLAY_HEIGHT + 1;
         Backend_Mark(MARK_UNDRAWN);
     }
-    if (soundAsync)
+    if (soundAsync) {
+        Ppu_SplitNone(); // (a frame not drawn on both cores: the worker told)
         Backend_WaitWorker(); // (before m4aSoundVSync, in the VBlank interrupt)
+    }
 
     sStep = STEP_VBLANK_INTR;
     REG_DISPSTAT |= INTR_FLAG_VBLANK;

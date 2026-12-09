@@ -49,11 +49,15 @@ static int sW = GBA_W, sOx = 0, sWide = 0;
 static int sOy = 0, sFramed = 0;
 // ... and how each background (and, [4], the sprites) shows past the GBA
 // screen's edges there: port_view.h, PORT_FRAME_*
+#ifndef PPU_INSTANCE_B // (sa3-3ds: ppu_b.c, the second core's copy of this renderer: these are shared)
 uint8_t gPortFramedBg[5];
 uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is this, the sprites while BG0CNT is: port_view.h)
 int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
 unsigned char gPortFramedBg2LinesOn; // (view.c: the Special Stage's floor lines, gPortFramedBg2Lines)
+#else
+extern unsigned char gPortFramedBg2LinesOn;
+#endif
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
 static int sViewW = 256, sViewH = 192, sViewOx = 8;
@@ -62,10 +66,12 @@ static int sGs = 3;
 // Sprite x (9 bits, GBA screen x) from which it counts as negative: 256, or
 // 320 when the wide view reaches past GBA x 256 (Fit: up to 280)
 static int sObjXWrap = 256;
-struct PortWideBg gPortWideBg[4];
+struct PortWideBg gPortWideBg[4]; // (ppu_b.c: its own, from its lines' registers: Ppu_WideMapsFromRegs)
+#ifndef PPU_INSTANCE_B
 uint8_t gPortTileBg[4];
 uint8_t gPortHudLines, gPortHudLeft;
 uint32_t gPortHudBar[PORT_HUD_BAR_MAX]; // (PORT_HUD_BAR_MAX / 8 tiles of 8 rows)
+#endif
 
 // The I/O registers the renderer reads: the live ones, or a copy made as the
 // line went by (Ppu_SetLineRegs: a frame described for the drawing list
@@ -78,6 +84,21 @@ void Ppu_SetLineRegs(const uint8_t *regs)
 }
 #undef gPortRegs // (sa3-3ds: pmd/port.h maps it to sa3's REG_BASE)
 #define gPortRegs sRegs
+
+// sa3-3ds: the palettes the renderer reads, likewise: the live ones, or a
+// copy made where they changed during the frame (the lines drawn on two
+// cores after the frame's interrupts all ran: ppu_frame.c), and which copy
+// (0: the frame's first palettes; the background cache's colour tables)
+static const unsigned char *sPltt = gPortPltt;
+static int sPalVer;
+
+void Ppu_SetLinePalette(const void *pltt, int ver)
+{
+    sPltt = pltt ? (const unsigned char *)pltt : gPortPltt;
+    sPalVer = ver;
+}
+#undef gPortPltt
+#define gPortPltt sPltt
 
 // Drawing list (gpulist.h): while sListMode is set, a line of a background
 // out of its cache is not copied but described (sDesc: the cache, its row,
@@ -173,6 +194,7 @@ static ObjLine sObj;
 // sprites wholly outside the game's lines (0 to this) are drawn
 static int sBarH;
 static int sObjAny, sObjSemiAny, sObjWinAny;
+static int sVLimit = GBA_H;
 static int sObjMinX = W, sObjMaxX = -1; // span sprites touched (this line)
 static int sObjDirtyMin = 0, sObjDirtyMax = W - 1; // span to clear (last line)
 static unsigned sObjPrioMask;       // priorities present among sprite pixels
@@ -239,6 +261,41 @@ void Ppu_ReloadAffine(int i)
     sAffLatchY[i] = R32(0x2C + i * 0x10);
     sAffX[i] = Sext28(sAffLatchX[i]);
     sAffY[i] = Sext28(sAffLatchY[i]);
+}
+
+// sa3-3ds: a line's affine reference points as they were when the frame's
+// lines went by (ppu_frame.c: worked out there, with the latches its
+// registers have, so the line's reload check finds nothing written)
+void Ppu_SetAffineState(const int32_t x[2], const int32_t y[2], const uint32_t lx[2], const uint32_t ly[2])
+{
+    for (int i = 0; i < 2; i++) {
+        sAffX[i] = x[i];
+        sAffY[i] = y[i];
+        sAffLatchX[i] = lx[i];
+        sAffLatchY[i] = ly[i];
+    }
+}
+
+// sa3-3ds: the wide view's level maps (screen blocks 32-63) from the line's
+// registers (ppu_frame.c's SetWideMaps, for this renderer's own copy; none
+// outside the wide view)
+void Ppu_WideMapsFromRegs(int wide)
+{
+    uint16_t dispcnt = R16(0);
+    int mode = dispcnt & 7;
+    for (int bg = 0; bg < 4; bg++) {
+        uint16_t cnt = R16(0x08 + bg * 2);
+        int text = mode == 0 || (mode == 1 && bg < 2);
+        int sb = (cnt >> 8) & 0x3F;
+        struct PortWideBg *w = &gPortWideBg[bg];
+        if (wide && text && sb >= 32) {
+            w->map = (uint16_t *)&gPortVram[sb * 0x800];
+            w->scrollX = R16(0x10 + bg * 4) & 0x1FF;
+            w->scrollY = R16(0x12 + bg * 4) & 0x1FF;
+        } else {
+            w->map = NULL;
+        }
+    }
 }
 
 static void AffineAdvance(int i)
@@ -409,6 +466,8 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
         todo &= todo - 1;
         BgCache_Decode(c, (tx0 + i) & (c->tilesW - 1), ty);
     }
+    // (sa3-3ds: tiles the other core decoded: their pixels seen after their bits)
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
     uint64_t any = CacheRowBits(c->any[y], c->tilesW, tx0) & cols;
     uint64_t full = CacheRowBits(c->full[y], c->tilesW, tx0) & cols;
 
@@ -431,11 +490,12 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
         return any != 0;
     }
 
-    if (c->byIndex && (CacheRowBits(c->recolor[ty], c->tilesW, tx0) & cols)) {
+    if ((sPalVer > 0 && c->indexOk) || (c->byIndex && (CacheRowBits(c->recolor[ty], c->tilesW, tx0) & cols))) {
         // the palettes are fading (or just stopped, and these colours are
-        // not made yet): the colours looked up from the numbers
+        // not made yet): the colours looked up from the numbers (sa3-3ds:
+        // and after the palettes changed during the frame, from theirs)
         const uint8_t *row = &c->idx[y * BGC_STRIDE];
-        const uint16_t *table = c->table;
+        const uint16_t *table = sPalVer > 0 ? c->tableV[sPalVer - 1] : c->table;
         for (int sx = 0, cx = x; sx < sW;) {
             int n = wPx - cx;
             if (n > sW - sx) n = sW - sx;
@@ -1174,7 +1234,6 @@ static void FillSpan(uint8_t *wm, int lo, int hi, uint8_t value)
 
 // Lines a window can reach: 160, or the wide view's height. A window that
 // reaches the GBA screen's bottom reaches the wide screen's bottom.
-static int sVLimit = GBA_H;
 // (sa3-3ds: the game's wide view uses the screen's lines; only a bottom at
 // the GBA screen's, which some code still writes as 160, is stretched)
 static inline int WinBottom(int hi)
@@ -1246,6 +1305,32 @@ static unsigned WindowMask(int line, uint16_t dispcnt, uint8_t *wm, uint8_t *win
     }
 
     return wmAll;
+}
+
+// sa3-3ds: a layer's opaque pixels over the line, x to x1: four at a time
+// (all opaque: copied whole; all clear: skipped; else one by one)
+static inline void CopyOpaque(uint16_t *dst, const uint16_t *src, int x, int x1)
+{
+    for (; x + 4 <= x1; x += 4) {
+        uint32_t w0, w1;
+        memcpy(&w0, &src[x], 4);
+        memcpy(&w1, &src[x + 2], 4);
+        uint32_t any = (w0 | w1) & 0x80008000u, all = (w0 & w1) & 0x80008000u;
+        if (any == 0) {
+            memcpy(&dst[x], &w0, 4);
+            memcpy(&dst[x + 2], &w1, 4);
+            continue;
+        }
+        if (all == 0x80008000u && any == all)
+            continue;
+        if (!(w0 & 0x8000u)) dst[x] = (uint16_t)w0;
+        if (!(w0 & 0x80000000u)) dst[x + 1] = (uint16_t)(w0 >> 16);
+        if (!(w1 & 0x8000u)) dst[x + 2] = (uint16_t)w1;
+        if (!(w1 & 0x80000000u)) dst[x + 3] = (uint16_t)(w1 >> 16);
+    }
+    for (; x < x1; x++)
+        if (!(src[x] & TRANSPARENT))
+            dst[x] = src[x];
 }
 
 // Composites one line. Layers are painted back to front through the window
@@ -1380,12 +1465,8 @@ static void Compose(int line, uint16_t *dst, const int bgOn[4], const int bgPrio
                             }
                         }
                     }
-                    else {
-                        for (; x < x1; x++) {
-                            if (!(src[x] & TRANSPARENT))
-                                dst[x] = src[x];
-                        }
-                    }
+                    else
+                        CopyOpaque(dst, src, x, x1);
                 }
                 else if (needSec) {
                     for (; x < x1; x++) {
@@ -1640,7 +1721,11 @@ static void FramedObjClip(int line)
     }
 }
 
+#ifndef PPU_INSTANCE_B
 int gPortRenderNoObj; // (sa3-3ds: lines drawn without the sprites: ppu_frame.c's zoom)
+#else
+extern int gPortRenderNoObj;
+#endif
 
 void Ppu_RenderLine(int line, uint16_t *dst)
 {
@@ -2190,3 +2275,4 @@ void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH)
         dst[x] = c;
     }
 }
+

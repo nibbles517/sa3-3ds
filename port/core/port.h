@@ -103,6 +103,21 @@ void Backend_Mark(int what);
 // caller then runs it itself). Backend_WaitWorker waits for it to end.
 bool Backend_StartWorker(void (*fn)(void *), void *arg);
 void Backend_WaitWorker(void);
+// The worker waiting during its run for the main core (the frame's lines
+// ready to draw on both cores: ppu_frame.c), and the main core waking it.
+void Backend_HelperWait(void);
+void Backend_HelperSignal(void);
+// Lines y0 to y1 of the picture being drawn are done (the picture: width
+// pixels a row), on whichever core drew them: the backend may convert them
+// for the screen there (while they're in that core's cache). Not called for
+// every frame: Backend_Present gets the whole picture either way.
+void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1);
+// The drawing on two cores (ppu_frame.c): the worker's part, after the
+// frame's sound; a frame with nothing for it; set before the worker starts
+void Ppu_SplitHelp(void);
+void Ppu_SplitNone(void);
+void Ppu_SplitBegin(void);
+extern int gPortSplitHelper, gPortSplitTest;
 // Whether to draw this frame (frame skip): asked before each frame; when
 // not, Backend_DrawStart and Backend_Present are not called for it.
 bool Backend_ShouldDraw(void);
@@ -142,6 +157,6 @@ bool Port_ToggleWideView(void); // returns whether it is now wanted
 bool Port_WideViewWanted(void);
 bool Port_WideViewOn(void);
 
-extern const int Backend_Version7_UpdateRepoIfMissing;
+extern const int Backend_Version8_UpdateRepoIfMissing;
 
 #endif

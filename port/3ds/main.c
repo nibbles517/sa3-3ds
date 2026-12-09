@@ -31,9 +31,9 @@
 #define LOG_PATH DATA_DIR "/port.log"
 #define DEBUG_FLAG DATA_DIR "/debug.txt"
 #define CPU_VIDEO_FLAG DATA_DIR "/cpu-video.txt" // the picture copied by the CPU, not the GPU
-#define SYSCORE_FLAG DATA_DIR "/syscore.txt"     // Old 3DS: the sound on the system core
+#define NOSYSCORE_FLAG DATA_DIR "/nosyscore.txt" // Old 3DS: the system core left alone (no worker)
 
-const int Backend_Version7_UpdateRepoIfMissing = 1;
+const int Backend_Version8_UpdateRepoIfMissing = 1;
 
 // The main thread's stack (libctru's default is 32 KiB; PC builds have MBs).
 u32 __stacksize__ = 1024 * 1024;
@@ -238,18 +238,19 @@ static void WaitForFrame(void)
     sDeadline = svcGetSystemTick() + FRAME_TICKS;
 }
 
-// --- Worker on another core (the game's sound) -------------------------------------------
+// --- Worker on another core (the game's sound, half the drawing) -----------------------
 //
 // New 3DS models: core 2, free for apps. Old ones: core 1, the system's,
-// which an app may use up to a share of its time (APT_SetAppCpuTimeLimit,
-// 80%) - only with sdmc:/3ds/sa3-3ds/syscore.txt: while an app has a share of
-// it, the system's services there (graphics, sound, SD card) wait for the
-// rest, and the main core's calls to them got slower (2-12 ms a frame in
-// all, the first time: more than the sound saved). Otherwise the main core
-// runs the work itself.
+// which an app may use up to a share of its time (APT_SetAppCpuTimeLimit:
+// 75%; 80% made the Home Menu crawl in pmd-red-3ds). While an app has a
+// share of it, the system's services there wait for the rest; the main
+// core's calls to them are kept few (cache flushes through the kernel).
+// With sdmc:/3ds/sa3-3ds/nosyscore.txt, Old 3DS models leave it alone: the
+// main core runs everything itself. Each frame the worker mixes the sound,
+// then draws lines with the main core (ppu_frame.c: Ppu_SplitHelp).
 
 static Thread sWorker;
-static LightEvent sWorkStart, sWorkDone;
+static LightEvent sWorkStart, sWorkDone, sHelper;
 static void (*volatile sWorkFn)(void *);
 static void *volatile sWorkArg;
 static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs);
@@ -271,6 +272,7 @@ static void WorkerInit(void)
 {
     LightEvent_Init(&sWorkStart, RESET_ONESHOT);
     LightEvent_Init(&sWorkDone, RESET_ONESHOT);
+    LightEvent_Init(&sHelper, RESET_ONESHOT);
     bool n3ds = false;
     APT_CheckNew3DS(&n3ds);
     if (n3ds) {
@@ -278,18 +280,18 @@ static void WorkerInit(void)
         if (sWorker)
             sWorkerCore = 2;
     }
-    FILE *flag = n3ds ? NULL : fopen(SYSCORE_FLAG, "r");
+    FILE *flag = n3ds ? NULL : fopen(NOSYSCORE_FLAG, "r");
     if (flag)
         fclose(flag);
-    if (sWorkerCore < 0 && flag && R_SUCCEEDED(APT_SetAppCpuTimeLimit(80))) {
+    if (sWorkerCore < 0 && !n3ds && !flag && R_SUCCEEDED(APT_SetAppCpuTimeLimit(75))) {
         sWorker = threadCreate(WorkerMain, NULL, 64 * 1024, 0x20, 1, true);
         if (sWorker)
             sWorkerCore = 1;
     }
     if (sWorkerCore < 0)
-        Backend_Log("worker: none (sound on the main core)");
+        Backend_Log("worker: none (sound and drawing on the main core)");
     else
-        Backend_Log("worker: core %d (sound)", sWorkerCore);
+        Backend_Log("worker: core %d (sound, half the drawing)", sWorkerCore);
 }
 
 bool Backend_StartWorker(void (*fn)(void *), void *arg)
@@ -301,6 +303,9 @@ bool Backend_StartWorker(void (*fn)(void *), void *arg)
     LightEvent_Signal(&sWorkStart);
     return true;
 }
+
+void Backend_HelperWait(void) { LightEvent_Wait(&sHelper); }
+void Backend_HelperSignal(void) { LightEvent_Signal(&sHelper); }
 
 void Backend_WaitWorker(void)
 {
@@ -317,17 +322,71 @@ void Backend_WaitWorker(void)
 // drawing at 20-33 ms, every other frame is drawn (30 a second). Never more
 // than MAX_SKIP frames in a row (15 drawn a second at worst).
 
+//
+// Even pacing: where that rule leaves out frames often (a fifth of the last
+// 30), every other frame is drawn instead, steadily (30 a second, evenly
+// apart, rather than an uneven mix of 60 and 30). Back to every frame once
+// a drawn frame's work (the game and its drawing) has fit well within one
+// frame for two seconds of drawn frames. The rule above still applies when
+// even that falls behind.
+
 #define MAX_SKIP 3
 static u64 sDrawCost = FRAME_TICKS / 2; // ticks: drawing and presenting a frame (average)
 static u64 sDrawStartTick;
 static int sSkipRun;
+static u32 sSkipHistory;  // bit per frame (the last 30): left out
+static int sHalf;         // even pacing: every other frame drawn
+static int sHalfParity;   // ... this frame's turn (1: drawn)
+static int sHalfFits;     // drawn frames in a row whose work fit well within a frame
+static u64 sFrameStartTick, sWorkTick; // (this frame's work: from the wait's end to the next wait)
+static int sThisDrawn;
 
 bool Backend_ShouldDraw(void)
 {
     u64 now = svcGetSystemTick();
-    bool skip = sSkipOn && sDeadline != 0 && now + sDrawCost > sDeadline + FRAME_TICKS && sSkipRun < MAX_SKIP;
+    bool behind = sDeadline != 0 && now + sDrawCost > sDeadline + FRAME_TICKS;
+    bool skip;
+    if (sSkipOn && sHalf) {
+        int turn = sHalfParity; // (1: this frame's turn to be drawn)
+        sHalfParity ^= 1;
+        skip = !turn;
+        if (!skip && behind) { // (behind even so: this one left out too, the next drawn)
+            skip = true;
+            sHalfParity = 1;
+        }
+        if (skip && sSkipRun >= MAX_SKIP)
+            skip = false;
+    } else {
+        skip = sSkipOn && behind && sSkipRun < MAX_SKIP;
+    }
     sSkipRun = skip ? sSkipRun + 1 : 0;
+    sSkipHistory = ((sSkipHistory << 1) | (skip ? 1 : 0)) & ((1u << 30) - 1);
+    if (sSkipOn && !sHalf && __builtin_popcount(sSkipHistory) >= 6) {
+        sHalf = 1;
+        sHalfParity = 1;
+        sHalfFits = 0;
+        Backend_Log("pacing: every other frame");
+    }
+    sThisDrawn = !skip;
     return !skip;
+}
+
+// (at each frame's end, before its wait: how long its work took)
+static void PacingFrameEnd(void)
+{
+    u64 now = svcGetSystemTick();
+    sWorkTick = sFrameStartTick ? now - sFrameStartTick : 0;
+    if (!sHalf || !sThisDrawn)
+        return;
+    if (sWorkTick && sWorkTick < FRAME_TICKS * 85 / 100)
+        sHalfFits++;
+    else
+        sHalfFits = 0;
+    if (sHalfFits >= 60 || !sSkipOn) { // (two seconds of drawn frames, at 30 a second)
+        sHalf = 0;
+        sSkipHistory = 0;
+        Backend_Log("pacing: every frame");
+    }
 }
 
 // --- Video (GPU) ------------------------------------------------------------------------
@@ -433,9 +492,36 @@ static void GpuWaitForSwap(void)
     sCopiedTo = NULL;
 }
 
+// The picture's lines converted as they were drawn (Backend_LinesDrawn: on
+// both cores, the drawing split between them): how many, for which picture
+static volatile int sConvertedRows;
+static const uint16_t *volatile sConvertedFrame;
+static volatile int sConvertedW;
+
+void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1)
+{
+    if (!sGpu || width > TEX_W || y1 > TEX_H)
+        return;
+    for (int y = y0; y < y1; y++) {
+        const uint32_t *s = (const uint32_t *)(frame + y * width);
+        uint32_t *d = (uint32_t *)(sStage + y * TEX_W);
+        for (int x = 0; x < width / 2; x++) {
+            uint32_t c = s[x];
+            d[x] = ((c & 0x001F001F) << 11) | ((c & 0x03E003E0) << 1) | ((c >> 4) & 0x00200020) | ((c >> 10) & 0x001F001F);
+        }
+    }
+    sConvertedFrame = frame;
+    sConvertedW = width;
+    __atomic_fetch_add(&sConvertedRows, y1 - y0, __ATOMIC_RELEASE);
+}
+
 static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int outW, int outH)
 {
-    GpuConvert(frame, w, h);
+    // (unless its lines were all converted as they were drawn)
+    if (!(sConvertedFrame == frame && sConvertedW == w && __atomic_load_n(&sConvertedRows, __ATOMIC_ACQUIRE) == h))
+        GpuConvert(frame, w, h);
+    sConvertedRows = 0;
+    sConvertedFrame = NULL;
     if (R_FAILED(svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)sStage, TEX_W * h * 2)))
         GSPGPU_FlushDataCache(sStage, TEX_W * h * 2);
 
@@ -805,7 +891,9 @@ void Backend_EndFrame(void)
     FlushSave();
     // (the bottom screen's text is flushed where it's written: PrintStatus)
     Part(T_OTHER);
+    PacingFrameEnd();
     WaitForFrame();
+    sFrameStartTick = svcGetSystemTick();
     Part(T_WAIT);
     FrameTimed();
     MeterEndFrame();

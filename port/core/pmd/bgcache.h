@@ -29,6 +29,7 @@
 #include <stdint.h>
 
 #define BGC_STRIDE 512 // pixels per cached row (the widest map)
+#define BGC_PAL_VERSIONS 3 // (sa3-3ds: palette changes during a frame kept apart, for lines drawn out of order)
 
 typedef struct {
     int valid;                // made for the settings below
@@ -48,6 +49,7 @@ typedef struct {
     int catchUp, catchStart;  // ... tile rows done so far, from the first one on the screen
     int indexOk;              // idx stands for every pixel (not so: a 256-colour wide map's black)
     uint16_t table[256];      // the colour of each idx (the palettes as they are now)
+    uint16_t tableV[BGC_PAL_VERSIONS][256]; // (sa3-3ds: ... as they were after each change during the frame: BgCache_PaletteVersion)
     uint32_t table32[256];    // (the same, a word each: quicker to look up)
     // Drawing on the GPU (gpulist.h): tiles whose colour numbers changed
     // since the backend last made its texture's (set by Decode; by Recolor
@@ -71,5 +73,11 @@ void BgCache_Prepare(const uint8_t *regs, int wide);
 void BgCache_Decode(BgCache *c, int tx, int ty);
 // Makes tile (tx, ty)'s colours again from its colour numbers; clears its recolor bit.
 void BgCache_Recolor(BgCache *c, int tx, int ty);
+
+// sa3-3ds: the palettes changed during the frame (pal: as they are after
+// change number ver, 1 on): the lines after it look their colours up from
+// tableV[ver - 1] (ppu.c, Ppu_SetLinePalette), the lines before from table
+void BgCache_PaletteVersion(int ver, const uint16_t *pal);
+void BgCache_PaletteMidFrame(void);
 
 #endif

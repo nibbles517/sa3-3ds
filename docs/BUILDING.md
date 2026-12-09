@@ -81,11 +81,15 @@ and presenting per drawn frame; then where the drawing time went
 (backgrounds, sprites, compositing, the frame's setup, the game's HBlank
 interrupts). Full speed is 16.7 ms a frame in all. (The profile costs a
 little time itself, so frame rates are a bit lower with `debug.txt`.)
-The bottom screen and the log say where the game's sound runs: on core 2
-(New 3DS models, alongside drawing) or on the main core. Old 3DS models can
-put it on the system core with an empty `SD:/3ds/sa3-3ds/syscore.txt`, but
-that slows the system's own services (graphics, sound, SD card) down, and
-the first try cost more than it saved.
+The bottom screen and the log say where the second core's work runs: each
+frame it mixes the game's sound, then draws half the picture's lines with
+the main core. New 3DS models use core 2; Old 3DS models use 75% of the
+system core (core 1), the most that leaves the Home Menu usable. An empty
+`SD:/3ds/sa3-3ds/nosyscore.txt` keeps Old 3DS models off the system core:
+everything then runs on the main core. The log notes when a frame had to be
+drawn on one core (`split:`), and when frame pacing switches between every
+frame and every other frame (`pacing:`): where drawing can't keep up, every
+other frame is drawn, evenly, rather than an uneven mix.
 
 In a level, each line also gives the level's time as the HUD shows it
 (`level 1:23.45`), and any single frame over 40 ms gets a `spike:` line with
