@@ -739,10 +739,22 @@ uint16_t Backend_PollKeys(void)
 
 // --- Audio -------------------------------------------------------------------------
 
-#define AUDIO_BUFS 8
+#define AUDIO_BUFS 16
 #define AUDIO_MAX_SAMPLES 1024
+// A little sound kept queued ahead (in game frames' worth): the game hands
+// over a frame of sound per frame, and a frame drawn late (30 ms and more on
+// an Old 3DS: drawn frames take turns with quick undrawn ones) would
+// otherwise leave the DSP with nothing to play until it comes, a gap every
+// other frame (a buzz over long sounds, like the spin dash's). After a gap
+// (and at start) some silence goes in first, to build the lead up again.
+// The 3DS refreshes at ~59.83 Hz, a little slower than the 48 kHz played
+// out takes 800 samples a frame: the rate it is played at follows how much
+// is queued, to keep the lead about the same (a fraction of a percent).
+#define AUDIO_LEAD 4
 
 static int sAudioRate;
+static float sAudioPlayRate;
+static float sAudioQueued = AUDIO_LEAD; // (the buffers queued, on average)
 static ndspWaveBuf sWave[AUDIO_BUFS];
 static int16_t *sWaveData;
 
@@ -769,27 +781,56 @@ static void AudioInit(void)
     sAudioOn = 1;
 }
 
+// Queues count samples (silence if stereo is NULL); false: no buffer free
+static bool AudioAdd(const int16_t *stereo, int count)
+{
+    for (int i = 0; i < AUDIO_BUFS; i++) {
+        ndspWaveBuf *wb = &sWave[i];
+        if (wb->status != NDSP_WBUF_DONE && wb->status != NDSP_WBUF_FREE)
+            continue;
+        if (stereo)
+            memcpy(wb->data_pcm16, stereo, (size_t)count * 4);
+        else
+            memset(wb->data_pcm16, 0, (size_t)count * 4);
+        wb->nsamples = (u32)count;
+        FlushRange(wb->data_pcm16, (u32)count * 4);
+        ndspChnWaveBufAdd(0, wb);
+        return true;
+    }
+    return false;
+}
+
 void Backend_QueueAudio(const int16_t *stereo, int count, int rate)
 {
     if (!sAudioOn || count <= 0)
         return;
     if (count > AUDIO_MAX_SAMPLES)
         count = AUDIO_MAX_SAMPLES;
-    if (rate != sAudioRate) {
+    int queued = 0;
+    for (int i = 0; i < AUDIO_BUFS; i++)
+        if (sWave[i].status == NDSP_WBUF_QUEUED || sWave[i].status == NDSP_WBUF_PLAYING)
+            queued++;
+    if (queued == 0) { // (at start, or after a gap: the lead built up again)
+        for (int i = 0; i < AUDIO_LEAD - 1; i++)
+            AudioAdd(NULL, count);
+        queued = AUDIO_LEAD - 1;
+        sAudioQueued = AUDIO_LEAD;
+    }
+    sAudioQueued += ((float)queued - sAudioQueued) / 32.0f;
+    float adjust = 1.0f + 0.01f * (sAudioQueued - (AUDIO_LEAD - 0.5f));
+    if (adjust < 0.99f)
+        adjust = 0.99f;
+    else if (adjust > 1.01f)
+        adjust = 1.01f;
+    float playRate = (float)rate * adjust;
+    float change = playRate - sAudioPlayRate;
+    if (rate != sAudioRate || change > 2.0f || change < -2.0f) {
         sAudioRate = rate;
-        ndspChnSetRate(0, (float)rate);
+        sAudioPlayRate = playRate;
+        ndspChnSetRate(0, playRate);
     }
-    for (int i = 0; i < AUDIO_BUFS; i++) {
-        ndspWaveBuf *wb = &sWave[i];
-        if (wb->status != NDSP_WBUF_DONE && wb->status != NDSP_WBUF_FREE)
-            continue;
-        memcpy(wb->data_pcm16, stereo, (size_t)count * 4);
-        wb->nsamples = (u32)count;
-        FlushRange(wb->data_pcm16, (u32)count * 4);
-        ndspChnWaveBufAdd(0, wb);
-        return;
-    }
-    // Every buffer is still queued: the game is running ahead; drop this chunk.
+    AudioAdd(stereo, count);
+    // (every buffer still queued: the game is running ahead; this chunk is dropped)
 }
 
 // --- Saves -------------------------------------------------------------------------
