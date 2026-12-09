@@ -6536,7 +6536,7 @@ index a7179b0..46c5347 100644
      water->SA2_LABEL(unk1) = water->SA2_LABEL(unk2);
      water->flags &= ~1;
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
-index db16125..493eb05 100644
+index db16125..2716af7 100644
 --- a/src/lib/m4a/m4a.c
 +++ b/src/lib/m4a/m4a.c
 @@ -101,7 +101,14 @@ void m4aSoundInit(void)
@@ -6563,19 +6563,27 @@ index db16125..493eb05 100644
      SampleFreqSet(SOUND_MODE_FREQ_13379);
  #else
      SampleFreqSet(SOUND_MODE_FREQ_42048);
-@@ -369,6 +376,16 @@ void SampleFreqSet(u32 freq)
+@@ -369,6 +376,24 @@ void SampleFreqSet(u32 freq)
  
      // CPU freq 16.78Mhz
      soundInfo->sampleRateReciprocal = (0x1000000 / soundInfo->sampleRate + 1) >> 1;
 +#elif PLATFORM_3DS
-+    // sa3-3ds: mixed at the GBA's own rate, as many samples a frame as there
-+    // (m4a_sound_mixer.c plays them out at 48 kHz as the GBA's DAC would);
-+    // the rate counts 60 frames a second, as the port's sound output does.
++    // sa3-3ds: mixed as the GBA mixes, as many samples a frame as there
++    // (m4a_sound_mixer.c plays them out at 48 kHz as the GBA's DAC would),
++    // and with the GBA's own rate (its 59.73 frames a second) for the
++    // pitches: the same steps through each sample as the GBA's. The port
++    // runs at 60 frames a second, so everything sounds as a GBA running at
++    // 60 would (0.45% higher, as the game runs 0.45% faster; the Game Boy
++    // channels the same: platform.c). With the rate counting 60 frames a
++    // second instead, a sample made for the mixing rate (as most of sa3's
++    // sound effects are: 10512 Hz) stepped 0.995 of a sample at a time: its
++    // interpolation swept through each pair of samples 53 times a second,
++    // a buzz over long sounds (the spin dash) the GBA doesn't have.
 +    // framesPerDmaCycle as with the GBA's 1584-sample buffer: the reverb echoes
 +    // the sound one cycle back.
 +    soundInfo->samplesPerFrame = gPcmSamplesPerVBlankTable[freq - 1];
 +    soundInfo->framesPerDmaCycle = 1584 / soundInfo->samplesPerFrame;
-+    soundInfo->sampleRate = 60.0f * soundInfo->samplesPerFrame;
++    soundInfo->sampleRate = (597275 * soundInfo->samplesPerFrame + 5000) / 10000;
 +    soundInfo->sampleRateReciprocal = 1.0f / soundInfo->sampleRate;
  #else
      soundInfo->samplesPerFrame = 800;

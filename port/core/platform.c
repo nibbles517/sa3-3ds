@@ -232,7 +232,10 @@ void Port_Main(void)
     REG_RCNT = 0x8000;
     REG_KEYINPUT = KEYS_MASK ^ Backend_PollKeys();
 #if ENABLE_AUDIO
-    cgb_audio_init(AUDIO_RATE);
+    // (the Game Boy channels' pitches as a GBA's running at 60 frames a
+    // second, as the mixed sound's: m4a.c, SampleFreqSet. 800 samples a
+    // frame are made, the 800 a GBA frame of 1/59.73 s would have.)
+    cgb_audio_init((u32)(AUDIO_RATE * 597275ull / 600000));
 #endif
 
     Backend_Log("sa3-3ds: %dx%d", DISPLAY_WIDTH, DISPLAY_HEIGHT);
