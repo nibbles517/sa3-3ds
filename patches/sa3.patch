@@ -337,7 +337,7 @@ index 96c17b6..572a67c 100644
  #define TASK_HEAP_SIZE ((0x881) * sizeof(uintptr_t))
  
 diff --git a/src/background.c b/src/background.c
-index 8e7aa2c..2226688 100644
+index 8e7aa2c..e0478cb 100644
 --- a/src/background.c
 +++ b/src/background.c
 @@ -33,8 +33,84 @@ const AnimationCommandFunc animCmdTable_BG[12] = {
@@ -425,7 +425,7 @@ index 8e7aa2c..2226688 100644
      struct MapHeader *mapHeader = (struct MapHeader *)gTilemapsRef[background->tilemapId];
      const u16 *pal;
      const u8 *tiles;
-@@ -75,6 +151,75 @@ void DrawBackground(Background *background)
+@@ -75,9 +151,114 @@ void DrawBackground(Background *background)
          background->mapHeight = mapHeader->mapHeight;
      }
  
@@ -501,7 +501,46 @@ index 8e7aa2c..2226688 100644
      ADD_TO_BACKGROUNDS_QUEUE(background);
  }
  
-@@ -135,7 +280,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
++#if PLATFORM_3DS
++// sa3-3ds: the wide view's level maps (screen blocks 52, 56: 64x64 entries,
++// rows of 64) as a ring, as a GBA game streaming a 512x512 map does: the
++// map's tile (x, y) at entry (x & 63, y & 63), scrolled by the whole camera
++// position (& 511). sa3 draws them camera-relative instead (the screen's
++// top left tile at entry 0, the registers only the scroll within a tile),
++// so each tile the camera crossed moved every entry: the backgrounds'
++// caches (port/core/pmd/bgcache.c) decoded the whole screen again, and the
++// GPU's textures were written again, most frames while running. As a ring,
++// only the row or column coming into view changes.
++static bool32 Port_RingMap(const Background *bg)
++{
++    return gPortWideView && !gPortMapFill && (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP)
++        && (bg->flags & BACKGROUND_FLAG_20) && bg->unk22 == 0 && bg->unk24 == 0
++        && (bg->layoutVram == BG_SCREEN_ADDR(52) || bg->layoutVram == BG_SCREEN_ADDR(56));
++}
++
++// The ring's scroll registers: the camera's tile position (as the drawing
++// has it) and the scroll within the tile. For the backgrounds waiting to be
++// drawn (core.c: just before the registers are copied in the VBlank, which
++// comes before the drawing; the camera's tasks set them to the scroll within
++// a tile, camera.c: sub_80503DC).
++void Port_RingScrollQueued(void)
++{
++    u8 i;
++    for (i = gBackgroundsCopyQueueCursor; i != gBackgroundsCopyQueueIndex; i = (i + 1) % ARRAY_COUNT(gBackgroundsCopyQueue)) {
++        const Background *bg = gBackgroundsCopyQueue[i];
++        if (Port_RingMap(bg)) {
++            u32 bgId = bg->flags & BACKGROUND_FLAGS_MASK_BG_ID;
++            gBgScrollRegs[bgId][0] = (s16)((bg->scrollX + bg->unk1E * 8) & 0x1FF);
++            gBgScrollRegs[bgId][1] = (s16)(((s16)bg->scrollY + bg->unk20 * 8) & 0x1FF);
++        }
++    }
++}
++#endif
++
+ // Code copy-pasted from SA2
+ // 2026, July 6th
+ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20(void))
+@@ -135,7 +316,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
              bytesPerTileIndex = 1;
          } else {
              // _08002BD8
@@ -510,7 +549,7 @@ index 8e7aa2c..2226688 100644
              if (bg->flags & BACKGROUND_FLAG_IS_LEVEL_MAP) {
                  if (gBgCntRegs[bgId] & BGCNT_TXT512x256) {
                      sp0C = 64;
-@@ -151,7 +296,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -151,7 +332,11 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
              affine = (gBgCntRegs[bgId] >> 14);
              if ((affine == 1) || (affine == 3)) {
                  // HACK: fixes the course select map
@@ -523,7 +562,7 @@ index 8e7aa2c..2226688 100644
                  sp0C = 64;
  #endif
                  sp04 = 0x800;
-@@ -238,7 +387,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -238,7 +423,8 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
                      } else {
  // _08002DD4
  // HACK: with this block enabled, the map is unreadable off the screen
@@ -533,7 +572,7 @@ index 8e7aa2c..2226688 100644
                          if ((affine & 1) && (bytesPerTileIndex == 2) && ((32 - bg->unk22) > 0)
                              && ((bg->targetTilesX + bg->unk22 - 32) > 0)) {
                              s32 vR2;
-@@ -569,12 +719,39 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -569,12 +755,39 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
                      // Tilemap is Level Map
  
                      // _080034DC
@@ -573,7 +612,7 @@ index 8e7aa2c..2226688 100644
                          s32 sp24 = Div(r4, bg->xTiles);
                          s32 r1 = bg->xTiles;
                          s32 sp28 = r4 - (sp24 * r1);
-@@ -592,10 +769,24 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -592,10 +805,24 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
  
                          for (j = 0; j < bg->targetTilesY;) {
                              // _08003542
@@ -598,7 +637,39 @@ index 8e7aa2c..2226688 100644
                              yPos *= bg->mapWidth;
  
                              { // _0800355C
-@@ -650,6 +841,9 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+@@ -628,12 +855,31 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
+                                     destPtr += +bg->unk22;
+                                     dmaDest = CastPointer(destPtr, i * bytesPerTileIndex);
+ 
++#if PLATFORM_3DS
++                                    s32 ringRow = (s16)sp14 + j; // (the map's row of this run's first)
++#endif
+                                     j += r5;
+ 
+                                     if (r5 > r8)
+                                         r5 = r8;
+                                     r8 -= r5;
+ 
++#if PLATFORM_3DS
++                                    if (Port_RingMap(bg)) {
++                                        // (the ring: each entry at its map tile's place, wrapping at 64)
++                                        u16 *ring = (u16 *)bg->layoutVram;
++                                        const u16 *src = (const u16 *)dmaSrc;
++                                        s32 col = sp10 + i, k;
++                                        while (r5-- != 0) {
++                                            u16 *dstRow = &ring[(ringRow++ & 63) * 64];
++                                            for (k = 0; k < r1; k++) {
++                                                dstRow[(col + k) & 63] = src[k];
++                                            }
++                                            src += sp00;
++                                        }
++                                        (void)dmaDest;
++                                    } else
++#endif
+                                     // _080035A4
+                                     while (r5-- != 0) {
+                                         dmaSize = sp2C;
+@@ -650,6 +896,9 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8002B20.inc", bool32 sa2__sub_8002B20
                  }
              }
          }
@@ -608,7 +679,7 @@ index 8e7aa2c..2226688 100644
          // _080035FA
          REG_VCOUNT;
          bg->prevScrollX = bg->scrollX;
-@@ -662,6 +856,21 @@ END_NONMATCH
+@@ -662,6 +911,21 @@ END_NONMATCH
  
  // Matches in SA2!
  // (99.89%) https://decomp.me/scratch/renVB
@@ -630,7 +701,7 @@ index 8e7aa2c..2226688 100644
  NONMATCH("asm/non_matching/engine/UpdateBgAnimationTiles.inc", void UpdateBgAnimationTiles(Background *bg))
  {
      Tilemap *tilemap = (Tilemap *)gTilemapsRef[bg->tilemapId];
-@@ -686,6 +895,9 @@ NONMATCH("asm/non_matching/engine/UpdateBgAnimationTiles.inc", void UpdateBgAnim
+@@ -686,6 +950,9 @@ NONMATCH("asm/non_matching/engine/UpdateBgAnimationTiles.inc", void UpdateBgAnim
                      const u8 *_tiles = tilemap->tiles;
                      tilesSize = tilemap->tilesSize;
                      _tiles += tilesSize;
@@ -640,7 +711,7 @@ index 8e7aa2c..2226688 100644
                      tiles = _tiles + (bg->animFrameCounter - 1) * animTileSize;
                  }
  
-@@ -936,6 +1148,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
+@@ -936,6 +1203,240 @@ static AnimCmdResult animCmd_AddHitbox_BG(void *cursor, Sprite *s)
      return 1;
  }
  
@@ -881,7 +952,7 @@ index 8e7aa2c..2226688 100644
  // void sa2__sub_8003914(Sprite *s) ???
  //
  //  VERY UNFINISHED!
-@@ -1156,6 +1602,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
+@@ -1156,6 +1657,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_80039E4.inc", bool32 sa2__sub_80039E4
  }
  
  END_NONMATCH
@@ -889,7 +960,7 @@ index 8e7aa2c..2226688 100644
  
  void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, BgAffineReg *affine)
  {
-@@ -1186,6 +1633,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
+@@ -1186,6 +1688,80 @@ void sa2__sub_8003EE4(u16 p0, s16 p1, s16 p2, s16 p3, s16 p4, s16 p5, s16 p6, Bg
  NONMATCH("asm/non_matching/engine/background__sub_80BECF8.inc", void sub_80BECF8(Sprite *s, void *maybeScreenFade, void *emptyTaskPtr)) { }
  END_NONMATCH
  
@@ -970,7 +1041,7 @@ index 8e7aa2c..2226688 100644
  // (54.19%) https://decomp.me/scratch/6n5R5
  NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(void))
  {
-@@ -1272,6 +1793,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
+@@ -1272,6 +1848,7 @@ NONMATCH("asm/non_matching/engine/sa2__sub_8004010.inc", u32 sa2__sub_8004010(vo
      return 1;
  }
  END_NONMATCH
@@ -1017,7 +1088,7 @@ index 5502706..e41abbd 100644
  }
  
 diff --git a/src/core.c b/src/core.c
-index 32caf61..0978431 100644
+index 32caf61..38534d1 100644
 --- a/src/core.c
 +++ b/src/core.c
 @@ -1,3 +1,4 @@
@@ -1034,7 +1105,20 @@ index 32caf61..0978431 100644
  u16 gObjPalette[] = {};
  Tilemap **gTilemapsRef = NULL;
  u32 gFrameCount = 0;
-@@ -659,7 +660,11 @@ void UpdateScreenDma(void)
+@@ -643,6 +644,12 @@ void UpdateScreenDma(void)
+     // is only 2 they chose to copy 4 bytes, oops
+     DmaCopy16(3, &gMosaicReg, (void *)REG_ADDR_MOSAIC, 4);
+ #endif
++#endif
++#if PLATFORM_3DS
++    {
++        extern void Port_RingScrollQueued(void); // (background.c: the wide view's level maps as rings)
++        Port_RingScrollQueued();
++    }
+ #endif
+     DmaCopy16(3, gBgScrollRegs, (void *)REG_ADDR_BG0HOFS, sizeof(gBgScrollRegs));
+     DmaCopy32(3, &gBgAffineRegs, (void *)REG_ADDR_BG2PA, sizeof(gBgAffineRegs));
+@@ -659,7 +666,11 @@ void UpdateScreenDma(void)
          gNumHBlankIntrs = 0;
      }
  
@@ -1046,7 +1130,7 @@ index 32caf61..0978431 100644
  
          DmaCopy16(3, gBgOffsetsHBlankPrimary, gHBlankCopyTarget, gHBlankCopySize);
      }
-@@ -674,6 +679,15 @@ void UpdateScreenDma(void)
+@@ -674,6 +685,15 @@ void UpdateScreenDma(void)
                    OAM_SIZE / 4);
          DmaCopy16(3, gOamBuffer + (OAM_ENTRY_COUNT / 4) * 3, (void *)OAM + (OAM_ENTRY_COUNT * (OAM_DATA_SIZE_AFFINE / 4) * 3),
                    OAM_SIZE / 4);
@@ -1062,7 +1146,20 @@ index 32caf61..0978431 100644
      }
  
      for (i = 0; i < gNumVBlankIntrs; i++) {
-@@ -801,6 +815,15 @@ void UpdateScreenCpuSet(void)
+@@ -782,6 +802,12 @@ void UpdateScreenCpuSet(void)
+     // is only 2 they chose to copy 4 bytes, oops
+     CpuCopy16(&gMosaicReg, (void *)REG_ADDR_MOSAIC, 4);
+ #endif
++#endif
++#if PLATFORM_3DS
++    {
++        extern void Port_RingScrollQueued(void); // (background.c: the wide view's level maps as rings)
++        Port_RingScrollQueued();
++    }
+ #endif
+     CpuCopy16(gBgScrollRegs, (void *)REG_ADDR_BG0HOFS, sizeof(gBgScrollRegs));
+     CpuCopy32(&gBgAffineRegs, (void *)REG_ADDR_BG2PA, sizeof(gBgAffineRegs));
+@@ -801,6 +827,15 @@ void UpdateScreenCpuSet(void)
      if (sLastCalledVblankFuncId == VBLANK_FUNC_ID_NONE) {
          ProcessOamBuffers();
          CpuFastCopy(gOamBuffer, (void *)OAM, OAM_SIZE);
@@ -1078,7 +1175,7 @@ index 32caf61..0978431 100644
      }
  
      for (i = 0; i < gNumVBlankIntrs; i++) {
-@@ -840,7 +863,13 @@ void VBlankIntr(void)
+@@ -840,7 +875,13 @@ void VBlankIntr(void)
      INTR_CHECK |= 1;
      gExecSoundMain = TRUE;
  
@@ -1092,7 +1189,7 @@ index 32caf61..0978431 100644
          REG_IE |= INTR_FLAG_HBLANK;
          DmaWait(0);
  
-@@ -919,6 +948,15 @@ bool32 ProcessVramGraphicsCopyQueue(void)
+@@ -919,6 +960,15 @@ bool32 ProcessVramGraphicsCopyQueue(void)
          graphics = (void *)&gVramGraphicsCopyQueue[gVramGraphicsCopyCursor];
  #endif
  

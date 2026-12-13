@@ -202,9 +202,12 @@ void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1) { (voi
 // 3 as the 3DS, the listed frames given here, drawn from their list in software
 static int sListMode;
 int Backend_GpuListMode(void) { return sListMode; }
+void HostGpuSim(int width, int height) __attribute__((weak)); // (an extra object: the 3DS's texture writing, simulated)
 void Backend_PresentList(int width, int height)
 {
     static uint16_t pic[400 * 240];
+    if (HostGpuSim)
+        HostGpuSim(width, height);
     Port_GpuListDrawSoftware(pic, width);
     Backend_Present(pic, width, height);
 }
