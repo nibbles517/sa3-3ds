@@ -24,22 +24,22 @@ const char *const gGpuWhy[GPU_WHY_COUNT] = {
 
 // Each layer's strip row for its line (the line: sStripLine)
 static int sStripRow[4], sStripLine[4];
-// The rectangles the last line described added to or made taller (its
-// line: sRecLine), for GpuList_RepeatLine
-#define REC_MAX 1024
-static uint16_t sRec[REC_MAX];
-static int sRecN, sRecLine, sRecOver;
-static inline void Record(int line, int quad)
+// Each layer's rectangles its last line described added to or made taller
+// (its line: sRecLine), for GpuList_RepeatLine and GpuList_RepeatLayer
+#define REC_MAX 512
+static uint16_t sRec[4][REC_MAX];
+static int sRecN[4], sRecLine[4], sRecOver[4];
+static inline void Record(int line, int bg, int quad)
 {
-    if (line != sRecLine) {
-        sRecLine = line;
-        sRecN = 0;
-        sRecOver = 0;
+    if (line != sRecLine[bg]) {
+        sRecLine[bg] = line;
+        sRecN[bg] = 0;
+        sRecOver[bg] = 0;
     }
-    if (sRecN < REC_MAX)
-        sRec[sRecN++] = (uint16_t)quad;
+    if (sRecN[bg] < REC_MAX)
+        sRec[bg][sRecN[bg]++] = (uint16_t)quad;
     else
-        sRecOver = 1;
+        sRecOver[bg] = 1;
 }
 // Each layer's rectangles by where they start on the screen (x): the one
 // whose last line it is (stamp: the frame << 10 | that line)
@@ -64,9 +64,10 @@ void GpuList_Begin(int w, int h)
     l->fadeOn = 0;
     l->palette = GPU_PAL_STEADY;
     l->objBanks = 0;
-    for (int b = 0; b < 4; b++)
+    for (int b = 0; b < 4; b++) {
         sStripLine[b] = -1;
-    sRecLine = -2;
+        sRecLine[b] = -2;
+    }
 }
 
 // Adds a rectangle one line tall, or makes one of the line before's taller
@@ -84,7 +85,7 @@ static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int 
             && q->sy + q->h == sy) {
             q->h++;
             sDxStamp[bg][dx] = l->frame << 10 | (uint32_t)line;
-            Record(line, sDxQuad[bg][dx]);
+            Record(line, bg, sDxQuad[bg][dx]);
             return;
         }
     }
@@ -106,29 +107,83 @@ static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int 
         sDxQuad[bg][dx] = (uint16_t)l->quadCount;
         sDxStamp[bg][dx] = l->frame << 10 | (uint32_t)line;
     }
-    Record(line, l->quadCount);
+    Record(line, bg, l->quadCount);
     l->quadCount++;
 }
 
-int GpuList_RepeatLine(int line)
+// Whether tiles tx0..tx1 of row ty of cache c are still to be decoded
+static int GpuList_RowTodo(const BgCache *c, int ty, int tx0, int tx1)
+{
+    for (int w = tx0 >> 5; w <= tx1 >> 5; w++) {
+        uint32_t range = ~0u;
+        if (w == tx0 >> 5) range &= ~0u << (tx0 & 31);
+        if (w == tx1 >> 5 && (tx1 & 31) != 31) range &= (2u << (tx1 & 31)) - 1;
+        if (c->todo[ty][w] & range)
+            return 1;
+    }
+    return 0;
+}
+
+// Whether layer bg's rectangles of the line before can each be a line
+// taller: a background's pieces ending on the line before, whose next row
+// is in the same row of tiles (decoded with the one before), or in the next
+// one already decoded (the map's row past the cache's bottom: not, the line
+// wraps to its top). (Describing a line again at each row of tiles was most
+// of describing a frame: a scrolled background's rows of tiles don't start
+// where the screen's do.)
+static int CanRepeat(int line, int bg)
 {
     GpuList *l = &gGpuList;
-    if (sRecLine != line - 1 || sRecOver)
+    if (sRecLine[bg] != line - 1)
+        return 1; // (nothing on the line before)
+    if (sRecOver[bg])
         return 0;
-    // Each must be a background's piece ending on the line before, whose
-    // next row is in the same row of tiles (decoded with the one before)
-    for (int i = 0; i < sRecN; i++) {
-        const GpuQuad *q = &l->quads[sRec[i]];
-        if (q->tex > GTEX_BG3 || q->dy + q->h != line || ((q->sy + q->h) & 7) == 0)
+    for (int i = 0; i < sRecN[bg]; i++) {
+        const GpuQuad *q = &l->quads[sRec[bg][i]];
+        if (q->tex > GTEX_BG3 || q->dy + q->h != line)
             return 0;
+        int y2 = q->sy + q->h;
+        if ((y2 & 7) == 0) {
+            const BgCache *c = &gBgCache[q->tex - GTEX_BG0];
+            if (y2 >= c->tilesH * 8 || GpuList_RowTodo(c, y2 >> 3, q->sx >> 3, (q->sx + q->w - 1) >> 3))
+                return 0;
+        }
     }
-    for (int i = 0; i < sRecN; i++) {
-        GpuQuad *q = &l->quads[sRec[i]];
+    return 1;
+}
+
+static void Repeat(int line, int bg)
+{
+    GpuList *l = &gGpuList;
+    if (sRecLine[bg] != line - 1)
+        return;
+    for (int i = 0; i < sRecN[bg]; i++) {
+        GpuQuad *q = &l->quads[sRec[bg][i]];
         q->h++;
-        if (q->dx >= 0 && q->dx < 512 && sDxQuad[q->tex - GTEX_BG0][q->dx] == sRec[i])
-            sDxStamp[q->tex - GTEX_BG0][q->dx] = l->frame << 10 | (uint32_t)line;
+        if (q->dx >= 0 && q->dx < 512 && sDxQuad[bg][q->dx] == sRec[bg][i])
+            sDxStamp[bg][q->dx] = l->frame << 10 | (uint32_t)line;
     }
-    sRecLine = line;
+    sRecLine[bg] = line;
+}
+
+// The line before again, a row further down: all its layers (or none)
+int GpuList_RepeatLine(int line)
+{
+    for (int b = 0; b < 4; b++)
+        if (!CanRepeat(line, b))
+            return 0;
+    for (int b = 0; b < 4; b++)
+        Repeat(line, b);
+    return 1;
+}
+
+// ... one layer's (the others' registers changed: a layer scrolled line by
+// line, as Route 99's buildings, needn't describe the others again)
+int GpuList_RepeatLayer(int line, int bg)
+{
+    if (sRecLine[bg] != line - 1 || !CanRepeat(line, bg))
+        return 0;
+    Repeat(line, bg);
     return 1;
 }
 

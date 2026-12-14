@@ -86,7 +86,7 @@ static u64 sPartTicks[T_COUNT];
 static u64 sFrameTicks[T_COUNT], sWorst[T_COUNT];
 static u64 sMarkTick;
 static u32 sMeterFrames, sMeterLate, sMeterDrawn, sMeterListed;
-static u64 sListDescribe, sListGpuWait; // (GPU Drawing: listed frames' describing (the draw part), waiting for the GPU)
+static u64 sListDescribe, sListGpuWait, sListCmds, sListEnd; // (GPU Drawing: listed frames' describing (the draw part), waiting for the GPU)
 static u64 sMeterStart;
 static float sFps, sDrawnFps;
 static u64 sProfTotal[PROF_COUNT];
@@ -218,9 +218,11 @@ static void MeterEndFrame(void)
             unsigned others;
             int listed = Port_GpuListMeter(why, sizeof(why), &others);
             float up = GpuDraw_TakeUploadMs((uint32_t)listed, parts, sizeof(parts));
+            float cmds = TicksToMs(sListCmds, listed) - up;
             Backend_Log("  gpu drawing: %d of %lu drawn frames; per listed frame: describing %.2f ms, textures %.2f ms"
-                        " (%s), waiting for the GPU %.2f ms; not listed:%s", listed, (unsigned long)sMeterDrawn,
-                        (double)TicksToMs(sListDescribe, listed), (double)up, parts,
+                        " (%s), commands %.2f ms, frame end %.2f ms, waiting for the GPU %.2f ms; not listed:%s",
+                        listed, (unsigned long)sMeterDrawn, (double)TicksToMs(sListDescribe, listed), (double)up, parts,
+                        (double)(cmds > 0 ? cmds : 0), (double)TicksToMs(sListEnd, listed),
                         (double)TicksToMs(sListGpuWait, listed), others ? why : " none");
         }
     } else if (sLog) {
@@ -235,7 +237,7 @@ static void MeterEndFrame(void)
             GpuDraw_TakeUploadMs(0, why, sizeof(why));
         }
     }
-    sListDescribe = sListGpuWait = 0;
+    sListDescribe = sListGpuWait = sListCmds = sListEnd = 0;
     (void)sProfTotal;
     memset(sPartTicks, 0, sizeof(sPartTicks));
     memset(sWorst, 0, sizeof(sWorst));
@@ -735,10 +737,14 @@ void Backend_PresentList(int width, int height)
     C3D_FrameBegin(0); // (waits for the last frame: the GPU is done with the textures)
     GpuWaitForSwap();
     sListGpuWait += svcGetSystemTick() - w0;
+    u64 w1 = svcGetSystemTick();
     GpuDraw_List(sTargetTop, &sProjTop, ox, oy, outW, outH);
+    u64 w2 = svcGetSystemTick();
+    sListCmds += w2 - w1; // (the textures' part: taken off, the meter)
     sListedLast = true;
     sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the textures were flushed)
+    sListEnd += svcGetSystemTick() - w2;
     Part(T_PRESENT);
     sDrawCost = (sDrawCost * 7 + (sMarkTick - sDrawStartTick)) / 8;
 }

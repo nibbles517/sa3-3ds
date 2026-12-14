@@ -929,6 +929,22 @@ static inline unsigned ObjTexel(unsigned tile, int tx, int ty, int color256)
     return (tx & 1) ? (idx >> 4) : (idx & 0xF);
 }
 
+// A sprite tile's row ty (0-7): its 8 colour numbers (as ObjTexel's)
+static inline void ObjTileRow(unsigned tile, int ty, int color256, uint8_t *out)
+{
+    unsigned a = 0x10000 + ((tile & 0x3FF) * 32) + (ty & 7) * (color256 ? 8 : 4);
+    if (color256) {
+        for (int i = 0; i < 8; i++)
+            out[i] = a + i < 0x18000 ? gPortVram[a + i] : 0;
+        return;
+    }
+    const uint8_t *v = &gPortVram[a]; // (a 4-colour tile's row: never past 0x18000)
+    for (int i = 0; i < 4; i++) {
+        out[2 * i] = v[i] & 0xF;
+        out[2 * i + 1] = v[i] >> 4;
+    }
+}
+
 static inline void ObjPlot(int sx, unsigned idx, int mode, int prio, int color256, unsigned palBank)
 {
     if (sx < sObjMinX) sObjMinX = sx;
@@ -1958,28 +1974,48 @@ int Ppu_ListLine(int line)
     // before again, a row further down (its rectangles a line taller;
     // describing each line took most of the main core's time on a frame)
     static uint8_t sPrevRegs[0x56];
-    static int sPrevLine = -2, sPrevEmpty; // (sPrevEmpty: a layer was clear all along the line before, and may not be on this one)
-    static const BgCache *sClearC[4]; // the layers clear all along the line before: their cache and row (to see this row is too)
-    static int sClearY[4], sClearN;
+    static int sPrevLine = -2;
+    // Each layer clear all along the line before: 1, with its cache and row
+    // (to see this row is too); 2, not known whether this row is
+    static int sClear[4];
+    static const BgCache *sClearC[4];
+    static int sClearY[4];
     static uint32_t sClearM[4][2]; // (the tile columns that count: a 32-column map's second word means nothing)
     int sameWin = line > 0 && memcmp(&key, &sWinKey, sizeof(key)) == 0;
     // (not DISPSTAT, VCOUNT: they change every line, and the picture doesn't follow them)
-    int clearOk = !sPrevEmpty;
-    for (int i = 0; clearOk && i < sClearN; i++) { // (a layer clear before: its next row clear all along too)
-        int y2 = sClearY[i] + 1;
-        clearOk = (y2 & 7) != 0 && !((sClearC[i]->any[y2][0] & sClearM[i][0]) | (sClearC[i]->any[y2][1] & sClearM[i][1]));
+    int clearOkB[4];
+    for (int i = 0; i < 4; i++) { // (a layer clear before: its next row clear all along too)
+        int ok = sClear[i] != 2;
+        if (sClear[i] == 1) {
+            int y2 = sClearY[i] + 1;
+            const BgCache *c = sClearC[i];
+            if ((y2 & 7) == 0) // (the next row of tiles: decoded already, as GpuList_RepeatLine)
+                ok = y2 < c->tilesH * 8 && !((c->todo[y2 >> 3][0] & sClearM[i][0]) | (c->todo[y2 >> 3][1] & sClearM[i][1]));
+            ok = ok && !((c->any[y2][0] & sClearM[i][0]) | (c->any[y2][1] & sClearM[i][1]));
+        }
+        clearOkB[i] = ok;
     }
-    if (sameWin && sPrevLine == line - 1 && clearOk && !sSemiN && memcmp(sPrevRegs, gPortRegs, 4) == 0
-        && memcmp(sPrevRegs + 8, gPortRegs + 8, sizeof(sPrevRegs) - 8) == 0 && GpuList_RepeatLine(line)) {
+    int lineEnds = 0; // (a layer's last line was the line before: sa3-3ds, as Ppu_RenderLine)
+    for (int i = 0; sWide && i < 4; i++)
+        if (gPortBgLineEnd[i] && line == gPortBgLineEnd[i])
+            lineEnds = 1;
+    int sameBase = sameWin && sPrevLine == line - 1 && !sSemiN && !lineEnds && memcmp(sPrevRegs, gPortRegs, 4) == 0;
+    // (the registers but the layers' scrolling: each layer whose own is the same can repeat alone)
+    int sameButScroll = sameBase && memcmp(sPrevRegs + 8, gPortRegs + 8, 8) == 0
+                        && memcmp(sPrevRegs + 0x20, gPortRegs + 0x20, sizeof(sPrevRegs) - 0x20) == 0;
+    if (sameButScroll && memcmp(sPrevRegs + 0x10, gPortRegs + 0x10, 0x10) == 0
+        && clearOkB[0] && clearOkB[1] && clearOkB[2] && clearOkB[3] && GpuList_RepeatLine(line)) {
         sPrevLine = line;
-        for (int i = 0; i < sClearN; i++)
-            sClearY[i]++;
+        for (int i = 0; i < 4; i++)
+            if (sClear[i] == 1)
+                sClearY[i]++;
         return 1;
     }
+    int layerSame[4];
+    for (int i = 0; i < 4; i++)
+        layerSame[i] = sameButScroll && memcmp(sPrevRegs + 0x10 + 4 * i, gPortRegs + 0x10 + 4 * i, 4) == 0;
     memcpy(sPrevRegs, gPortRegs, sizeof(sPrevRegs));
     sPrevLine = line;
-    sPrevEmpty = 0;
-    sClearN = 0;
     if (!sameWin) {
         memcpy(&sWinKey, &key, sizeof(key));
         uint8_t winout6;
@@ -2010,10 +2046,22 @@ int Ppu_ListLine(int line)
     }
 
     for (int b = 0; b < 4; b++) {
-        if (!(dispcnt & (0x100 << b)) || !(shown & (1u << b)))
+        if (!(dispcnt & (0x100 << b)) || !(shown & (1u << b))) {
+            sClear[b] = 0; // (nothing: the same next line, its registers the same)
             continue;
-        if (sWide && gPortBgLineEnd[b] && line >= gPortBgLineEnd[b] && R16(0x08 + b * 2) == gPortBgLineEndCnt[b])
+        }
+        if (sWide && gPortBgLineEnd[b] && line >= gPortBgLineEnd[b] && R16(0x08 + b * 2) == gPortBgLineEndCnt[b]) {
+            sClear[b] = 0;
             continue; // (sa3-3ds: as Ppu_RenderLine)
+        }
+        if (layerSame[b]) { // (its line before again, a row further down)
+            if (sClear[b] ? clearOkB[b] : GpuList_RepeatLayer(line, b)) {
+                if (sClear[b] == 1)
+                    sClearY[b]++;
+                continue;
+            }
+        }
+        sClear[b] = 0;
         uint16_t key = GpuKeyBg(R16(0x08 + b * 2) & 3, b);
         sDesc.have = 0;
         sTiledClearC = NULL;
@@ -2025,22 +2073,22 @@ int Ppu_ListLine(int line)
         int any = RenderTextBg(b, line, sBg[b]);
         sListMode = 0;
         if (!any) {
-            if (sDesc.have && sClearN < 4) { // (from its cache: whether the next row is clear too can be seen)
-                sClearC[sClearN] = sDesc.c;
-                sClearY[sClearN] = sDesc.y;
-                sClearM[sClearN][0] = 0xFFFFFFFFu;
-                sClearM[sClearN][1] = sDesc.c->tilesW == 64 ? 0xFFFFFFFFu : 0;
-                sClearN++;
+            if (sDesc.have) { // (from its cache: whether the next row is clear too can be seen)
+                sClear[b] = 1;
+                sClearC[b] = sDesc.c;
+                sClearY[b] = sDesc.y;
+                sClearM[b][0] = 0xFFFFFFFFu;
+                sClearM[b][1] = sDesc.c->tilesW == 64 ? 0xFFFFFFFFu : 0;
             }
-            else if (sTiledClearC && sClearN < 4) { // (a tiled background, from its cache's row)
-                sClearC[sClearN] = sTiledClearC;
-                sClearY[sClearN] = sTiledClearY;
-                sClearM[sClearN][0] = (1u << (GBA_W / 8)) - 1; // (unscrolled: columns 0-29)
-                sClearM[sClearN][1] = 0;
-                sClearN++;
+            else if (sTiledClearC) { // (a tiled background, from its cache's row)
+                sClear[b] = 1;
+                sClearC[b] = sTiledClearC;
+                sClearY[b] = sTiledClearY;
+                sClearM[b][0] = (1u << (GBA_W / 8)) - 1; // (unscrolled: columns 0-29)
+                sClearM[b][1] = 0;
             }
             else
-                sPrevEmpty = 1;
+                sClear[b] = 2;
             continue;
         }
         // What the layer's line is made of: a piece of its cache, pixels
@@ -2211,6 +2259,15 @@ int Ppu_ListObjects(int lines)
             continue; // (its slot has it)
         if (dst == NULL) { l->fallback = l->quadCount >= GPU_MAX_QUADS ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
         unsigned bankBase = color256 ? 0 : palBank * 16; // (colour numbers: the list colours them)
+        // Its colour numbers, a tile's row at a time (a texel at a time, the
+        // sprites made again each frame (their tiles changed: animation) cost
+        // a fifth of describing a frame)
+        static uint8_t pix[64][64];
+        for (int ty = 0; ty < h; ty++) {
+            unsigned rowTile = tileNum + (ty >> 3) * rowStride;
+            for (int tx = 0; tx < w; tx += 8)
+                ObjTileRow(rowTile + (tx >> 3) * tileStep, ty, color256, &pix[ty][tx]);
+        }
         if (affine) {
             for (int row = 0; row < boundH; row++, dst += GPU_OBJ_W) {
                 int cy = row - boundH / 2;
@@ -2219,19 +2276,17 @@ int Ppu_ListObjects(int lines)
                     int tx = (fx >> 8) + w / 2, ty = (fy >> 8) + h / 2;
                     unsigned idx = 0;
                     if ((unsigned)tx < (unsigned)w && (unsigned)ty < (unsigned)h)
-                        idx = ObjTexel(tileNum + (ty >> 3) * rowStride + (tx >> 3) * tileStep, tx, ty, color256);
+                        idx = pix[ty][tx];
                     dst[bx] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
                 }
             }
             continue;
         }
-        for (int ty = 0; ty < h; ty++, dst += GPU_OBJ_W) {
-            unsigned rowTile = tileNum + (ty >> 3) * rowStride;
+        for (int ty = 0; ty < h; ty++, dst += GPU_OBJ_W)
             for (int tx = 0; tx < w; tx++) {
-                unsigned idx = ObjTexel(rowTile + (tx >> 3) * tileStep, tx, ty, color256);
+                unsigned idx = pix[ty][tx];
                 dst[tx] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
             }
-        }
     }
     // A blended sprite's shown pixels over another sprite's (one drawn before
     // it: behind): the GBA shows only the front one's pixel there, so it

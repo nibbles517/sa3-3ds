@@ -65,9 +65,28 @@ static void GlFlushRange(const void *p, u32 size)
         GSPGPU_FlushDataCache(p, size);
 }
 
+// The rectangles' vertices (x, y, z, u, v: as main.c's attributes), in
+// linear memory for the GPU to read: one buffer a frame, two in turn (sent
+// through the command buffer one attribute at a time, as citro3d's
+// immediate drawing does, a frame's few hundred rectangles cost about a
+// millisecond on an Old 3DS)
+#define GL_VBO_VERTS (GPU_MAX_QUADS * 6)
+static float *sGlVbo[2];
+static int sGlVboCur, sGlVboUsed;
+
 bool GpuDraw_Init(int projLoc)
 {
     sProjLoc = projLoc;
+    for (int i = 0; i < 2; i++) {
+        sGlVbo[i] = (float *)linearAlloc(GL_VBO_VERTS * 5 * sizeof(float));
+        if (sGlVbo[i] == NULL) {
+            Backend_Log("gpu drawing: not available (no memory for its vertices)");
+            if (i)
+                linearFree(sGlVbo[0]);
+            sGlVbo[0] = NULL;
+            return false;
+        }
+    }
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++)
             sGlMorton[y][x] = (uint16_t)((x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3));
@@ -361,8 +380,15 @@ static void GpuListUpload(const GpuList *l)
             const GpuQuad *q = &l->quads[i];
             if (q->tex != b)
                 continue;
+            int tx0 = q->sx >> 3, tx1 = (q->sx + q->w - 1) >> 3;
             for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3; ty++)
-                for (int tx = q->sx >> 3; tx <= (q->sx + q->w - 1) >> 3; tx++) {
+                for (int w = tx0 >> 5; w <= tx1 >> 5; w++) {
+                // (a word of the marks at a time: most of a frame's tiles have none)
+                uint32_t range = ~0u;
+                if (w == tx0 >> 5) range &= ~0u << (tx0 & 31);
+                if (w == tx1 >> 5 && (tx1 & 31) != 31) range &= (2u << (tx1 & 31)) - 1;
+                for (uint32_t bits = (c->gpuDirty[ty][w] | sGlPalPending[b][ty][w]) & range; bits; bits &= bits - 1) {
+                    int tx = w * 32 + __builtin_ctz(bits);
                     uint32_t bit = 1u << (tx & 31);
                     uint32_t *dirty = &c->gpuDirty[ty][tx >> 5], *pal = &sGlPalPending[b][ty][tx >> 5];
                     if (*dirty & bit) {
@@ -383,6 +409,7 @@ static void GpuListUpload(const GpuList *l)
                     *pal &= ~bit;
                     GlBgTile(c, b, tex, tx, ty);
                     sGlFrameTiles++;
+                }
                 }
         }
         if (!palLeft) { // (those not shown: written when they are, whole: as if decoded again)
@@ -510,6 +537,12 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     C3D_FrameDrawOn(target);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, proj);
     C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_COLOR); // (no depth: the stencil's ops on "pass")
+    sGlVboCur ^= 1;
+    sGlVboUsed = 0;
+    float *vbo = sGlVbo[sGlVboCur];
+    C3D_BufInfo *bufInfo = C3D_GetBufInfo();
+    BufInfo_Init(bufInfo);
+    BufInfo_Add(bufInfo, vbo, 5 * sizeof(float), 2, 0x10);
 
     // The backdrop: the list's area in its colour (base entry 0, faded, and
     // as the screen change fades)
@@ -613,6 +646,18 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                 C3D_DirtyTexEnv(env1); \
                 prefadedNow = prefaded; \
             } \
+            int first = sGlVboUsed; \
+            float *v = vbo + first * 5; \
+            for (int k = 0; k < bn; k++, v += 30) { \
+                const GlRect *r = &batch[k]; \
+                v[0] = r->x0;  v[1] = r->y0;  v[2] = 0.5f;  v[3] = r->u0;  v[4] = r->v0; \
+                v[5] = r->x1;  v[6] = r->y0;  v[7] = 0.5f;  v[8] = r->u1;  v[9] = r->v0; \
+                v[10] = r->x0; v[11] = r->y1; v[12] = 0.5f; v[13] = r->u0; v[14] = r->v1; \
+                v[15] = r->x1; v[16] = r->y0; v[17] = 0.5f; v[18] = r->u1; v[19] = r->v0; \
+                v[20] = r->x1; v[21] = r->y1; v[22] = 0.5f; v[23] = r->u1; v[24] = r->v1; \
+                v[25] = r->x0; v[26] = r->y1; v[27] = 0.5f; v[28] = r->u0; v[29] = r->v1; \
+            } \
+            sGlVboUsed += bn * 6; \
             int passes = (bFlags & GQ_BLEND) ? 2 : 1; \
             for (int pass = 0; pass < passes; pass++) { \
                 if (passes == 1) /* covers; the flag: whether it is a second target */ \
@@ -621,17 +666,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                     GlSetBlend(false, 0, GPU_EQUAL, GPU_STENCIL_KEEP); \
                 else /* ... over a second target: blended, and the flag cleared */ \
                     GlSetBlend(true, 1, GPU_EQUAL, GPU_STENCIL_ZERO); \
-                C3D_ImmDrawBegin(GPU_TRIANGLES); \
-                for (int k = 0; k < bn; k++) { \
-                    const GlRect *r = &batch[k]; \
-                    C3D_ImmSendAttrib(r->x0, r->y0, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u0, r->v0, 0.0f, 0.0f); \
-                    C3D_ImmSendAttrib(r->x1, r->y0, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u1, r->v0, 0.0f, 0.0f); \
-                    C3D_ImmSendAttrib(r->x0, r->y1, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u0, r->v1, 0.0f, 0.0f); \
-                    C3D_ImmSendAttrib(r->x1, r->y0, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u1, r->v0, 0.0f, 0.0f); \
-                    C3D_ImmSendAttrib(r->x1, r->y1, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u1, r->v1, 0.0f, 0.0f); \
-                    C3D_ImmSendAttrib(r->x0, r->y1, 0.5f, 0.0f); C3D_ImmSendAttrib(r->u0, r->v1, 0.0f, 0.0f); \
-                } \
-                C3D_ImmDrawEnd(); \
+                C3D_DrawArrays(GPU_TRIANGLES, first, bn * 6); \
             } \
             bn = 0; \
         } \
@@ -664,6 +699,8 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     }
     GL_FLUSH_BATCH();
 #undef GL_FLUSH_BATCH
+    if (sGlVboUsed)
+        GlFlushRange(vbo, sGlVboUsed * 5 * sizeof(float));
 
     // Back to how the pictures are drawn
     C3D_TexEnvInit(C3D_GetTexEnv(1));
