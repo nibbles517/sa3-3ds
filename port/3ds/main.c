@@ -280,6 +280,35 @@ static void (*volatile sWorkFn)(void *);
 static void *volatile sWorkArg;
 static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs);
 static u8 sWorkerCrashStack[0x4000] __attribute__((aligned(8)));
+// GPU Drawing: the frame's list drawn by the GPU (its textures written, its
+// commands made and sent: about 3 ms an Old 3DS frame) on the worker, after
+// its part of the frame, while this core goes on to the VBlank interrupt and
+// the game's next frame; waited for before anything here uses the GPU or
+// the drawing's caches again (PresentJobWait: before the next frame is
+// drawn). 0: none, 1: given, 2: being done, 3: done.
+static volatile int sPresentJob;
+static int sJobOx, sJobOy, sJobW, sJobH; // (Backend_PresentList's: where the list's picture goes)
+static void PresentJobRun(void);
+static void PresentJobTake(void) // (the worker: the job, if this core hasn't taken it back)
+{
+    int expect = 1;
+    if (__atomic_compare_exchange_n(&sPresentJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        PresentJobRun();
+        __atomic_store_n(&sPresentJob, 3, __ATOMIC_RELEASE);
+    }
+}
+static void PresentJobWait(void)
+{
+    int expect = 1;
+    if (__atomic_compare_exchange_n(&sPresentJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        PresentJobRun(); // (the worker never got to it: here)
+        __atomic_store_n(&sPresentJob, 3, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&sPresentJob, __ATOMIC_ACQUIRE) == 2)
+        svcSleepThread(50000); // (the worker's: done within a few milliseconds)
+    __atomic_store_n(&sPresentJob, 0, __ATOMIC_RELAXED);
+}
+
 static void WorkerMain(void *unused)
 {
     // (the drawing helper thread gets the crash handler too)
@@ -290,6 +319,7 @@ static void WorkerMain(void *unused)
         sWorkFn(sWorkArg);
         sWorkTicks += svcGetSystemTick() - t0;
         LightEvent_Signal(&sWorkDone);
+        PresentJobTake(); // (GPU Drawing: the frame's list, given by Backend_PresentList)
     }
 }
 
@@ -445,6 +475,16 @@ static C3D_Tex sTex;
 static uint16_t *sStage; // the converted picture, TEX_W pixels a row (linear memory)
 static void *sCopiedTo;  // the top screen's buffer the last copy went into (GpuWaitForSwap)
 
+// (the HOME menu, sleep or closing: citro3d's own hook, called after this
+// one, takes the GPU; the worker's list drawing done first)
+static aptHookCookie sJobHook;
+static void JobAptHook(APT_HookType hook, void *param)
+{
+    (void)param;
+    if (hook != APTHOOK_ONRESTORE && hook != APTHOOK_ONWAKEUP)
+        PresentJobWait();
+}
+
 static void GpuInit(void)
 {
     FILE *flag = fopen(CPU_VIDEO_FLAG, "r");
@@ -466,6 +506,7 @@ static void GpuInit(void)
         return;
     }
     memset(sStage, 0, TEX_W * TEX_H * 2);
+    aptHook(&sJobHook, JobAptHook, NULL);
     C3D_TexSetFilter(&sTex, GPU_LINEAR, GPU_LINEAR); // (bilinear when scaled; 1:1, each pixel as it is)
     C3D_TexSetWrap(&sTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     C3D_RenderTargetSetOutput(sTargetTop, GFX_TOP, GFX_LEFT, SCREEN_TRANSFER_FLAGS);
@@ -641,6 +682,7 @@ static void ClearTop(void)
 
 void Backend_DrawStart(void)
 {
+    PresentJobWait(); // (the last frame's list drawn: its textures and the caches free)
     Part(T_GAME);
     sDrawStartTick = sMarkTick;
 }
@@ -652,6 +694,7 @@ static int sShotW, sShotH;
 void Backend_Present(const uint16_t *frame, int width, int height)
 {
     static int lastW, lastH;
+    PresentJobWait();
     sShotFrame = frame;
     sShotW = width;
     sShotH = height;
@@ -733,20 +776,32 @@ void Backend_PresentList(int width, int height)
     int ox = (TOP_W - outW) / 2;
     int oy = (TOP_H - outH) / 2;
     sListDescribe += sMarkTick - sDrawStartTick;
+    sJobOx = ox;
+    sJobOy = oy;
+    sJobW = outW;
+    sJobH = outH;
+    sListedLast = true;
+    if (sWorkerCore >= 0) // (on the worker, after its part of this frame: PresentJobTake)
+        __atomic_store_n(&sPresentJob, 1, __ATOMIC_RELEASE);
+    else
+        PresentJobRun();
+    Part(T_PRESENT);
+    sDrawCost = (sDrawCost * 7 + (sMarkTick - sDrawStartTick)) / 8;
+}
+
+static void PresentJobRun(void)
+{
     u64 w0 = svcGetSystemTick();
     C3D_FrameBegin(0); // (waits for the last frame: the GPU is done with the textures)
     GpuWaitForSwap();
     sListGpuWait += svcGetSystemTick() - w0;
     u64 w1 = svcGetSystemTick();
-    GpuDraw_List(sTargetTop, &sProjTop, ox, oy, outW, outH);
+    GpuDraw_List(sTargetTop, &sProjTop, sJobOx, sJobOy, sJobW, sJobH);
     u64 w2 = svcGetSystemTick();
     sListCmds += w2 - w1; // (the textures' part: taken off, the meter)
-    sListedLast = true;
     sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the textures were flushed)
     sListEnd += svcGetSystemTick() - w2;
-    Part(T_PRESENT);
-    sDrawCost = (sDrawCost * 7 + (sMarkTick - sDrawStartTick)) / 8;
 }
 
 // --- Bottom screen: status text ---------------------------------------------------
@@ -1021,8 +1076,10 @@ static void Shutdown(void)
         ndspExit();
         linearFree(sWaveData);
     }
-    if (sGpu)
+    if (sGpu) {
+        PresentJobWait();
         C3D_Fini();
+    }
     sLogWriterRun = 0;
     LogWrite();
     if (sLog)
