@@ -24,6 +24,7 @@
 // Rows: texture coordinate v = y / 512 for the image's row y, which the GPU
 // reads from memory row 511 - y: the rows are written bottom row first.
 
+#include <math.h>
 #include <3ds.h>
 #include <citro3d.h>
 #include <string.h>
@@ -36,6 +37,8 @@ void Backend_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 #define GL_TEX 512 // every list texture is 512x512
 static C3D_Tex sGlBg[4], sGlStrip, sGlObj;
+static C3D_Tex sGlAff[2]; // (sa3-3ds: the affine backgrounds' planes, gGpuAff: made at their size when shown)
+static int sGlAffSize[2];
 static const bool sGlFlip = true; // (the rows bottom first: see above)
 static int sProjLoc;
 static int sGlFrameW, sGlFrameH, sGlOx, sGlOy; // where the list goes in the frame (the frame: the list's own size)
@@ -243,6 +246,73 @@ static int sGlFramePalTiles; // (... of which a palette animation's)
 static int sGlFrameTiles; // (the slow frame lines: this frame's texture writing)
 static u64 sGlFrameBg, sGlFrameStrip, sGlFrameObj;
 
+// sa3-3ds: the affine backgrounds' planes (gGpuAff) shown this frame: their
+// cells made again (dirty) or using a changed colour, into a texture their
+// size (RGBA5551, cells as tiles: Z order, rows bottom first; outside it
+// clear unless it repeats). Colours 256, as sGlTab256 (0 clear).
+static uint16_t sGlAffUse[2][GPU_AFF_MAX / 8][GPU_AFF_MAX / 8];
+static void GlAffUpload(const GpuList *l, uint16_t changed256)
+{
+    int shown[2] = { 0, 0 };
+    for (int i = 0; i < l->quadCount; i++)
+        if (l->quads[i].tex == GTEX_AFF2 || l->quads[i].tex == GTEX_AFF3)
+            shown[l->quads[i].tex - GTEX_AFF2] = 1;
+    for (int i = 0; i < 2; i++) {
+        GpuAffPlane *p = &gGpuAff[i];
+        if (!shown[i] || !p->idx)
+            continue;
+        int S = p->size, cells = S >> 3;
+        C3D_Tex *t = &sGlAff[i];
+        if (sGlAffSize[i] != S) {
+            if (sGlAffSize[i])
+                C3D_TexDelete(t);
+            sGlAffSize[i] = 0;
+            if (!C3D_TexInit(t, (u16)S, (u16)S, GPU_RGBA5551))
+                continue; // (no memory: not shown)
+            C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
+            sGlAffSize[i] = S;
+            p->all = 1;
+        }
+        t->border = 0;
+        C3D_TexSetWrap(t, p->wrap ? GPU_REPEAT : GPU_CLAMP_TO_BORDER, p->wrap ? GPU_REPEAT : GPU_CLAMP_TO_BORDER);
+        uint16_t *tex = (uint16_t *)t->data;
+        int lo = cells, hi = -1; // (tile rows in memory order)
+        for (int cy = 0; cy < cells; cy++) {
+            int my = sGlFlip ? cells - 1 - cy : cy;
+            for (int cx = 0; cx < cells; cx++) {
+                int dirty = p->all || ((p->dirty[cy][cx >> 5] >> (cx & 31)) & 1) || (sGlAffUse[i][cy][cx] & changed256);
+                if (!dirty)
+                    continue;
+                uint32_t buf32[32];
+                const uint8_t *idx = &p->idx[(cy * 8) * S + cx * 8];
+                uint32_t use = 0;
+                for (int r = 0; r < 8; r++, idx += S) {
+                    int y = sGlFlip ? 7 - r : r;
+                    uint32_t *o = buf32 + ((y & 1) | ((y & 2) << 1) | ((y & 4) << 2));
+                    uint32_t e[8];
+                    for (int k = 0; k < 8; k++) {
+                        e[k] = sGlTab256[idx[k]];
+                        use |= e[k];
+                    }
+                    o[0] = (e[0] & 0xFFFF) | (e[1] << 16);
+                    o[2] = (e[2] & 0xFFFF) | (e[3] << 16);
+                    o[8] = (e[4] & 0xFFFF) | (e[5] << 16);
+                    o[10] = (e[6] & 0xFFFF) | (e[7] << 16);
+                }
+                sGlAffUse[i][cy][cx] = (uint16_t)(use >> 16);
+                memcpy(tex + ((my * cells + cx) << 6), buf32, sizeof(buf32));
+                sGlFrameTiles++;
+                if (my < lo) lo = my;
+                if (my > hi) hi = my;
+            }
+        }
+        if (hi >= lo)
+            GlFlushRange(tex + lo * cells * 64, (size_t)(hi - lo + 1) * cells * 64 * 2);
+        memset(p->dirty, 0, sizeof(p->dirty));
+        p->all = 0;
+    }
+}
+
 static void GpuListUpload(const GpuList *l)
 {
     u64 start = svcGetSystemTick();
@@ -422,6 +492,7 @@ static void GpuListUpload(const GpuList *l)
         }
         GlFlush(&sGlBg[b]);
     }
+    GlAffUpload(l, changed256);
     u64 t1 = svcGetSystemTick();
     sGlFrameBg = t1 - start;
     // The strips (pixels): the tiles their rectangles read, each once and
@@ -564,7 +635,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 {
     const float sx = (float)fw / sGlFrameW, sy = (float)fh / sGlFrameH;
     const float px = fx + sGlOx * sx, py = fy + sGlOy * sy;
-    C3D_Tex *texs[6] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj };
+    C3D_Tex *texs[8] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj, &sGlAff[0], &sGlAff[1] };
     static uint16_t order[GPU_MAX_QUADS], start[1024];
 
     // (sa3-3ds: the GBA's brightening or darkening, l->hwFadeOn: the picture
@@ -677,7 +748,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     // one draw (as triangles); a first target's (two passes) only with its
     // own layer's (the same key: they don't overlap, so each pass can take
     // them all), as overlapping ones must be drawn in their order
-    typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1; } GlRect;
+    typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1, u2, v2; } GlRect; // (u2, v2: the bottom left's, u1, v1 the top right's: an affine plane's; else u0, v1 / u1, v0)
     static GlRect batch[128];
     int bn = 0, bTex = -1, bFlags = 0, bKey = -1, boundTex = -1;
 #define GL_FLUSH_BATCH() do { \
@@ -687,12 +758,17 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             float *v = vbo + first * 5; \
             for (int k = 0; k < bn; k++, v += 30) { \
                 const GlRect *r = &batch[k]; \
+                float trU = r->u1, trV = r->v0, blU = r->u0, blV = r->v1, brU = r->u1, brV = r->v1; \
+                if (bTex >= GTEX_AFF2) { /* (sa3-3ds: a parallelogram of the plane) */ \
+                    trV = r->v1; blU = r->u2; blV = r->v2; \
+                    brU = r->u1 + r->u2 - r->u0; brV = r->v1 + r->v2 - r->v0; \
+                } \
                 v[0] = r->x0;  v[1] = r->y0;  v[2] = 0.5f;  v[3] = r->u0;  v[4] = r->v0; \
-                v[5] = r->x1;  v[6] = r->y0;  v[7] = 0.5f;  v[8] = r->u1;  v[9] = r->v0; \
-                v[10] = r->x0; v[11] = r->y1; v[12] = 0.5f; v[13] = r->u0; v[14] = r->v1; \
-                v[15] = r->x1; v[16] = r->y0; v[17] = 0.5f; v[18] = r->u1; v[19] = r->v0; \
-                v[20] = r->x1; v[21] = r->y1; v[22] = 0.5f; v[23] = r->u1; v[24] = r->v1; \
-                v[25] = r->x0; v[26] = r->y1; v[27] = 0.5f; v[28] = r->u0; v[29] = r->v1; \
+                v[5] = r->x1;  v[6] = r->y0;  v[7] = 0.5f;  v[8] = trU;    v[9] = trV; \
+                v[10] = r->x0; v[11] = r->y1; v[12] = 0.5f; v[13] = blU;   v[14] = blV; \
+                v[15] = r->x1; v[16] = r->y0; v[17] = 0.5f; v[18] = trU;   v[19] = trV; \
+                v[20] = r->x1; v[21] = r->y1; v[22] = 0.5f; v[23] = brU;   v[24] = brV; \
+                v[25] = r->x0; v[26] = r->y1; v[27] = 0.5f; v[28] = blU;   v[29] = blV; \
             } \
             sGlVboUsed += bn * 6; \
             int passes = (bFlags & GQ_BLEND) ? 2 : 1; \
@@ -741,6 +817,28 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         bKey = q->key;
         GlRect *r = &batch[bn++];
         r->x0 = px + cx0 * sx; r->y0 = py + cy0 * sy; r->x1 = px + cx1 * sx; r->y1 = py + cy1 * sy;
+        if (q->tex >= GTEX_AFF2) {
+            // (sa3-3ds: the plane's point at the cut rectangle's corners (its
+            // pixels sampled at their centres, as the GBA at their corners:
+            // half a pixel back), in texture units; a repeating plane's moved
+            // by whole planes near 0, for the GPU's precision)
+            const GpuAffQuad *a = &l->aff[q->sx];
+            float S = (float)sGlAffSize[q->tex - GTEX_AFF2] * 256.0f;
+            if (S <= 0.0f)
+                { bn--; continue; }
+            float ux = (float)(cx0 - dx0) - 0.5f, uy = (float)(cy0 - dy0) - 0.5f;
+            float w = (float)(cx1 - cx0), h = (float)(cy1 - cy0);
+            // (+0.5: half of the GBA's step, a margin for the GPU's rounding: its points are whole steps)
+            float X = (float)a->x + 0.5f + a->pa * ux + a->pb * uy, Y = (float)a->y + 0.5f + a->pc * ux + a->pd * uy;
+            if (gGpuAff[q->tex - GTEX_AFF2].wrap) {
+                X -= S * floorf(X / S);
+                Y -= S * floorf(Y / S);
+            }
+            r->u0 = X / S;                     r->v0 = Y / S;
+            r->u1 = (X + a->pa * w) / S;       r->v1 = (Y + a->pc * w) / S;
+            r->u2 = (X + a->pb * h) / S;       r->v2 = (Y + a->pd * h) / S;
+            continue;
+        }
         r->u0 = (float)u0 / GL_TEX; r->u1 = (float)u1 / GL_TEX; r->v0 = GlV(t0); r->v1 = GlV(t1);
     }
     GL_FLUSH_BATCH();

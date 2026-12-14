@@ -49,6 +49,7 @@ enum {
     GTEX_BG0, GTEX_BG1, GTEX_BG2, GTEX_BG3, // gBgCache[n].px (BGC_STRIDE pixels a row, 512 rows)
     GTEX_STRIP,                             // GPU_STRIP_W pixels a row, GPU_STRIP_ROWS rows
     GTEX_OBJ,                               // GPU_OBJ_W x GPU_OBJ_H
+    GTEX_AFF2, GTEX_AFF3, // (sa3-3ds) an affine background's plane (gGpuAff): sx is its GpuAffQuad's index
 };
 #define GPU_STRIP_W 512
 #define GPU_STRIP_ROWS 512
@@ -56,6 +57,7 @@ enum {
 #define GPU_OBJ_W 512
 #define GPU_OBJ_H 512
 #define GPU_MAX_QUADS 4096
+#define GPU_MAX_AFF 1024
 
 enum { GQ_HFLIP = 1, GQ_VFLIP = 2, GQ_BLEND = 4, GQ_SECOND = 8, GQ_PREFADED = 16 };
 
@@ -66,6 +68,28 @@ typedef struct {
     int16_t w, h;
     int16_t sx, sy;    // the texture's texel at the rectangle's top left (before flips)
 } GpuQuad;
+
+// sa3-3ds: an affine background's rectangle: the plane's point (8 bits of
+// fraction) at its top left pixel, and how it moves a pixel right (pa, pc)
+// and a line down (pb, pd), as the GBA's
+typedef struct {
+    int32_t x, y;
+    int16_t pa, pb, pc, pd;
+} GpuAffQuad;
+
+// sa3-3ds: an affine background's plane (BG2: 0, BG3: 1) as colour numbers
+// (256 colours; 0 clear), made again where its map or tiles changed; the
+// GPU's copy: its 8 x 8 cells marked (dirty) until it takes them
+#define GPU_AFF_MAX 1024
+typedef struct {
+    int size, wrap;          // pixels square (128-1024); whether it repeats
+    uint16_t cnt;            // the BGxCNT it was made with
+    uint32_t frame;          // the list's frame it was made for
+    int all;                 // all of it made again (the GPU's copy whole)
+    uint32_t dirty[GPU_AFF_MAX / 8][GPU_AFF_MAX / 8 / 32];
+    uint8_t *idx;            // size x size
+} GpuAffPlane;
+extern GpuAffPlane gGpuAff[2];
 
 // Within a priority, sprites (lower OAM index in front) before BG0..BG3
 static inline uint16_t GpuKeyObj(int prio, int oam) { return (uint16_t)(prio * 256 + oam); }
@@ -103,6 +127,8 @@ typedef struct {
     // targets, nothing there (all 1: cleared after them)
     int noFadeN;
     struct { int16_t x0, y0, x1, y1, all; } noFade[GPU_MAX_NOFADE];
+    int affN; // (sa3-3ds: affine backgrounds' rectangles, GTEX_AFF2/3)
+    GpuAffQuad aff[GPU_MAX_AFF];
 } GpuList;
 
 enum {
@@ -139,6 +165,10 @@ int GpuList_RepeatLayer(int line, int bg);
 void GpuList_BackdropLine(int line, uint16_t color, int xa, int xb); // (sa3-3ds)
 int GpuList_NoFadeLine(int line, int x0, int x1, int all); // (sa3-3ds: 0: too many)
 void GpuList_NoFadeRepeat(int line);
+int GpuList_AffPrepare(int i, uint16_t cnt); // (sa3-3ds: the plane, once a frame; 0: can't)
+void GpuList_AffLine(int line, int i, uint16_t key, int flags, int xa, int xb, int32_t x, int32_t y,
+                     int16_t pa, int16_t pb, int16_t pc, int16_t pd);
+void GpuList_AffRepeat(int line); // (the line before's rectangles a line taller: a line repeating it)
 // ... or its pixels (px: the line's, screen x 0 on), xa..xb-1 of them
 void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t *px, int xa, int xb);
 // A sprite at (x, y), w x h, whose look is `look` (its tiles, size, colours,

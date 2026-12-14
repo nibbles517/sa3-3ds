@@ -67,9 +67,162 @@ void GpuList_Begin(int w, int h)
     l->hwFadeOn = 0;
     l->bdNoFade = 0;
     l->noFadeN = 0;
+    l->affN = 0;
     for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
         sRecLine[b] = -2;
+    }
+}
+
+// --- sa3-3ds: affine backgrounds ---------------------------------------------------
+//
+// The plane (gpulist.h: GpuAffPlane) made from VRAM once a frame where its
+// map's entries or the tiles they use changed (copies of both kept); the
+// rectangles: one per piece of a line, the line before's a line taller
+// where it is the same piece and the point moved on by (pb, pd).
+GpuAffPlane gGpuAff[2];
+static uint8_t sAffIdx[2][GPU_AFF_MAX * GPU_AFF_MAX];
+static uint8_t sAffMap[2][(GPU_AFF_MAX / 8) * (GPU_AFF_MAX / 8)];
+static uint8_t sAffChr[2][256 * 64];
+
+static void AffCell(GpuAffPlane *p, int i, unsigned charBase, int cx, int cy)
+{
+    unsigned tile = sAffMap[i][cy * (p->size >> 3) + cx];
+    uint8_t *o = &p->idx[(cy * 8) * p->size + cx * 8];
+    const uint8_t *src = &sAffChr[i][tile * 64];
+    (void)charBase;
+    for (int r = 0; r < 8; r++, o += p->size, src += 8)
+        memcpy(o, src, 8);
+    p->dirty[cy][cx >> 5] |= 1u << (cx & 31);
+}
+
+int GpuList_AffPrepare(int i, uint16_t cnt)
+{
+    GpuList *l = &gGpuList;
+    GpuAffPlane *p = &gGpuAff[i];
+    if (p->frame == l->frame && p->idx && p->cnt == cnt)
+        return 1;
+    if (p->frame == l->frame && p->idx) // (its BGxCNT changed down the screen)
+        return 0;
+    int size = 128 << ((cnt >> 14) & 3), cells = size >> 3;
+    unsigned charBase = ((cnt >> 2) & 3) * 0x4000, screenBase = ((cnt >> 8) & 0x1F) * 0x800;
+    int whole = !p->idx || p->size != size || ((p->cnt ^ cnt) & 0xFF0C) != 0; // (size, map or tiles' place)
+    p->idx = sAffIdx[i];
+    p->size = size;
+    p->wrap = (cnt >> 13) & 1;
+    p->cnt = cnt;
+    p->frame = l->frame;
+    // The tiles that changed (as many as the map can name: 256)
+    static uint8_t tileCh[256];
+    const uint8_t *vram = (const uint8_t *)gPortVram;
+    int anyTile = 0;
+    for (int t = 0; t < 256; t++) {
+        unsigned a = charBase + (unsigned)t * 64;
+        uint8_t tmp[64];
+        const uint8_t *src = tmp;
+        if (a + 64 <= 0x10000)
+            src = &vram[a];
+        else
+            for (int k = 0; k < 64; k++)
+                tmp[k] = a + k < 0x10000 ? vram[a + k] : 0;
+        tileCh[t] = whole || memcmp(&sAffChr[i][t * 64], src, 64) != 0;
+        if (tileCh[t]) {
+            memcpy(&sAffChr[i][t * 64], src, 64);
+            anyTile = 1;
+        }
+    }
+    if (whole) {
+        memset(p->dirty, 0, sizeof(p->dirty));
+        p->all = 1;
+    }
+    for (int cy = 0; cy < cells; cy++)
+        for (int cx = 0; cx < cells; cx++) {
+            unsigned off = screenBase + (unsigned)(cy * cells + cx);
+            uint8_t e = off < 0x10000 ? vram[off] : 0;
+            uint8_t *m = &sAffMap[i][cy * cells + cx];
+            if (whole || *m != e || (anyTile && tileCh[e])) {
+                *m = e;
+                AffCell(p, i, charBase, cx, cy);
+            }
+        }
+    return 1;
+}
+
+static uint16_t sAffPrev[2][64], sAffCur[2][64];
+static int sAffPrevN[2], sAffCurN[2], sAffLine[2] = { -2, -2 };
+static uint32_t sAffFrame[2];
+
+static void AffLineStart(int i, int line)
+{
+    GpuList *l = &gGpuList;
+    if (sAffFrame[i] != l->frame) {
+        sAffFrame[i] = l->frame;
+        sAffLine[i] = -2;
+        sAffCurN[i] = 0;
+    }
+    if (sAffLine[i] == line)
+        return;
+    if (sAffLine[i] == line - 1) {
+        memcpy(sAffPrev[i], sAffCur[i], sizeof(sAffCur[i][0]) * (size_t)sAffCurN[i]);
+        sAffPrevN[i] = sAffCurN[i];
+    }
+    else
+        sAffPrevN[i] = 0;
+    sAffCurN[i] = 0;
+    sAffLine[i] = line;
+}
+
+void GpuList_AffLine(int line, int i, uint16_t key, int flags, int xa, int xb, int32_t x, int32_t y,
+                     int16_t pa, int16_t pb, int16_t pc, int16_t pd)
+{
+    GpuList *l = &gGpuList;
+    if (xb <= xa)
+        return;
+    AffLineStart(i, line);
+    for (int k = 0; k < sAffPrevN[i]; k++) {
+        GpuQuad *q = &l->quads[sAffPrev[i][k]];
+        const GpuAffQuad *a = &l->aff[q->sx];
+        if (q->dy + q->h == line && q->dx == xa && q->w == xb - xa && q->key == key && q->flags == flags
+            && a->pa == pa && a->pb == pb && a->pc == pc && a->pd == pd
+            && a->x + (int32_t)pb * q->h == x && a->y + (int32_t)pd * q->h == y) {
+            q->h++;
+            if (sAffCurN[i] < 64)
+                sAffCur[i][sAffCurN[i]++] = sAffPrev[i][k];
+            return;
+        }
+    }
+    if (l->quadCount >= GPU_MAX_QUADS || l->affN >= GPU_MAX_AFF) {
+        l->full = 1;
+        return;
+    }
+    GpuAffQuad *a = &l->aff[l->affN];
+    a->x = x; a->y = y; a->pa = pa; a->pb = pb; a->pc = pc; a->pd = pd;
+    GpuQuad *q = &l->quads[l->quadCount];
+    q->tex = (uint8_t)(GTEX_AFF2 + i);
+    q->flags = (uint8_t)flags;
+    q->key = key;
+    q->dx = (int16_t)xa;
+    q->dy = (int16_t)line;
+    q->w = (int16_t)(xb - xa);
+    q->h = 1;
+    q->sx = (int16_t)l->affN++;
+    q->sy = 0;
+    if (sAffCurN[i] < 64)
+        sAffCur[i][sAffCurN[i]++] = (uint16_t)l->quadCount;
+    l->quadCount++;
+}
+
+void GpuList_AffRepeat(int line)
+{
+    GpuList *l = &gGpuList;
+    for (int i = 0; i < 2; i++) {
+        if (sAffFrame[i] != l->frame || sAffLine[i] != line - 1)
+            continue;
+        AffLineStart(i, line);
+        for (int k = 0; k < sAffPrevN[i]; k++) {
+            l->quads[sAffPrev[i][k]].h++;
+            sAffCur[i][sAffCurN[i]++] = sAffPrev[i][k];
+        }
     }
 }
 
@@ -480,6 +633,8 @@ static unsigned BgBanksUsed(const GpuList *l)
     unsigned banks = 1; // (the backdrop: entry 0)
     for (int i = 0; i < l->quadCount && banks != 0xFFFF; i++) {
         const GpuQuad *q = &l->quads[i];
+        if (q->tex == GTEX_AFF2 || q->tex == GTEX_AFF3)
+            return 0xFFFF; // (sa3-3ds: 256 colours)
         if (q->tex > GTEX_BG3)
             continue;
         const BgCache *c = &gBgCache[q->tex];
@@ -516,6 +671,8 @@ static int OddShown(const GpuList *l, const uint8_t *odd, uint32_t oddBanks)
         return 1;
     for (int i = 0; i < l->quadCount; i++) {
         const GpuQuad *q = &l->quads[i];
+        if (q->tex == GTEX_AFF2 || q->tex == GTEX_AFF3)
+            return 1; // (sa3-3ds: an affine plane: taken as showing them)
         if (q->tex <= GTEX_BG3) {
             const BgCache *c = &gBgCache[q->tex];
             if (!c->indexOk)
@@ -665,6 +822,21 @@ static inline uint16_t Texel(int tex, int x, int y)
     return (n & 0x8000) ? 0x8000 : (pal[256 + n] & 0x7FFF);
 }
 
+// sa3-3ds: an affine background's texel (i, j) of its rectangle, as the
+// renderer samples its plane (RenderAffineBg)
+static uint16_t AffTexel(const GpuList *l, const GpuQuad *q, int i, int j)
+{
+    const GpuAffQuad *a = &l->aff[q->sx];
+    const GpuAffPlane *p = &gGpuAff[q->tex - GTEX_AFF2];
+    int32_t fx = a->x + a->pa * i + a->pb * j, fy = a->y + a->pc * i + a->pd * j;
+    int x = fx >> 8, y = fy >> 8;
+    if (p->wrap) { x &= p->size - 1; y &= p->size - 1; }
+    else if (x < 0 || y < 0 || x >= p->size || y >= p->size)
+        return 0x8000;
+    unsigned n = p->idx[y * p->size + x];
+    return n ? (((const uint16_t *)gPortPltt)[n] & 0x7FFF) : 0x8000;
+}
+
 // sa3-3ds: the GBA's brightening or darkening of a colour (as ppu.c)
 static uint16_t HwFade(const GpuList *l, uint16_t c)
 {
@@ -721,7 +893,8 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                 int x = q->dx + i;
                 if (x < 0 || x >= l->w)
                     continue;
-                uint16_t t = Texel(q->tex, q->sx + ((q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
+                uint16_t t = q->tex >= GTEX_AFF2 ? AffTexel(l, q, i, j)
+                                                 : Texel(q->tex, q->sx + ((q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
                 if (t & 0x8000)
                     continue;
                 if ((q->flags & GQ_BLEND) && sec[x]) {

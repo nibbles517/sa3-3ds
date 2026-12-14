@@ -1943,6 +1943,17 @@ static void ObjLinesMake(int lines)
     }
 }
 
+// sa3-3ds: the line's affine reference points for the list (ppu_frame.c:
+// the line's, as the renderer's lines get them)
+static int32_t sListAffX[2], sListAffY[2];
+void Ppu_ListAffine(const int32_t x[2], const int32_t y[2])
+{
+    for (int i = 0; i < 2; i++) {
+        sListAffX[i] = x[i];
+        sListAffY[i] = y[i];
+    }
+}
+
 int Ppu_ListLine(int line)
 {
     static uint8_t wm[W] __attribute__((aligned(4)));
@@ -1952,7 +1963,8 @@ int Ppu_ListLine(int line)
     sPalTBuilt = 0;
     sVLimit = sWide ? sViewH : GBA_H;
     if (dispcnt & 0x80) { l->fallback = GPU_WHY_BLANK; return 0; }
-    if ((dispcnt & 7) != 0) { l->fallback = GPU_WHY_MODE; return 0; }
+    int mode = dispcnt & 7;
+    if (mode > 2 || (sFramed && mode != 0)) { l->fallback = GPU_WHY_MODE; return 0; }
     if (dispcnt & 0x8000) { l->fallback = GPU_WHY_WINDOW; return 0; } // (the object window)
     uint16_t bldcnt = R16(0x50), bldalpha = R16(0x52);
     int effect = (bldcnt >> 6) & 3;
@@ -2061,6 +2073,7 @@ int Ppu_ListLine(int line)
         && sObjOnLine[line] == sObjOnLine[line - 1] // (sa3-3ds: the sprites' checks with the windows made again)
         && clearOkB[0] && clearOkB[1] && clearOkB[2] && clearOkB[3] && GpuList_RepeatLine(line)) {
         GpuList_NoFadeRepeat(line); // (sa3-3ds: the line before's unfaded parts)
+        GpuList_AffRepeat(line); // (sa3-3ds: its affine backgrounds' rectangles)
         gListObjHidden[line] = gListObjHidden[line - 1]; // (sa3-3ds: its windows the same: its sprites hidden as there)
         sPrevLine = line;
         for (int i = 0; i < 4; i++)
@@ -2129,8 +2142,33 @@ int Ppu_ListLine(int line)
     }
 
     for (int b = 0; b < 4; b++) {
-        if (!(dispcnt & (0x100 << b)) || !(shown & (1u << b))) {
+        // (sa3-3ds: modes 1 and 2: BG2 (and BG3 in mode 2) affine; BG3 not
+        // shown in mode 1, unless the port adds it as a text one: port_view.h)
+        int affine = (mode == 1 && b == 2) || (mode == 2 && b >= 2);
+        int off = (mode == 1 && b == 3 && !gPortMode1Bg3) || (mode == 2 && b < 2);
+        if (off || !(dispcnt & (0x100 << b)) || !(shown & (1u << b))) {
             sClear[b] = 0; // (nothing: the same next line, its registers the same)
+            continue;
+        }
+        if (affine) {
+            sClear[b] = 0;
+            int i = b - 2;
+            uint16_t cnt = R16(0x08 + b * 2);
+            if ((cnt & 0x40) && (R16(0x4C) & 0xF)) { l->fallback = GPU_WHY_MODE; return 0; } // (mosaic)
+            if (!GpuList_AffPrepare(i, cnt)) { l->fallback = GPU_WHY_MODE; return 0; }
+            uint16_t key = GpuKeyBg(cnt & 3, b);
+            int16_t pa = (int16_t)R16(0x20 + i * 0x10), pb = (int16_t)R16(0x22 + i * 0x10);
+            int16_t pc = (int16_t)R16(0x24 + i * 0x10), pd = (int16_t)R16(0x26 + i * 0x10);
+            for (int r = 0; r < runN; r++) {
+                uint8_t v = runV[r];
+                if (!(v & (1u << b)))
+                    continue;
+                int flags = (((first >> b) & 1) && (v & 0x20) ? GQ_BLEND : 0) | ((second >> b) & 1 ? GQ_SECOND : 0)
+                            | ((fade && (!((bldcnt >> b) & 1) || !(v & 0x20))) ? GQ_PREFADED : 0);
+                int a = runX[r];
+                GpuList_AffLine(line, i, key, flags, a, runX[r + 1], sListAffX[i] + (a - sOx) * pa,
+                                sListAffY[i] + (a - sOx) * pc, pa, pb, pc, pd);
+            }
             continue;
         }
         if (sWide && gPortBgLineEnd[b] && line >= gPortBgLineEnd[b] && R16(0x08 + b * 2) == gPortBgLineEndCnt[b]) {

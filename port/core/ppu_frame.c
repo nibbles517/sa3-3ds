@@ -19,6 +19,7 @@ extern IntrFunc gIntrTable[16];
 
 // The drawing list (pmd/gpulist.h, pmd/listframe.c): see DrawSplit
 int Ppu_ListLine(int line);
+void Ppu_ListAffine(const int32_t x[2], const int32_t y[2]);
 int Ppu_ListObjects(int lines);
 int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async); // (pmd/listframe.c)
 void Ppu_ListObjectsWork(void);
@@ -563,8 +564,10 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
                         Backend_HelperSignal();
                     }
                 }
-                if (sListOk)
+                if (sListOk) {
+                    Ppu_ListAffine(j->affX, j->affY); // (sa3-3ds: its affine backgrounds' points, as TrackLine has them)
                     sListOk = Ppu_ListLine(line);
+                }
             }
         }
         uint64_t td = ticks ? ticks() : 0;

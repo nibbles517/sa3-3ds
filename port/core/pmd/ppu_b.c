@@ -17,6 +17,7 @@
 #define Ppu_WideMapsFromRegs PpuB_WideMapsFromRegs
 #define Ppu_RenderLine PpuB_RenderLine
 #define Ppu_ListLine PpuB_ListLine
+#define Ppu_ListAffine PpuB_ListAffine
 #define Ppu_ListObjects PpuB_ListObjects
 #define Ppu_ListObjectsRegs PpuB_ListObjectsRegs
 #define Ppu_ListObjectsAsyncOk PpuB_ListObjectsAsyncOk
