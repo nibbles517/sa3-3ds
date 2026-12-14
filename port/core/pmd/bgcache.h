@@ -68,6 +68,8 @@ extern BgCache gBgCache[4];
 // caches for the frame's settings (regs: its I/O registers; wide: the wide
 // view), and what changed since the last drawn frame marked.
 void BgCache_Prepare(const uint8_t *regs, int wide);
+extern int gBgCacheDeferPal; // (sa3-3ds: a frame to be listed: palette animations' marks later)
+void BgCache_ApplyPending(void);
 
 // Decodes tile (tx, ty) of cache c and clears its todo bit.
 void BgCache_Decode(BgCache *c, int tx, int ty);

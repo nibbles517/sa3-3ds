@@ -290,8 +290,41 @@ static inline int Same64(const uint32_t *a, const uint32_t *b)
     return d == 0;
 }
 
+// sa3-3ds: palette animations (a few colours of a bank changing, most
+// frames in some zones) mark the tiles of the banks that changed to have
+// their colours made again (recolor), each entry of each map looked at.
+// The GPU's drawing doesn't use those colours (its textures are coloured
+// from the numbers): a frame to be listed only notes the banks
+// (gBgCacheDeferPal, ppu_frame.c), and the tiles are marked when a frame is
+// drawn here again (BgCache_ApplyPending: the next one, or this one if its
+// list failed).
+int gBgCacheDeferPal;
+static unsigned sPendingPal[4];
+
+static void MarkBanks(BgCache *c, unsigned banks)
+{
+    for (int ty = 0; ty < c->tilesH; ty++) {
+        const uint16_t *entry = &c->entry[ty * 64];
+        for (int tx = 0; tx < c->tilesW; tx++)
+            if (!(c->todo[ty][tx >> 5] & (1u << (tx & 31))) && ((banks >> (entry[tx] >> 12)) & 1))
+                c->recolor[ty][tx >> 5] |= 1u << (tx & 31); // (to be decoded: coloured then)
+    }
+}
+
+void BgCache_ApplyPending(void)
+{
+    for (int bg = 0; bg < 4; bg++)
+        if (sPendingPal[bg]) {
+            if (gBgCache[bg].valid && gBgCache[bg].indexOk)
+                MarkBanks(&gBgCache[bg], sPendingPal[bg]);
+            sPendingPal[bg] = 0;
+        }
+}
+
 void BgCache_Prepare(const uint8_t *regs, int wide)
 {
+    if (!gBgCacheDeferPal)
+        BgCache_ApplyPending();
     if (!sNibPairReady)
         MakeNibPair();
     // What changed in VRAM's tile data and the palettes since the last time
@@ -365,6 +398,7 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
                 memset(c->recolor, 0, sizeof(c->recolor));
                 memset(c->gpuDirty, 0xFF, sizeof(c->gpuDirty)); // (whatever Decode finds)
                 c->gpuAny = 1;
+                sPendingPal[bg] = 0;
                 continue;
             }
         }
@@ -391,6 +425,10 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
             c->catchStart = ((top & 511) >> 3) & (c->tilesH - 1);
         }
         int byBank = palette && c->indexOk && !fade; // (per tile: its bank)
+        if (byBank && gBgCacheDeferPal) { // (noted, the tiles marked later)
+            sPendingPal[bg] |= palChanged;
+            byBank = 0;
+        }
         if (palette) {
             BuildTable(c);
             if (fade || (c->indexOk && c->color256))

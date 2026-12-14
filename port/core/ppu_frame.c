@@ -164,6 +164,8 @@ void Ppu_RenderObjBarLine(int line, uint16_t *dst, int gameH);
 void Ppu_SetView(int wide);
 void Ppu_SetFramedView(int ox, int oy);
 void BgCache_Prepare(const uint8_t *regs, int wide);
+extern int gBgCacheDeferPal;
+void BgCache_ApplyPending(void);
 void BgCache_PaletteVersion(int ver, const uint16_t *pal);
 #define BGC_PAL_VERSIONS 3 // (pmd/bgcache.h)
 // The renderer's two copies (pmd/ppu.c, pmd/ppu_b.c): the frame's lines drawn
@@ -464,9 +466,13 @@ void Ppu_SplitNone(void)
     }
 }
 
+int SameBlocks(const uint32_t *a, const uint32_t *b, int n); // (pmd/bgcache.c: 32 bytes a step, ldm on the 3DS)
 static int SplitPalCheck(int *ver)
 {
-    if (memcmp(PLTT, sPalV[*ver], PLTT_SIZE) == 0)
+    // (after each line whose interrupts ran: every line, where a background
+    // scrolls line by line; memcmp a byte or word at a time took most of
+    // half a millisecond a frame on an Old 3DS)
+    if (SameBlocks((const uint32_t *)PLTT, (const uint32_t *)sPalV[*ver], PLTT_SIZE / 32) == PLTT_SIZE / 32)
         return 1;
     if (*ver >= BGC_PAL_VERSIONS)
         return 0; // (more changes than kept apart: the last kept for the rest)
@@ -607,6 +613,10 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
                         (gPortDmaVideo & 2) ? "VRAM/OAM written" : "palettes changed too often", sFallbacks);
     }
 
+    if (!sListOk && gBgCacheDeferPal) // (drawn here after all: the palette animations' marks)
+        BgCache_ApplyPending();
+    gBgCacheDeferPal = 0;
+
     // GPU Drawing: a frame described is drawn by the backend, not here
     if (sListOk && gPortListMode == 3) {
         memcpy(sPostRegs, REG_BASE, SPLIT_REGS);
@@ -694,6 +704,10 @@ void Ppu_DrawFramePmd(uint16_t *out)
         Ppu_SetFramedView((outW - DISPLAY_WIDTH) / 2, oy);
     gPortGameH = DISPLAY_HEIGHT; // (ppu.c: WinBottom)
     SetWideMaps();
+    // (a frame the GPU will draw, if its list works out: the palette
+    // animations' marks for this renderer's colours later, bgcache.c)
+    gBgCacheDeferPal = !dump && gPortListMode == 3 && sSplitSeqFrames == 0 && !framed && !bars
+                       && gPortBlackFrames <= 0;
     BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
     sDrawing = 1;
     Ppu_BeginFrame();
