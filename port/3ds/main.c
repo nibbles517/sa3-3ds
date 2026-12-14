@@ -297,8 +297,19 @@ static void PresentJobTake(void) // (the worker: the job, if this core hasn't ta
         __atomic_store_n(&sPresentJob, 3, __ATOMIC_RELEASE);
     }
 }
-static void PresentJobWait(void)
+static int sPresentEndPending; // (the job done: its frame to end here, C3D_FrameEnd)
+static void PresentJobEnd(void);
+// The job done (taken back and done here if the worker never got to it);
+// then its frame ended here: citro3d's frame end (the GPU's commands sent,
+// through the system core's GSP) took 5 ms on the worker's core, 0.7 here.
+// block 0: only if already done.
+static void PresentJobFinish(int block)
 {
+    int st = __atomic_load_n(&sPresentJob, __ATOMIC_ACQUIRE);
+    if (st == 0)
+        return;
+    if (!block && st != 3)
+        return;
     int expect = 1;
     if (__atomic_compare_exchange_n(&sPresentJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         PresentJobRun(); // (the worker never got to it: here)
@@ -307,7 +318,9 @@ static void PresentJobWait(void)
     while (__atomic_load_n(&sPresentJob, __ATOMIC_ACQUIRE) == 2)
         svcSleepThread(50000); // (the worker's: done within a few milliseconds)
     __atomic_store_n(&sPresentJob, 0, __ATOMIC_RELAXED);
+    PresentJobEnd();
 }
+static void PresentJobWait(void) { PresentJobFinish(1); }
 
 static void WorkerMain(void *unused)
 {
@@ -398,6 +411,7 @@ static int sThisDrawn;
 
 bool Backend_ShouldDraw(void)
 {
+    PresentJobWait(); // (the last list's frame ended before the next: shown in turn)
     u64 now = svcGetSystemTick();
     bool behind = sDeadline != 0 && now + sDrawCost > sDeadline + FRAME_TICKS;
     bool skip;
@@ -783,8 +797,10 @@ void Backend_PresentList(int width, int height)
     sListedLast = true;
     if (sWorkerCore >= 0) // (on the worker, after its part of this frame: PresentJobTake)
         __atomic_store_n(&sPresentJob, 1, __ATOMIC_RELEASE);
-    else
+    else {
         PresentJobRun();
+        PresentJobEnd();
+    }
     Part(T_PRESENT);
     sDrawCost = (sDrawCost * 7 + (sMarkTick - sDrawStartTick)) / 8;
 }
@@ -800,8 +816,17 @@ static void PresentJobRun(void)
     u64 w2 = svcGetSystemTick();
     sListCmds += w2 - w1; // (the textures' part: taken off, the meter)
     sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    sPresentEndPending = 1;
+}
+
+static void PresentJobEnd(void)
+{
+    if (!sPresentEndPending)
+        return;
+    sPresentEndPending = 0;
+    u64 w = svcGetSystemTick();
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the textures were flushed)
-    sListEnd += svcGetSystemTick() - w2;
+    sListEnd += svcGetSystemTick() - w;
 }
 
 // --- Bottom screen: status text ---------------------------------------------------
@@ -1092,8 +1117,10 @@ void Backend_EndFrame(void)
     FlushSave();
     // (the bottom screen's text is flushed where it's written: PrintStatus)
     Part(T_OTHER);
+    PresentJobFinish(0); // (the list drawn on the worker: its frame ended as soon as it's done)
     PacingFrameEnd();
     WaitForFrame();
+    PresentJobFinish(0);
     sFrameStartTick = svcGetSystemTick();
     Part(T_WAIT);
     FrameTimed();
