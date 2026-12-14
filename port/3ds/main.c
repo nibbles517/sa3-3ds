@@ -809,13 +809,11 @@ static void PresentJobRun(void)
 {
     u64 w0 = svcGetSystemTick();
     C3D_FrameBegin(0); // (waits for the last frame: the GPU is done with the textures)
-    GpuWaitForSwap();
     sListGpuWait += svcGetSystemTick() - w0;
     u64 w1 = svcGetSystemTick();
     GpuDraw_List(sTargetTop, &sProjTop, sJobOx, sJobOy, sJobW, sJobH);
     u64 w2 = svcGetSystemTick();
     sListCmds += w2 - w1; // (the textures' part: taken off, the meter)
-    sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
     sPresentEndPending = 1;
 }
 
@@ -824,7 +822,14 @@ static void PresentJobEnd(void)
     if (!sPresentEndPending)
         return;
     sPresentEndPending = 0;
+    // (the last picture shown before this one's copy to the screen, which
+    // the frame end starts: waited for here, not on the worker, where it
+    // kept the main core waiting for the worker until the screen's swap)
+    u64 w0 = svcGetSystemTick();
+    GpuWaitForSwap();
     u64 w = svcGetSystemTick();
+    sListGpuWait += w - w0;
+    sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the textures were flushed)
     sListEnd += svcGetSystemTick() - w;
 }
