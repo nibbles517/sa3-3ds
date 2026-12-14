@@ -1968,7 +1968,11 @@ int Ppu_ListLine(int line)
     if (evy > 16)
         evy = 16;
     static int sFade0, sEvy0;
-    if (fade && sListSemi) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    // (semi-transparent sprites: the GBA blends one with the second target
+    // under it, neither faded, and fades it elsewhere if the sprites are a
+    // first target: as the list draws them, the fade after, where the
+    // pixels' marks say)
+    
     if (line == 0) {
         sFade0 = fade;
         sEvy0 = evy;
@@ -1982,7 +1986,7 @@ int Ppu_ListLine(int line)
             l->hwFade.add[0] = l->hwFade.add[1] = l->hwFade.add[2] = add;
         }
     }
-    else if (fade != sFade0 || (fade && evy != sEvy0)) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    else if (fade != sFade0 || (fade && evy != sEvy0)) { l->fallback = GPU_WHY_FADE_LINES; return 0; }
     static uint16_t sObjBits;
     if (line == 0) {
         int eva = bldalpha & 0x1F, evb = (bldalpha >> 8) & 0x1F;
@@ -2096,7 +2100,7 @@ int Ppu_ListLine(int line)
     int objHere = (dispcnt & 0x1000) && sObjOnLine[line];
     for (int r = 0; fade && r < runN; r++)
         if (!(runV[r] & 0x20)) {
-            if (objHere && (runV[r] & 0x10) && (bldcnt & 0x10)) { l->fallback = GPU_WHY_EFFECT; return 0; }
+            if (objHere && (runV[r] & 0x10) && (bldcnt & 0x10)) { l->fallback = GPU_WHY_FADE_OBJ; return 0; }
             if (!l->bdNoFade)
                 GpuList_BackdropLine(line, l->backdrop, runX[r], runX[r + 1]);
         }
@@ -2275,7 +2279,7 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         // GPU's stencil is cleared where a first target blended), so where
         // such a background's pixels cover its pixels the frame can't be
         // listed: the lines check (SemiCovered).
-        if (mode == 1 && objFade) { l->fallback = GPU_WHY_EFFECT; return 0; } // (semi-transparent under a fade)
+        
         unsigned semiBgs = 0;
         if (mode == 1 && (bldcnt & 0x1000) && ((bldcnt >> 6) & 3) == 1) {
             int objPrio = (o[5] >> 2) & 3;

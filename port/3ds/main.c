@@ -214,7 +214,7 @@ static void MeterEndFrame(void)
                     (double)(st[STAT_BG_CACHED] / frames), (double)(st[STAT_BG_DIRECT] / frames),
                     (double)(st[STAT_BG_MOSAIC] / frames), (double)(st[STAT_BG_AFFINE] / frames));
         if (sGpuDraw) {
-            char why[200], parts[200];
+            char why[300], parts[200];
             unsigned others;
             int listed = Port_GpuListMeter(why, sizeof(why), &others);
             float up = GpuDraw_TakeUploadMs((uint32_t)listed, parts, sizeof(parts));
@@ -231,7 +231,7 @@ static void MeterEndFrame(void)
         Port_TakeProfile(prof); // (only the logged second's)
         Port_TakeStats(st);
         if (sGpuDraw) {
-            char why[200];
+            char why[300];
             unsigned others;
             Port_GpuListMeter(why, sizeof(why), &others);
             GpuDraw_TakeUploadMs(0, why, sizeof(why));
@@ -1168,7 +1168,7 @@ static void LogWriter(void *arg)
 
 void Backend_Log(const char *fmt, ...)
 {
-    char buf[256];
+    char buf[640];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);

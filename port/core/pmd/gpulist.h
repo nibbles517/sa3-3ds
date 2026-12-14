@@ -102,6 +102,7 @@ enum {
     GPU_WHY_NONE, GPU_WHY_BLANK, GPU_WHY_MODE, GPU_WHY_WINDOW, GPU_WHY_EFFECT, GPU_WHY_OBJ_CHANGE,
     GPU_WHY_OBJ_AFFINE, GPU_WHY_OBJ_SEMI, GPU_WHY_OBJ_MOSAIC, GPU_WHY_FULL, GPU_WHY_OBJ_WINDOW, GPU_WHY_OBJ_FULL, GPU_WHY_STRIP_FULL,
     GPU_WHY_PALETTE, GPU_WHY_VRAM, // (sa3-3ds: the palettes, or tiles or sprites, changed down the screen)
+    GPU_WHY_FADE_SEMI, GPU_WHY_FADE_LINES, GPU_WHY_FADE_OBJ, // (sa3-3ds: a fade with semi-transparent sprites; changing down the screen; sprites partly in it)
     GPU_WHY_COUNT
 };
 extern const char *const gGpuWhy[GPU_WHY_COUNT];

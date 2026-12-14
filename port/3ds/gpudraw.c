@@ -511,7 +511,7 @@ static inline float GlV(int y)
 static int sGlState = -1; // (the last GlSetBlend's, -1: unknown)
 static void GlSetBlend(bool blend, int stencilRef, GPU_TESTFUNC test, GPU_STENCILOP pass)
 {
-    int state = (blend ? 1 : 0) | (stencilRef << 1) | ((int)test << 2) | ((int)pass << 6);
+    int state = (blend ? 1 : 0) | (stencilRef << 1) | ((int)test << 3) | ((int)pass << 7);
     if (state == sGlState)
         return;
     sGlState = state;
@@ -519,7 +519,7 @@ static void GlSetBlend(bool blend, int stencilRef, GPU_TESTFUNC test, GPU_STENCI
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_CONSTANT_ALPHA, GPU_ONE, GPU_ZERO);
     else
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-    C3D_StencilTest(true, test, stencilRef, 0xFF, 0xFF);
+    C3D_StencilTest(true, test, stencilRef, 0x01, 0xFF); // (bit 0 tested: a second target; bit 1: to be faded, sa3-3ds)
     C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, pass);
 }
 
@@ -533,7 +533,14 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     C3D_Tex *texs[6] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj };
     static uint16_t order[GPU_MAX_QUADS], start[1024];
 
-    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, (u32)(l->bdSecond ? 1 : 0) << 24);
+    // (sa3-3ds: the GBA's brightening or darkening, l->hwFadeOn: the picture
+    // drawn as it is, each pixel's stencil bit 1 set where it is to be faded
+    // (its top a first target of the fade: not GQ_PREFADED; not a
+    // semi-transparent sprite blended with a second target, which the GBA
+    // doesn't fade, nor what it blends with), the fade drawn over those last)
+    const int hw = l->hwFadeOn;
+    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF,
+                          (u32)((l->bdSecond ? 1 : 0) | (hw && !l->bdNoFade ? 2 : 0)) << 24);
     C3D_FrameDrawOn(target);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, proj);
     C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_COLOR); // (no depth: the stencil's ops on "pass")
@@ -550,7 +557,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     unsigned rgb[3];
     for (int k = 0; k < 3; k++) {
         unsigned c8 = ((l->base[0] >> (5 * k)) & 31) * 255 / 31;
-        unsigned f = l->bdNoFade ? c8 : c8 * l->fade.mul / 256 + l->fade.add[k]; // (sa3-3ds: not a first target of the fade)
+        unsigned f = hw ? c8 : c8 * l->fade.mul / 256 + l->fade.add[k]; // (sa3-3ds: the GBA's fade: after)
         rgb[k] = (f > 255 ? 255 : f) * level / 255;
     }
     unsigned r = rgb[0], g = rgb[1], b = rgb[2];
@@ -638,14 +645,6 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 #define GL_FLUSH_BATCH() do { \
         if (bn) { \
             if (bTex != boundTex) { C3D_TexBind(0, texs[bTex]); boundTex = bTex; } \
-            int prefaded = (bFlags & GQ_PREFADED) ? 1 : 0; \
-            if (prefaded != prefadedNow) { \
-                C3D_TexEnvColor(env, prefaded ? 0xFFFFFFFF : fadeMul); \
-                C3D_TexEnvColor(env1, prefaded ? 0xFF000000 : fadeAdd); \
-                C3D_DirtyTexEnv(env); \
-                C3D_DirtyTexEnv(env1); \
-                prefadedNow = prefaded; \
-            } \
             int first = sGlVboUsed; \
             float *v = vbo + first * 5; \
             for (int k = 0; k < bn; k++, v += 30) { \
@@ -660,11 +659,20 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             sGlVboUsed += bn * 6; \
             int passes = (bFlags & GQ_BLEND) ? 2 : 1; \
             for (int pass = 0; pass < passes; pass++) { \
-                if (passes == 1) /* covers; the flag: whether it is a second target */ \
-                    GlSetBlend(false, (bFlags & GQ_SECOND) ? 1 : 0, GPU_ALWAYS, GPU_STENCIL_REPLACE); \
-                else if (pass == 0) /* a first target over what isn't a second one: as it is */ \
-                    GlSetBlend(false, 0, GPU_EQUAL, GPU_STENCIL_KEEP); \
-                else /* ... over a second target: blended, and the flag cleared */ \
+                int prefaded = (hw || (bFlags & GQ_PREFADED)) ? 1 : 0; \
+                int fadeBit = (hw && !(bFlags & GQ_PREFADED)) ? 2 : 0; \
+                if (prefaded != prefadedNow) { \
+                    C3D_TexEnvColor(env, prefaded ? 0xFFFFFFFF : fadeMul); \
+                    C3D_TexEnvColor(env1, prefaded ? 0xFF000000 : fadeAdd); \
+                    C3D_DirtyTexEnv(env); \
+                    C3D_DirtyTexEnv(env1); \
+                    prefadedNow = prefaded; \
+                } \
+                if (passes == 1) /* covers; the flag: whether it is a second target (and to be faded) */ \
+                    GlSetBlend(false, ((bFlags & GQ_SECOND) ? 1 : 0) | fadeBit, GPU_ALWAYS, GPU_STENCIL_REPLACE); \
+                else if (pass == 0) /* a first target over what isn't a second one: as it is (faded as it is) */ \
+                    GlSetBlend(false, fadeBit, GPU_EQUAL, GPU_STENCIL_REPLACE); \
+                else /* ... over a second target: blended, and the flags cleared (not faded) */ \
                     GlSetBlend(true, 1, GPU_EQUAL, GPU_STENCIL_ZERO); \
                 C3D_DrawArrays(GPU_TRIANGLES, first, bn * 6); \
             } \
@@ -699,6 +707,34 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     }
     GL_FLUSH_BATCH();
 #undef GL_FLUSH_BATCH
+
+    // sa3-3ds: the GBA's fade, where the stencil's bit 1 says: each channel
+    // times mul / 256 (the blending's constant colour), plus add (the
+    // screen change fade's grey on it, as the rectangles have)
+    if (hw) {
+        unsigned m = l->fade.mul >= 256 ? 255 : l->fade.mul;
+        unsigned a[3];
+        for (int k = 0; k < 3; k++)
+            a[k] = (unsigned)l->fade.add[k] * level / 255;
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+        C3D_TexEnvColor(env, 0xFF000000 | (a[2] << 16) | (a[1] << 8) | a[0]);
+        C3D_TexEnvInit(env1);
+        C3D_TexEnvInit(env2);
+        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        C3D_StencilTest(true, GPU_EQUAL, 2, 0x02, 0x00);
+        C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+        C3D_BlendingColor(0xFF000000 | (m << 16) | (m << 8) | m);
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_CONSTANT_COLOR, GPU_ONE, GPU_ZERO);
+        float x0 = px, y0 = py, x1 = px + l->w * sx, y1 = py + l->h * sy;
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmDrawEnd();
+    }
     if (sGlVboUsed)
         GlFlushRange(vbo, sGlVboUsed * 5 * sizeof(float));
 

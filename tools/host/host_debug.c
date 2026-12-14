@@ -121,6 +121,7 @@ void HostDebug_StartStage(int zone, int act)
         gStageData.zone = zone;
         gStageData.nextMapIndex = LEVEL_INDEX(zone, act);
         gStageData.unkC = 0;
+        gStageData.warpId = 0; // (an act's start: a hub's warp number is past its spawn points)
         SetPlayerCallback(&gPlayers[gStageData.playerIndex], Player_800AD24);
         return;
     }

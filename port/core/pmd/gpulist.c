@@ -19,7 +19,7 @@ uint16_t gGpuStrip[GPU_STRIP_ROWS][GPU_STRIP_W];
 uint16_t gGpuObj[GPU_OBJ_H][GPU_OBJ_W];
 
 const char *const gGpuWhy[GPU_WHY_COUNT] = {
-    "none", "blank", "mode", "window", "effect", "obj-change", "obj-affine", "obj-semi", "obj-mosaic", "full", "obj-window", "obj-full", "strip-full", "palette", "vram",
+    "none", "blank", "mode", "window", "effect", "obj-change", "obj-affine", "obj-semi", "obj-mosaic", "full", "obj-window", "obj-full", "strip-full", "palette", "vram", "fade-semi", "fade-lines", "fade-obj",
 };
 
 // Each layer's strip row for its line (the line: sStripLine)
@@ -625,10 +625,12 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
         order[start[1023 - (quads[i].key & 1023)]++] = (uint16_t)i;
 
     static uint8_t second[SCREEN_W_MAX * SCREEN_H_MAX]; // (the GPU's stencil)
-    uint16_t bd = l->hwFadeOn && !l->bdNoFade ? HwFade(l, l->backdrop) : l->backdrop;
+    // (sa3-3ds: the GBA's fade after, where each pixel's mark says, as the GPU's stencil)
+    static uint8_t fadeMark[SCREEN_W_MAX * SCREEN_H_MAX];
+    memset(fadeMark, l->hwFadeOn && !l->bdNoFade, (size_t)l->w * l->h);
     for (int y = 0; y < l->h; y++)
         for (int x = 0; x < l->w; x++)
-            dst[y * stride + x] = bd;
+            dst[y * stride + x] = l->backdrop;
     memset(second, l->bdSecond, (size_t)l->w * l->h);
 
     for (int n = 0; n < count; n++) {
@@ -648,12 +650,20 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                 uint16_t t = Texel(q->tex, q->sx + ((q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
                 if (t & 0x8000)
                     continue;
-                if (l->hwFadeOn && !(q->flags & GQ_PREFADED))
-                    t = HwFade(l, t);
-                d[x] = (q->flags & GQ_BLEND) && sec[x] ? Blend(t, d[x], l->eva, l->evb) : t;
+                if ((q->flags & GQ_BLEND) && sec[x]) {
+                    d[x] = Blend(t, d[x], l->eva, l->evb);
+                    fadeMark[y * l->w + x] = 0; // (sa3-3ds: blended: not faded, as the GBA)
+                } else {
+                    d[x] = t;
+                    fadeMark[y * l->w + x] = l->hwFadeOn && !(q->flags & GQ_PREFADED);
+                }
                 sec[x] = mark;
             }
         }
     }
+    for (int y = 0; l->hwFadeOn && y < l->h; y++)
+        for (int x = 0; x < l->w; x++)
+            if (fadeMark[y * l->w + x])
+                dst[y * stride + x] = HwFade(l, dst[y * stride + x]);
 }
 
