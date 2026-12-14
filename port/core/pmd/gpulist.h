@@ -162,6 +162,7 @@ void GpuList_BgLine(int line, int bg, uint16_t key, int flags, int y, int x0, in
 extern int *gGpuObjCount, gGpuObjMax; // (GpuList_Obj's rectangles: ppu_frame.c)
 int GpuList_RepeatLine(int line);
 int GpuList_RepeatLayer(int line, int bg);
+void GpuList_LinesDone(void); // (sa3-3ds: after a frame's last line: the repeated lines' heights)
 void GpuList_BackdropLine(int line, uint16_t color, int xa, int xb); // (sa3-3ds)
 int GpuList_NoFadeLine(int line, int x0, int x1, int all); // (sa3-3ds: 0: too many)
 void GpuList_NoFadeRepeat(int line);

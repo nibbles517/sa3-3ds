@@ -67,6 +67,7 @@ void Ppu_ListObjectsWork(void)
 int Ppu_ListObjectsJoin(void)
 {
     GpuList *l = &gGpuList;
+    GpuList_LinesDone(); // (sa3-3ds: before the rectangles move)
     if (!sObjJobStarted)
         return 1;
     sObjJobStarted = 0;

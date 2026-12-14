@@ -29,22 +29,58 @@ static int sStripRow[5], sStripLine[5]; // (sa3-3ds: 4, the backdrop's: GpuList_
 #define REC_MAX 512
 static uint16_t sRec[5][REC_MAX];
 static int sRecN[5], sRecLine[5], sRecOver[5];
+// sa3-3ds: repeated lazily: the rectangles' heights (and sDxStamp) are
+// those of line sRecPhys, made those of sRecLine (the lines repeated since)
+// when the layer is described again or the lines are done (RecMaterialize).
+// Repeating a layer was most of describing a line (each of its rectangles
+// touched, each line). sRecPhase: the rows of tiles' starts among them
+// (bit (sy - dy) & 7), the lines a repeat must look at the next row's
+// tiles; sRecNonBg: one isn't a background cache's (never repeated).
+static int sRecPhys[5];
+static uint8_t sRecPhase[5], sRecNonBg[5];
 static inline void Record(int line, int bg, int quad)
 {
     if (line != sRecLine[bg]) {
         sRecLine[bg] = line;
+        sRecPhys[bg] = line;
         sRecN[bg] = 0;
         sRecOver[bg] = 0;
+        sRecPhase[bg] = 0;
+        sRecNonBg[bg] = 0;
     }
+    const GpuQuad *q = &gGpuList.quads[quad];
+    sRecPhase[bg] |= (uint8_t)(1u << ((q->sy - q->dy) & 7));
+    sRecNonBg[bg] |= q->tex > GTEX_BG3;
     if (sRecN[bg] < REC_MAX)
         sRec[bg][sRecN[bg]++] = (uint16_t)quad;
     else
         sRecOver[bg] = 1;
 }
-// Each layer's rectangles by where they start on the screen (x): the one
-// whose last line it is (stamp: the frame << 10 | that line)
 static uint16_t sDxQuad[5][512];
 static uint32_t sDxStamp[5][512];
+static void RecMaterialize(int bg)
+{
+    GpuList *l = &gGpuList;
+    int d = sRecLine[bg] - sRecPhys[bg];
+    if (d <= 0)
+        return;
+    for (int i = 0; i < sRecN[bg]; i++) {
+        GpuQuad *q = &l->quads[sRec[bg][i]];
+        q->h = (int16_t)(q->h + d);
+        if (q->dx >= 0 && q->dx < 512 && sDxQuad[bg][q->dx] == sRec[bg][i])
+            sDxStamp[bg][q->dx] = l->frame << 10 | (uint32_t)sRecLine[bg];
+    }
+    sRecPhys[bg] = sRecLine[bg];
+}
+
+void GpuList_LinesDone(void)
+{
+    for (int b = 0; b < 5; b++)
+        RecMaterialize(b);
+}
+// Each layer's rectangles by where they start on the screen (x): the one
+// whose last line it is (stamp: the frame << 10 | that line): sDxQuad,
+// sDxStamp above
 
 void GpuList_Begin(int w, int h)
 {
@@ -71,6 +107,7 @@ void GpuList_Begin(int w, int h)
     for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
         sRecLine[b] = -2;
+        sRecPhys[b] = -2;
     }
 }
 
@@ -290,6 +327,7 @@ void GpuList_NoFadeRepeat(int line)
 static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int w, int sx, int sy)
 {
     GpuList *l = &gGpuList;
+    RecMaterialize(bg); // (sa3-3ds: its repeated lines' heights, for the look below)
     // The rectangle of the line before at the same screen x (a piece can
     // only continue one that starts where it starts): one look, instead of
     // searching the line before's (a dungeon's lines, cut in many pieces by
@@ -352,13 +390,13 @@ static int CanRepeat(int line, int bg)
     GpuList *l = &gGpuList;
     if (sRecLine[bg] != line - 1)
         return 1; // (nothing on the line before)
-    if (sRecOver[bg])
+    if (sRecOver[bg] || sRecNonBg[bg])
         return 0;
+    if (!((sRecPhase[bg] >> ((-line) & 7)) & 1))
+        return 1; // (sa3-3ds: none starts a row of tiles on this line)
     for (int i = 0; i < sRecN[bg]; i++) {
         const GpuQuad *q = &l->quads[sRec[bg][i]];
-        if (q->tex > GTEX_BG3 || q->dy + q->h != line)
-            return 0;
-        int y2 = q->sy + q->h;
+        int y2 = q->sy + (line - q->dy); // (its row on this line: its height lags, RecMaterialize)
         if ((y2 & 7) == 0) {
             const BgCache *c = &gBgCache[q->tex - GTEX_BG0];
             if (y2 >= c->tilesH * 8 || GpuList_RowTodo(c, y2 >> 3, q->sx >> 3, (q->sx + q->w - 1) >> 3))
@@ -370,16 +408,9 @@ static int CanRepeat(int line, int bg)
 
 static void Repeat(int line, int bg)
 {
-    GpuList *l = &gGpuList;
     if (sRecLine[bg] != line - 1)
         return;
-    for (int i = 0; i < sRecN[bg]; i++) {
-        GpuQuad *q = &l->quads[sRec[bg][i]];
-        q->h++;
-        if (q->dx >= 0 && q->dx < 512 && sDxQuad[bg][q->dx] == sRec[bg][i])
-            sDxStamp[bg][q->dx] = l->frame << 10 | (uint32_t)line;
-    }
-    sRecLine[bg] = line;
+    sRecLine[bg] = line; // (the heights later: RecMaterialize)
 }
 
 // The line before again, a row further down: all its layers (or none)
