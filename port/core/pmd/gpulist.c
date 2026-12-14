@@ -301,6 +301,12 @@ int GpuList_ObjOverlap(const GpuQuad *a, const GpuQuad *b)
     return 0;
 }
 
+// Where GpuList_Obj adds the sprites' rectangles: the list's end, or (the
+// sprites described on the other core while the lines are: ppu_frame.c)
+// the list's first gGpuObjMax, the lines' after them
+int *gGpuObjCount = &gGpuList.quadCount;
+int gGpuObjMax = GPU_MAX_QUADS;
+
 // (the slot GpuList_Obj last gave pixels to make: GpuList_ObjForget)
 static int sObjLastMade = -1;
 
@@ -309,7 +315,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
 {
     GpuList *l = &gGpuList;
     *made = 0;
-    if (l->quadCount >= GPU_MAX_QUADS) {
+    if (*gGpuObjCount >= gGpuObjMax) {
         l->full = 1;
         return NULL;
     }
@@ -353,7 +359,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
     s->w = (uint16_t)w;
     s->h = (uint16_t)h;
     s->bank = bank;
-    GpuQuad *q = &l->quads[l->quadCount++];
+    GpuQuad *q = &l->quads[(*gGpuObjCount)++];
     q->tex = GTEX_OBJ;
     q->flags = (uint8_t)flags;
     q->key = key;

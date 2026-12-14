@@ -2142,18 +2142,19 @@ int Ppu_ListLine(int line)
 // The frame's sprites for the drawing list (at its first line, from the
 // registers then: dispcnt, its OBJ bits, which the other lines must keep).
 // Returns 0 (gGpuList.fallback set) for sprites the list can't express.
-int Ppu_ListObjects(int lines)
+int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
 {
+#define LR16(off) ((uint16_t)(regs[(off)] | (regs[(off) + 1] << 8))) // (the registers it was given: line 0's)
     GpuList *l = &gGpuList;
-    uint16_t dispcnt = R16(0x00);
+    uint16_t dispcnt = LR16(0x00);
     sListSemi = 0;
     sSemiN = 0;
     if (!(dispcnt & 0x1000))
         return 1;
     int oneD = (dispcnt >> 6) & 1;
-    int firstQuad = l->quadCount, anyBlend = 0;
-    uint16_t mosaic = R16(0x4C);
-    uint16_t bldcnt = R16(0x50);
+    int firstQuad = (*gGpuObjCount), anyBlend = 0;
+    uint16_t mosaic = LR16(0x4C);
+    uint16_t bldcnt = LR16(0x50);
     int objFlags = ((((bldcnt >> 6) & 3) == 1 && (bldcnt & 0x10)) ? GQ_BLEND : 0) | ((bldcnt & 0x1000) ? GQ_SECOND : 0);
     GpuList_ObjTiles(&gPortVram[0x10000]); // (which tiles changed: the sprites made again)
 
@@ -2201,7 +2202,7 @@ int Ppu_ListObjects(int lines)
         if (mode == 1 && (bldcnt & 0x1000) && ((bldcnt >> 6) & 3) == 1) {
             int objPrio = (o[5] >> 2) & 3;
             for (int b = 0; b < 4; b++)
-                if (((bldcnt >> b) & 1) && (dispcnt & (0x100 << b)) && (R16(0x08 + b * 2) & 3) < objPrio)
+                if (((bldcnt >> b) & 1) && (dispcnt & (0x100 << b)) && (LR16(0x08 + b * 2) & 3) < objPrio)
                     semiBgs |= 1u << b;
         }
         if (((a0 >> 12) & 1) && (mosaic & 0xFF00)) { l->fallback = GPU_WHY_OBJ_MOSAIC; return 0; }
@@ -2249,15 +2250,15 @@ int Ppu_ListObjects(int lines)
                                     color256 ? 0xFFFF : (uint16_t)palBank, &made);
         if (semiBgs && (made || dst != NULL)) {
             if (sSemiN == SEMI_MAX) { l->fallback = GPU_WHY_OBJ_SEMI; return 0; }
-            sSemiQuad[sSemiN] = (uint16_t)(l->quadCount - 1);
+            sSemiQuad[sSemiN] = (uint16_t)((*gGpuObjCount) - 1);
             sSemiBgs[sSemiN++] = (uint8_t)semiBgs;
         }
         l->objBanks |= color256 ? 0xFFFF : (uint16_t)(1u << palBank);
-        if (l->quadCount - 1 - firstQuad < 128 && (made || dst != NULL))
-            sObjBankOf[l->quadCount - 1 - firstQuad] = color256 ? 0xFFFF : (uint16_t)palBank;
+        if ((*gGpuObjCount) - 1 - firstQuad < 128 && (made || dst != NULL))
+            sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = color256 ? 0xFFFF : (uint16_t)palBank;
         if (made)
             continue; // (its slot has it)
-        if (dst == NULL) { l->fallback = l->quadCount >= GPU_MAX_QUADS ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
+        if (dst == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
         unsigned bankBase = color256 ? 0 : palBank * 16; // (colour numbers: the list colours them)
         // Its colour numbers, a tile's row at a time (a texel at a time, the
         // sprites made again each frame (their tiles changed: animation) cost
@@ -2293,7 +2294,7 @@ int Ppu_ListObjects(int lines)
     // blends with what is under the sprites; the list would draw both, and
     // blend it with the one behind. That one is drawn from a copy of its
     // pixels without those (its own slot, made again each frame it is so).
-    int objEnd = l->quadCount;
+    int objEnd = (*gGpuObjCount);
     if (anyBlend)
         for (int j = firstQuad; j < objEnd; j++) {
             GpuQuad *b = &l->quads[j];
@@ -2311,10 +2312,10 @@ int Ppu_ListObjects(int lines)
                     GpuQuad old = *b;
                     dst = GpuList_Obj(b->dx, b->dy, b->w, b->h, b->flags, b->key, 0x40000000u | (b->key & 1023),
                                       l->frame, sObjBankOf[j - firstQuad], &made);
-                    if (dst == NULL) { l->fallback = l->quadCount >= GPU_MAX_QUADS ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
-                    b->sx = l->quads[l->quadCount - 1].sx; // (the quad drawn where it was, from the copy)
-                    b->sy = l->quads[l->quadCount - 1].sy;
-                    l->quadCount--;
+                    if (dst == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
+                    b->sx = l->quads[(*gGpuObjCount) - 1].sx; // (the quad drawn where it was, from the copy)
+                    b->sy = l->quads[(*gGpuObjCount) - 1].sy;
+                    (*gGpuObjCount)--;
                     for (int ty = 0; ty < b->h; ty++)
                         memcpy(&dst[ty * GPU_OBJ_W], &gGpuObj[old.sy + ty][old.sx], (size_t)b->w * 2);
                 }
@@ -2332,6 +2333,25 @@ int Ppu_ListObjects(int lines)
                 }
             }
         }
+    return 1;
+#undef LR16
+}
+
+int Ppu_ListObjects(int lines) { return Ppu_ListObjectsRegs(lines, gPortRegs); }
+
+// Whether the sprites can be described apart from the lines (listframe.c):
+// not with a semi-transparent one (the lines check those: SemiCovered)
+int Ppu_ListObjectsAsyncOk(const uint8_t *regs)
+{
+    if (!((regs[1] << 8) & 0x1000))
+        return 0; // (none shown: nothing to do anyway)
+    for (int k = 0; k < sObjCount; k++) {
+        const uint8_t *o = &gPortOam[sObjList[k] * 8];
+        if (((o[1] >> 2) & 3) == 1)
+            return 0;
+    }
+    sListSemi = 0; // (as the sprites will find: before the lines read them)
+    sSemiN = 0;
     return 1;
 }
 

@@ -18,6 +18,8 @@
 #define Ppu_RenderLine PpuB_RenderLine
 #define Ppu_ListLine PpuB_ListLine
 #define Ppu_ListObjects PpuB_ListObjects
+#define Ppu_ListObjectsRegs PpuB_ListObjectsRegs
+#define Ppu_ListObjectsAsyncOk PpuB_ListObjectsAsyncOk
 #define Ppu_RenderObjBarLine PpuB_RenderObjBarLine
 #define gPortWideBg gPortWideBgB
 #define gPpuProf gPpuProfB

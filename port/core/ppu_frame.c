@@ -20,6 +20,9 @@ extern IntrFunc gIntrTable[16];
 // The drawing list (pmd/gpulist.h, pmd/listframe.c): see DrawSplit
 int Ppu_ListLine(int line);
 int Ppu_ListObjects(int lines);
+int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async); // (pmd/listframe.c)
+void Ppu_ListObjectsWork(void);
+int Ppu_ListObjectsJoin(void);
 void Ppu_ListBegin(int w, int h);
 void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH);
 extern int gPortListMode;
@@ -323,7 +326,7 @@ static int sSplitSeqFrames;     // frames to draw on one core (VRAM/OAM written 
 volatile int gPortDmaVideo;     // (shared/dma.c: DMAs into the palettes 1, VRAM or OAM 2)
 int gPortSplitHelper;           // (platform.c: the other core helps draw this frame)
 int gPortSplitTest;             // (the host runner: both copies used on one core, to test them)
-static volatile int sSplitReady; // 1: lines to draw, 2: none (DrawSplit / Ppu_SplitNone)
+static volatile int sSplitReady; // 1: lines to draw, 2: none (DrawSplit / Ppu_SplitNone), 3: the list's sprites (then 1 or 2)
 
 // The affine reference points as the renderer keeps them (pmd/ppu.c:
 // BeginFrame, AffineReloadIfWritten, AffineAdvance)
@@ -432,10 +435,20 @@ static void DrawJobs(int b, int s0, int s1)
 // with the second copy (or nothing, the frame not drawn that way)
 void Ppu_SplitHelp(void)
 {
-    while (!__atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE))
-        Backend_HelperWait();
-    if (sSplitReady == 1)
-        DrawChunks(1);
+    for (;;) {
+        int r;
+        while (!(r = __atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE)))
+            Backend_HelperWait();
+        if (r == 3) { // (the drawing list's sprites, while the lines are described: then what comes next)
+            Ppu_ListObjectsWork();
+            while (__atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE) == 3)
+                Backend_HelperWait();
+            continue;
+        }
+        if (r == 1)
+            DrawChunks(1);
+        return;
+    }
 }
 
 // A new frame: nothing for the other core yet (platform.c, before starting it)
@@ -444,7 +457,8 @@ void Ppu_SplitBegin(void) { __atomic_store_n(&sSplitReady, 0, __ATOMIC_RELEASE);
 // No lines for the other core this frame (not drawn, or drawn on one core)
 void Ppu_SplitNone(void)
 {
-    if (gPortSplitHelper && !sSplitReady) {
+    int r = __atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE);
+    if (gPortSplitHelper && (r == 0 || r == 3)) { // (3: the list's sprites done, ppu_frame.c)
         __atomic_store_n(&sSplitReady, 2, __ATOMIC_RELEASE);
         Backend_HelperSignal();
     }
@@ -534,8 +548,14 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             else {
                 if (gPortWideView)
                     SetWideMaps();
-                if (line == 0)
-                    sListOk = Ppu_ListObjects(outH);
+                if (line == 0) { // (the sprites: on the other core, if it can, while the lines are described here)
+                    int async;
+                    sListOk = Ppu_ListObjectsStart(outH, (const uint8_t *)REG_BASE, gPortSplitHelper, &async);
+                    if (async && gPortSplitHelper) {
+                        __atomic_store_n(&sSplitReady, 3, __ATOMIC_RELEASE);
+                        Backend_HelperSignal();
+                    }
+                }
                 if (sListOk)
                     sListOk = Ppu_ListLine(line);
             }
@@ -561,6 +581,13 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         LineEnd();
         if (ticks)
             tIntr += ticks() - te;
+    }
+    {
+        uint64_t tj = ticks ? ticks() : 0;
+        if (!Ppu_ListObjectsJoin() && sListOk) // (always: started, it's done before going on)
+            sListOk = 0;
+        if (ticks)
+            tList += ticks() - tj;
     }
     sProf[PROF_LINES_OTHER] += tIntr;
     sProf[PROF_SNAPSHOT] += tSnap;

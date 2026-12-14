@@ -419,6 +419,12 @@ int main(int argc, char **argv)
     // it in software and checked against the renderer's picture)
     if (getenv("SA3HOST_LIST"))
         sListMode = atoi(getenv("SA3HOST_LIST"));
+    // (1: the list's sprites described apart from its lines, as with the
+    // 3DS's two cores (here after the lines, on this one): their merging)
+    if (getenv("SA3HOST_OBJJOB")) {
+        extern int gPortListObjAsync;
+        gPortListObjAsync = atoi(getenv("SA3HOST_OBJJOB"));
+    }
     LoadScript(argv[1]);
     if (argc > 2)
         sOutDir = argv[2];

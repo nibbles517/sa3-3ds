@@ -117,6 +117,7 @@ void GpuList_BgLine(int line, int bg, uint16_t key, int flags, int y, int x0, in
 // Line `line` is the line before's again, a row further down each
 // background (frame.c: its registers and windows the same): the line
 // before's rectangles made a line taller. 0: not possible (described anew).
+extern int *gGpuObjCount, gGpuObjMax; // (GpuList_Obj's rectangles: ppu_frame.c)
 int GpuList_RepeatLine(int line);
 int GpuList_RepeatLayer(int line, int bg);
 // ... or its pixels (px: the line's, screen x 0 on), xa..xb-1 of them

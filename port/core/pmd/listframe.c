@@ -13,6 +13,77 @@ void Ppu_ListBegin(int w, int h)
     GpuList_Begin(w, h);
 }
 
+// The sprites described on the other core while this one describes the
+// lines (they don't depend on each other, but for semi-transparent sprites:
+// those are described first, here). Their rectangles go in the list's first
+// OBJ_RESERVE, the lines' after; both done, the lines' are moved down to
+// follow the sprites' (the order they had when described first).
+// sObjJob: 0 none, 1 waiting, 2 being described, 3 done.
+#define OBJ_RESERVE 256
+int Ppu_ListObjectsRegs(int lines, const uint8_t *regs); // (pmd/ppu.c)
+int Ppu_ListObjectsAsyncOk(const uint8_t *regs);
+static uint8_t sObjJobRegs[0x60];
+static int sObjJob, sObjJobLines, sObjJobOk, sObjJobCount, sObjJobStarted;
+int gPortListObjAsync = -1; // (-1: when the other core helps; the host runner's SA3HOST_OBJJOB: 1, always)
+
+// Line 0: the sprites, now (returns whether they could be listed) or on the
+// other core (*async set: Ppu_ListObjectsJoin after the lines)
+int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async)
+{
+    GpuList *l = &gGpuList;
+    *async = 0;
+    int use = gPortListObjAsync >= 0 ? gPortListObjAsync : helper;
+    if (!use || !Ppu_ListObjectsAsyncOk(regs))
+        return Ppu_ListObjectsRegs(lines, regs);
+    memcpy(sObjJobRegs, regs, sizeof(sObjJobRegs));
+    sObjJobLines = lines;
+    sObjJobCount = 0;
+    sObjJobOk = 0;
+    gGpuObjCount = &sObjJobCount;
+    gGpuObjMax = OBJ_RESERVE;
+    l->quadCount = OBJ_RESERVE; // (the lines' rectangles: after the sprites')
+    sObjJobStarted = 1;
+    __atomic_store_n(&sObjJob, 1, __ATOMIC_RELEASE);
+    *async = 1;
+    return 1;
+}
+
+static void ObjJobRun(void)
+{
+    sObjJobOk = Ppu_ListObjectsRegs(sObjJobLines, sObjJobRegs);
+    __atomic_store_n(&sObjJob, 3, __ATOMIC_RELEASE);
+}
+
+// The other core: the sprites, if this one hasn't taken them yet
+void Ppu_ListObjectsWork(void)
+{
+    int expect = 1;
+    if (__atomic_compare_exchange_n(&sObjJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        ObjJobRun();
+}
+
+// After the lines: the sprites done (here, if the other core hadn't begun
+// them), their rectangles first; returns whether they could be listed
+int Ppu_ListObjectsJoin(void)
+{
+    GpuList *l = &gGpuList;
+    if (!sObjJobStarted)
+        return 1;
+    sObjJobStarted = 0;
+    Ppu_ListObjectsWork();
+    while (__atomic_load_n(&sObjJob, __ATOMIC_ACQUIRE) != 3)
+        ; // (the other core's: a millisecond or two at most)
+    __atomic_store_n(&sObjJob, 0, __ATOMIC_RELAXED);
+    gGpuObjCount = &l->quadCount;
+    gGpuObjMax = GPU_MAX_QUADS;
+    int objN = sObjJobCount, bgN = l->quadCount - OBJ_RESERVE;
+    if (bgN < 0)
+        bgN = 0;
+    memmove(&l->quads[objN], &l->quads[OBJ_RESERVE], (size_t)bgN * sizeof(GpuQuad));
+    l->quadCount = objN + bgN;
+    return sObjJobOk;
+}
+
 // (ppu_frame.c: 100 the palettes, 101 tiles or sprites, changed down the screen)
 void Ppu_ListFail(int why)
 {
