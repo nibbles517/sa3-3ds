@@ -27,6 +27,12 @@ cp /path/to/your-rom.gba build/upstream/baserom_sa3.gba
 make prelink                                        # -> build/sa3-game.o
 ```
 
+The game half is compiled with `-O3` (`OPT_3DS` in sa3's Makefile, from the
+patch). To try another level, e.g. `make prelink` after
+`make -C build/upstream PLATFORM=3ds tidy`, with
+`make -C build/upstream PLATFORM=3ds OPT_3DS=-O2 ...`; the shared build's
+`port/romdata.list.xz` fits only the default (remake it if that changes).
+
 After `git pull`, just `make prelink` again: if `patches/sa3.patch` or the
 pinned sa3 commit changed, it sets up `build/upstream` again by itself (and builds the game half
 from clean, a few minutes). Your ROM stays where it is.
