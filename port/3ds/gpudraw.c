@@ -584,6 +584,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmDrawEnd();
         C3D_TexEnvColor(env, 0xFF000000 | (b << 16) | (g << 8) | r);
+        C3D_DirtyTexEnv(env); // (sent again: the border's draw sent its colour)
     }
     {
         float x0 = px, y0 = py, x1 = px + l->w * sx, y1 = py + l->h * sy;
@@ -716,12 +717,16 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         unsigned a[3];
         for (int k = 0; k < 3; k++)
             a[k] = (unsigned)l->fade.add[k] * level / 255;
+        // (C3D_GetTexEnv again: it marks the stages to be sent; the
+        // pointers from before the rectangles' draws don't, and the GPU
+        // would keep their texel stages: a brightening drawn as a darkening)
+        env = C3D_GetTexEnv(0);
         C3D_TexEnvInit(env);
         C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
         C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
         C3D_TexEnvColor(env, 0xFF000000 | (a[2] << 16) | (a[1] << 8) | a[0]);
-        C3D_TexEnvInit(env1);
-        C3D_TexEnvInit(env2);
+        C3D_TexEnvInit(C3D_GetTexEnv(1));
+        C3D_TexEnvInit(C3D_GetTexEnv(2));
         C3D_AlphaTest(false, GPU_ALWAYS, 0);
         C3D_StencilTest(true, GPU_EQUAL, 2, 0x02, 0x00);
         C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
