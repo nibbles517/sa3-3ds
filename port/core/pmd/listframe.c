@@ -84,6 +84,55 @@ int Ppu_ListObjectsJoin(void)
     return sObjJobOk;
 }
 
+// sa3-3ds: the sprites' rectangles cut where the lines' windows show no
+// sprites (Ppu_ListLine: the game's iris transitions, sprites hidden
+// above and below a band); the pieces in between added at the list's end
+// (their keys put them in their place). Returns whether they fitted.
+extern uint8_t gListObjHidden[];
+int Ppu_ListClipObjects(void)
+{
+    GpuList *l = &gGpuList;
+    int n = l->quadCount;
+    for (int i = 0; i < n; i++) {
+        GpuQuad *q = &l->quads[i];
+        if (q->tex != GTEX_OBJ)
+            continue;
+        int y0 = q->dy < 0 ? 0 : q->dy, y1 = q->dy + q->h > l->h ? l->h : q->dy + q->h, any = 0;
+        for (int y = y0; y < y1 && !any; y++)
+            any = gListObjHidden[y];
+        if (!any)
+            continue;
+        GpuQuad whole = *q;
+        int first = 1;
+        for (int a = y0; a < y1;) {
+            while (a < y1 && gListObjHidden[a])
+                a++;
+            int b = a;
+            while (b < y1 && !gListObjHidden[b])
+                b++;
+            if (a >= y1)
+                break;
+            GpuQuad *p;
+            if (first)
+                p = q;
+            else {
+                if (l->quadCount >= GPU_MAX_QUADS)
+                    return 0;
+                p = &l->quads[l->quadCount++];
+            }
+            *p = whole;
+            p->dy = (int16_t)a;
+            p->h = (int16_t)(b - a);
+            p->sy = (int16_t)((whole.flags & GQ_VFLIP) ? whole.sy + (whole.dy + whole.h) - b : whole.sy + (a - whole.dy));
+            first = 0;
+            a = b;
+        }
+        if (first) // (none of it shown: an empty rectangle)
+            q->h = 0;
+    }
+    return 1;
+}
+
 // (ppu_frame.c: 100 the palettes, 101 tiles or sprites, changed down the screen)
 void Ppu_ListFail(int why)
 {

@@ -550,7 +550,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     unsigned rgb[3];
     for (int k = 0; k < 3; k++) {
         unsigned c8 = ((l->base[0] >> (5 * k)) & 31) * 255 / 31;
-        unsigned f = c8 * l->fade.mul / 256 + l->fade.add[k];
+        unsigned f = l->bdNoFade ? c8 : c8 * l->fade.mul / 256 + l->fade.add[k]; // (sa3-3ds: not a first target of the fade)
         rgb[k] = (f > 255 ? 255 : f) * level / 255;
     }
     unsigned r = rgb[0], g = rgb[1], b = rgb[2];

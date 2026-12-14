@@ -88,6 +88,14 @@ typedef struct {
     int full;          // something didn't fit: the list can't be used
     int fallback;      // why the renderer couldn't describe the frame (GPU_WHY_*), 0: it could
     uint16_t border;   // the framed view's border colour (BGR555) | 0x8000; 0: black (gPortBorderFill)
+    // sa3-3ds: the GBA's brightening or darkening (BLDCNT effect 2, 3; the
+    // game's fades), the same on every line: as the fade above, for the
+    // rectangles of its first targets (the others: GQ_PREFADED) and the
+    // backdrop if it is one (bdNoFade: not)
+    int hwFadeOn;
+    uint8_t hwEffect, hwEvy; // (2 brighten, 3 darken; 1-16)
+    uint8_t bdNoFade;
+    PortPalFade hwFade;
 } GpuList;
 
 enum {
@@ -120,6 +128,7 @@ void GpuList_BgLine(int line, int bg, uint16_t key, int flags, int y, int x0, in
 extern int *gGpuObjCount, gGpuObjMax; // (GpuList_Obj's rectangles: ppu_frame.c)
 int GpuList_RepeatLine(int line);
 int GpuList_RepeatLayer(int line, int bg);
+void GpuList_BackdropLine(int line, uint16_t color, int xa, int xb); // (sa3-3ds)
 // ... or its pixels (px: the line's, screen x 0 on), xa..xb-1 of them
 void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t *px, int xa, int xb);
 // A sprite at (x, y), w x h, whose look is `look` (its tiles, size, colours,

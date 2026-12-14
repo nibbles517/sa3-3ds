@@ -23,6 +23,7 @@ int Ppu_ListObjects(int lines);
 int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async); // (pmd/listframe.c)
 void Ppu_ListObjectsWork(void);
 int Ppu_ListObjectsJoin(void);
+int Ppu_ListClipObjects(void);
 void Ppu_ListBegin(int w, int h);
 void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH);
 extern int gPortListMode;
@@ -591,6 +592,8 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     {
         uint64_t tj = ticks ? ticks() : 0;
         if (!Ppu_ListObjectsJoin() && sListOk) // (always: started, it's done before going on)
+            sListOk = 0;
+        if (sListOk && !Ppu_ListClipObjects()) // (sa3-3ds: where the windows hide the sprites)
             sListOk = 0;
         if (ticks)
             tList += ticks() - tj;

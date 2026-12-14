@@ -1916,6 +1916,33 @@ static int SemiCovered(int line, uint16_t dispcnt, const int *runX, const uint8_
     return 0;
 }
 
+// sa3-3ds: the lines a sprite may be on (as Ppu_ListObjects places them):
+// only those need the sprites shown all along (the windows)
+static uint8_t sObjOnLine[SCREEN_H_MAX + 1];
+uint8_t gListObjHidden[SCREEN_H_MAX + 1]; // (the lines whose windows show no sprites: listframe.c)
+static void ObjLinesMake(int lines)
+{
+    memset(sObjOnLine, 0, sizeof(sObjOnLine));
+    for (int k = 0; k < sObjCount; k++) {
+        int n = sObjList[k];
+        const uint8_t *o = &gPortOam[n * 8];
+        uint16_t a0 = (uint16_t)(o[0] | (o[1] << 8)), a1 = (uint16_t)(o[2] | (o[3] << 8));
+        int shape = (a0 >> 14) & 3, size = (a1 >> 14) & 3;
+        if (((a0 >> 10) & 3) == 2)
+            continue; // (the object window's: not drawn)
+        int h = sObjH[shape][size];
+        if ((a0 & 0x100) && (a0 & 0x200))
+            h *= 2;
+        int y = a0 & 0xFF, wholeY = gPortOamY[n];
+        if (sWide && (wholeY & 0xFF) == y)
+            y = wholeY;
+        else if (y + h > 256)
+            y -= 256;
+        for (int j = y < 0 ? 0 : y; j < y + h && j < lines && j <= SCREEN_H_MAX; j++)
+            sObjOnLine[j] = 1;
+    }
+}
+
 int Ppu_ListLine(int line)
 {
     static uint8_t wm[W] __attribute__((aligned(4)));
@@ -1932,7 +1959,30 @@ int Ppu_ListLine(int line)
     unsigned first = effect == 1 ? bldcnt & 0x3F : 0, second = (bldcnt >> 8) & 0x3F;
     if (effect >= 2 && (R16(0x54) & 0x1F) == 0) // (sa3-3ds: brightening/darkening by 0 changes nothing)
         effect = 0;
-    if (effect >= 2 || (first & second) || (first & 0x20)) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    if ((first & second) || (first & 0x20)) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    // sa3-3ds: brightening or darkening (the game's fades): the GPU's fade,
+    // for its first targets (the others: GQ_PREFADED), the same on every
+    // line, shown everywhere (the windows' effect bit), no semi-transparent
+    // sprites
+    int fade = effect >= 2, evy = R16(0x54) & 0x1F;
+    if (evy > 16)
+        evy = 16;
+    static int sFade0, sEvy0;
+    if (fade && sListSemi) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    if (line == 0) {
+        sFade0 = fade;
+        sEvy0 = evy;
+        if (fade) {
+            l->hwFadeOn = 1;
+            l->hwEffect = (uint8_t)effect;
+            l->hwEvy = (uint8_t)evy;
+            l->bdNoFade = !(bldcnt & 0x20);
+            l->hwFade.mul = (uint16_t)((16 - evy) * 16);
+            uint8_t add = effect == 2 ? (uint8_t)((255 * evy + 8) / 16) : 0;
+            l->hwFade.add[0] = l->hwFade.add[1] = l->hwFade.add[2] = add;
+        }
+    }
+    else if (fade != sFade0 || (fade && evy != sEvy0)) { l->fallback = GPU_WHY_EFFECT; return 0; }
     static uint16_t sObjBits;
     if (line == 0) {
         int eva = bldalpha & 0x1F, evb = (bldalpha >> 8) & 0x1F;
@@ -2037,12 +2087,33 @@ int Ppu_ListLine(int line)
     for (int r = 0; r < runN; r++)
         shown |= runV[r];
     if (sSemiN && SemiCovered(line, dispcnt, runX, runV, runN)) { l->fallback = GPU_WHY_OBJ_SEMI; return 0; }
+    // (sa3-3ds: where the windows leave the fade out (the game's iris and
+    // band transitions): the layers there not faded (their flags below),
+    // the backdrop drawn there in its colour; sprites must be faded all
+    // along, or not shown)
+    if (line == 0)
+        ObjLinesMake(sVLimit);
+    int objHere = (dispcnt & 0x1000) && sObjOnLine[line];
+    for (int r = 0; fade && r < runN; r++)
+        if (!(runV[r] & 0x20)) {
+            if (objHere && (runV[r] & 0x10) && (bldcnt & 0x10)) { l->fallback = GPU_WHY_EFFECT; return 0; }
+            if (!l->bdNoFade)
+                GpuList_BackdropLine(line, l->backdrop, runX[r], runX[r + 1]);
+        }
     // Sprites are whole rectangles: they must be shown (and their effect
-    // allowed, if they are a first target) all along the line
-    if (dispcnt & 0x1000) {
-        unsigned need = 0x10 | ((first & 0x10) ? 0x20 : 0);
+    // allowed, if they are a first target) all along the line (sa3-3ds:
+    // a line that has some)
+    if (line == 0)
+        memset(gListObjHidden, 0, sizeof(gListObjHidden));
+    if (objHere) {
+        unsigned need = 0x10 | ((first & 0x10) ? 0x20 : 0), none = 1;
         for (int r = 0; r < runN; r++)
-            if ((runV[r] & need) != need) { l->fallback = GPU_WHY_OBJ_WINDOW; return 0; }
+            none &= !(runV[r] & 0x10);
+        if (none) // (sa3-3ds: none shown on the line: their rectangles cut there, Ppu_ListClipObjects)
+            gListObjHidden[line] = 1;
+        else
+            for (int r = 0; r < runN; r++)
+                if ((runV[r] & need) != need) { l->fallback = GPU_WHY_OBJ_WINDOW; return 0; }
     }
 
     for (int b = 0; b < 4; b++) {
@@ -2113,8 +2184,11 @@ int Ppu_ListLine(int line)
             uint8_t v = runV[r];
             if (!(v & (1u << b)))
                 continue;
-            int flags = (((first >> b) & 1) && (v & 0x20) ? GQ_BLEND : 0) | ((second >> b) & 1 ? GQ_SECOND : 0);
-            int cacheFlags = flags | ((sDesc.have && !sDesc.c->indexOk) ? GQ_PREFADED : 0);
+            int flags = (((first >> b) & 1) && (v & 0x20) ? GQ_BLEND : 0) | ((second >> b) & 1 ? GQ_SECOND : 0)
+                        | ((fade && (!((bldcnt >> b) & 1) || !(v & 0x20))) ? GQ_PREFADED : 0); // (sa3-3ds: not faded)
+            // (sa3-3ds: no palette fades, so a cache's colours, numbers or
+            // not, are the palettes' as they are: faded as the layer is)
+            int cacheFlags = flags;
             for (int k = 0; k < pn; k++) {
                 int a = pa[k] > runX[r] ? pa[k] : runX[r];
                 int e = pb[k] < runX[r + 1] ? pb[k] : runX[r + 1];
@@ -2131,7 +2205,7 @@ int Ppu_ListLine(int line)
                     }
                 }
                 else
-                    GpuList_StripLine(line, b, key, flags | GQ_PREFADED, sBg[b], a, e);
+                    GpuList_StripLine(line, b, key, flags, sBg[b], a, e); // (sa3-3ds: its pixels the palettes' colours: faded as the layer)
             }
         }
     }
@@ -2156,6 +2230,9 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
     uint16_t mosaic = LR16(0x4C);
     uint16_t bldcnt = LR16(0x50);
     int objFlags = ((((bldcnt >> 6) & 3) == 1 && (bldcnt & 0x10)) ? GQ_BLEND : 0) | ((bldcnt & 0x1000) ? GQ_SECOND : 0);
+    int objFade = ((bldcnt >> 6) & 3) >= 2 && (LR16(0x54) & 0x1F); // (sa3-3ds: brightening or darkening: Ppu_ListLine)
+    if (objFade && !(bldcnt & 0x10))
+        objFlags |= GQ_PREFADED; // (not a first target: not faded)
     GpuList_ObjTiles(&gPortVram[0x10000]); // (which tiles changed: the sprites made again)
 
     for (int k = 0; k < sObjCount; k++) {
@@ -2198,6 +2275,7 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         // GPU's stencil is cleared where a first target blended), so where
         // such a background's pixels cover its pixels the frame can't be
         // listed: the lines check (SemiCovered).
+        if (mode == 1 && objFade) { l->fallback = GPU_WHY_EFFECT; return 0; } // (semi-transparent under a fade)
         unsigned semiBgs = 0;
         if (mode == 1 && (bldcnt & 0x1000) && ((bldcnt >> 6) & 3) == 1) {
             int objPrio = (o[5] >> 2) & 3;

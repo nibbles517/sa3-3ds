@@ -20,6 +20,7 @@
 #define Ppu_ListObjects PpuB_ListObjects
 #define Ppu_ListObjectsRegs PpuB_ListObjectsRegs
 #define Ppu_ListObjectsAsyncOk PpuB_ListObjectsAsyncOk
+#define gListObjHidden gListObjHiddenB
 #define Ppu_RenderObjBarLine PpuB_RenderObjBarLine
 #define gPortWideBg gPortWideBgB
 #define gPpuProf gPpuProfB

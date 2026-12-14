@@ -23,12 +23,12 @@ const char *const gGpuWhy[GPU_WHY_COUNT] = {
 };
 
 // Each layer's strip row for its line (the line: sStripLine)
-static int sStripRow[4], sStripLine[4];
+static int sStripRow[5], sStripLine[5]; // (sa3-3ds: 4, the backdrop's: GpuList_BackdropLine)
 // Each layer's rectangles its last line described added to or made taller
 // (its line: sRecLine), for GpuList_RepeatLine and GpuList_RepeatLayer
 #define REC_MAX 512
-static uint16_t sRec[4][REC_MAX];
-static int sRecN[4], sRecLine[4], sRecOver[4];
+static uint16_t sRec[5][REC_MAX];
+static int sRecN[5], sRecLine[5], sRecOver[5];
 static inline void Record(int line, int bg, int quad)
 {
     if (line != sRecLine[bg]) {
@@ -43,8 +43,8 @@ static inline void Record(int line, int bg, int quad)
 }
 // Each layer's rectangles by where they start on the screen (x): the one
 // whose last line it is (stamp: the frame << 10 | that line)
-static uint16_t sDxQuad[4][512];
-static uint32_t sDxStamp[4][512];
+static uint16_t sDxQuad[5][512];
+static uint32_t sDxStamp[5][512];
 
 void GpuList_Begin(int w, int h)
 {
@@ -64,7 +64,9 @@ void GpuList_Begin(int w, int h)
     l->fadeOn = 0;
     l->palette = GPU_PAL_STEADY;
     l->objBanks = 0;
-    for (int b = 0; b < 4; b++) {
+    l->hwFadeOn = 0;
+    l->bdNoFade = 0;
+    for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
         sRecLine[b] = -2;
     }
@@ -169,10 +171,10 @@ static void Repeat(int line, int bg)
 // The line before again, a row further down: all its layers (or none)
 int GpuList_RepeatLine(int line)
 {
-    for (int b = 0; b < 4; b++)
+    for (int b = 0; b < 5; b++)
         if (!CanRepeat(line, b))
             return 0;
-    for (int b = 0; b < 4; b++)
+    for (int b = 0; b < 5; b++)
         Repeat(line, b);
     return 1;
 }
@@ -197,6 +199,21 @@ void GpuList_BgLine(int line, int bg, uint16_t key, int flags, int y, int x0, in
         sx += n;
         x = 0;
     }
+}
+
+// sa3-3ds: the backdrop in its colour as it is, xa..xb of the line, behind
+// everything: where the windows leave the brightening or darkening out (the
+// list's backdrop is faded)
+void GpuList_BackdropLine(int line, uint16_t color, int xa, int xb)
+{
+    static uint16_t row[GPU_STRIP_W];
+    static uint16_t rowColor = 0xFFFF;
+    if (rowColor != color) {
+        for (int x = 0; x < GPU_STRIP_W; x++)
+            row[x] = color;
+        rowColor = color;
+    }
+    GpuList_StripLine(line, 4, 1023, GQ_PREFADED, row, xa, xb);
 }
 
 void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t *px, int xa, int xb)
@@ -480,6 +497,10 @@ void GpuList_Palette(void)
     }
     l->fade = sNoFade;
     l->fadeOn = 0;
+    if (l->hwFadeOn) { // (sa3-3ds: the GBA's brightening or darkening: Ppu_ListLine)
+        l->fade = l->hwFade;
+        l->fadeOn = 1;
+    }
     l->palette = GPU_PAL_STEADY;
     uint32_t used = BgBanksUsed(l) | ((uint32_t)l->objBanks << 16);
     l->usedBanks = used;
@@ -571,6 +592,18 @@ static inline uint16_t Texel(int tex, int x, int y)
     return (n & 0x8000) ? 0x8000 : (pal[256 + n] & 0x7FFF);
 }
 
+// sa3-3ds: the GBA's brightening or darkening of a colour (as ppu.c)
+static uint16_t HwFade(const GpuList *l, uint16_t c)
+{
+    int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31, e = l->hwEvy;
+    if (l->hwEffect == 2) {
+        r += ((31 - r) * e) >> 4; g += ((31 - g) * e) >> 4; b += ((31 - b) * e) >> 4;
+    } else {
+        r -= (r * e) >> 4; g -= (g * e) >> 4; b -= (b * e) >> 4;
+    }
+    return (uint16_t)(r | (g << 5) | (b << 10));
+}
+
 void GpuList_Draw(const GpuList *l, uint16_t *dst, int stride)
 {
     GpuList_DrawQuads(l, l->quads, l->quadCount, dst, stride);
@@ -592,9 +625,10 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
         order[start[1023 - (quads[i].key & 1023)]++] = (uint16_t)i;
 
     static uint8_t second[SCREEN_W_MAX * SCREEN_H_MAX]; // (the GPU's stencil)
+    uint16_t bd = l->hwFadeOn && !l->bdNoFade ? HwFade(l, l->backdrop) : l->backdrop;
     for (int y = 0; y < l->h; y++)
         for (int x = 0; x < l->w; x++)
-            dst[y * stride + x] = l->backdrop;
+            dst[y * stride + x] = bd;
     memset(second, l->bdSecond, (size_t)l->w * l->h);
 
     for (int n = 0; n < count; n++) {
@@ -614,6 +648,8 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                 uint16_t t = Texel(q->tex, q->sx + ((q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
                 if (t & 0x8000)
                     continue;
+                if (l->hwFadeOn && !(q->flags & GQ_PREFADED))
+                    t = HwFade(l, t);
                 d[x] = (q->flags & GQ_BLEND) && sec[x] ? Blend(t, d[x], l->eva, l->evb) : t;
                 sec[x] = mark;
             }
