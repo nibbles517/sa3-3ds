@@ -164,9 +164,17 @@ static void RunSound(void *arg)
 
 // The worker's frame: the sound, then its part of the drawing (ppu_frame.c:
 // the lines are drawn on both cores)
+// (sa3-3ds: its time, for the log: gPortWorkTicks, 0 the sound; 1 the
+// list's sprites, 2 lines drawn, 3 waiting for the main core: Ppu_SplitHelp)
+uint64_t gPortWorkTicks[4];
+extern uint64_t (*gPpuTicks)(void);
 static void WorkerFrame(void *arg)
 {
+    uint64_t (*ticks)(void) = gPpuTicks;
+    uint64_t t0 = ticks ? ticks() : 0;
     RunSound(arg);
+    if (ticks)
+        gPortWorkTicks[0] += ticks() - t0;
     Ppu_SplitHelp();
 }
 

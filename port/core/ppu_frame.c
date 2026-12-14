@@ -437,22 +437,32 @@ static void DrawJobs(int b, int s0, int s1)
 // The other core's part (platform.c: after the frame's sound): waits until
 // the main core has run the frame's interrupts, then draws chunks of lines
 // with the second copy (or nothing, the frame not drawn that way)
+extern uint64_t gPortWorkTicks[4]; // (platform.c: the worker's time, for the log)
 void Ppu_SplitHelp(void)
 {
+    uint64_t (*ticks)(void) = gPpuTicks;
+    uint64_t t = ticks ? ticks() : 0, t1;
+#define WORK_SPENT(k) do { if (ticks) { t1 = ticks(); gPortWorkTicks[k] += t1 - t; t = t1; } } while (0)
     for (;;) {
         int r;
         while (!(r = __atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE)))
             Backend_HelperWait();
+        WORK_SPENT(3);
         if (r == 3) { // (the drawing list's sprites, while the lines are described: then what comes next)
             Ppu_ListObjectsWork();
+            WORK_SPENT(1);
             while (__atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE) == 3)
                 Backend_HelperWait();
+            WORK_SPENT(3);
             continue;
         }
-        if (r == 1)
+        if (r == 1) {
             DrawChunks(1);
+            WORK_SPENT(2);
+        }
         return;
     }
+#undef WORK_SPENT
 }
 
 // A new frame: nothing for the other core yet (platform.c, before starting it)
