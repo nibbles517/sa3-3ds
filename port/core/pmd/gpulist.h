@@ -52,6 +52,7 @@ enum {
 };
 #define GPU_STRIP_W 512
 #define GPU_STRIP_ROWS 512
+#define GPU_MAX_NOFADE 512
 #define GPU_OBJ_W 512
 #define GPU_OBJ_H 512
 #define GPU_MAX_QUADS 4096
@@ -96,6 +97,12 @@ typedef struct {
     uint8_t hwEffect, hwEvy; // (2 brighten, 3 darken; 1-16)
     uint8_t bdNoFade;
     PortPalFade hwFade;
+    // sa3-3ds: where the windows leave the fade out: the backdrop there not
+    // faded (all 0: the GPU's stencil bit 1 cleared there before the
+    // rectangles are drawn), or, on lines with sprites that are its first
+    // targets, nothing there (all 1: cleared after them)
+    int noFadeN;
+    struct { int16_t x0, y0, x1, y1, all; } noFade[GPU_MAX_NOFADE];
 } GpuList;
 
 enum {
@@ -130,6 +137,8 @@ extern int *gGpuObjCount, gGpuObjMax; // (GpuList_Obj's rectangles: ppu_frame.c)
 int GpuList_RepeatLine(int line);
 int GpuList_RepeatLayer(int line, int bg);
 void GpuList_BackdropLine(int line, uint16_t color, int xa, int xb); // (sa3-3ds)
+int GpuList_NoFadeLine(int line, int x0, int x1, int all); // (sa3-3ds: 0: too many)
+void GpuList_NoFadeRepeat(int line);
 // ... or its pixels (px: the line's, screen x 0 on), xa..xb-1 of them
 void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t *px, int xa, int xb);
 // A sprite at (x, y), w x h, whose look is `look` (its tiles, size, colours,

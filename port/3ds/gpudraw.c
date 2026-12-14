@@ -523,6 +523,40 @@ static void GlSetBlend(bool blend, int stencilRef, GPU_TESTFUNC test, GPU_STENCI
     C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, pass);
 }
 
+// sa3-3ds: where the windows leave the fade out (the list's noFade, of the
+// kind `all`): the stencil's bit 1 cleared, the colours kept (blended:
+// none of the drawing's own)
+static void GlNoFade(const GpuList *l, int all, float px, float py, float sx, float sy)
+{
+    int any = 0;
+    for (int i = 0; i < l->noFadeN; i++) {
+        if (l->noFade[i].all != all)
+            continue;
+        if (!any) {
+            C3D_TexEnv *ne = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(ne);
+            C3D_TexEnvSrc(ne, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+            C3D_TexEnvFunc(ne, C3D_Both, GPU_REPLACE);
+            C3D_TexEnvInit(C3D_GetTexEnv(1));
+            C3D_TexEnvInit(C3D_GetTexEnv(2));
+            C3D_AlphaTest(false, GPU_ALWAYS, 0);
+            C3D_StencilTest(true, GPU_ALWAYS, 0, 0x00, 0x02);
+            C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
+            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ZERO, GPU_ONE, GPU_ZERO, GPU_ONE);
+            sGlState = -1;
+            any = 1;
+        }
+        float x0 = px + l->noFade[i].x0 * sx, y0 = py + l->noFade[i].y0 * sy;
+        float x1 = px + l->noFade[i].x1 * sx, y1 = py + l->noFade[i].y1 * sy;
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmDrawEnd();
+    }
+}
+
 // The list on its screen: picture (x, y, w, h) on the screen is the frame
 // The list on `target`: the frame at (fx, fy), fw x fh
 static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,
@@ -595,6 +629,9 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmDrawEnd();
     }
+
+    if (hw)
+        GlNoFade(l, 0, px, py, sx, sy);
 
     // The rectangles: texel * mul + add (the list's fade: stages 0 and 1; not
     // for those already coloured, GQ_PREFADED), times the screen change
@@ -712,6 +749,8 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     // sa3-3ds: the GBA's fade, where the stencil's bit 1 says: each channel
     // times mul / 256 (the blending's constant colour), plus add (the
     // screen change fade's grey on it, as the rectangles have)
+    if (hw)
+        GlNoFade(l, 1, px, py, sx, sy);
     if (hw) {
         unsigned m = l->fade.mul >= 256 ? 255 : l->fade.mul;
         unsigned a[3];

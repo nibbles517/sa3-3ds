@@ -2058,7 +2058,10 @@ int Ppu_ListLine(int line)
     int sameButScroll = sameBase && memcmp(sPrevRegs + 8, gPortRegs + 8, 8) == 0
                         && memcmp(sPrevRegs + 0x20, gPortRegs + 0x20, sizeof(sPrevRegs) - 0x20) == 0;
     if (sameButScroll && memcmp(sPrevRegs + 0x10, gPortRegs + 0x10, 0x10) == 0
+        && sObjOnLine[line] == sObjOnLine[line - 1] // (sa3-3ds: the sprites' checks with the windows made again)
         && clearOkB[0] && clearOkB[1] && clearOkB[2] && clearOkB[3] && GpuList_RepeatLine(line)) {
+        GpuList_NoFadeRepeat(line); // (sa3-3ds: the line before's unfaded parts)
+        gListObjHidden[line] = gListObjHidden[line - 1]; // (sa3-3ds: its windows the same: its sprites hidden as there)
         sPrevLine = line;
         for (int i = 0; i < 4; i++)
             if (sClear[i] == 1)
@@ -2100,9 +2103,14 @@ int Ppu_ListLine(int line)
     int objHere = (dispcnt & 0x1000) && sObjOnLine[line];
     for (int r = 0; fade && r < runN; r++)
         if (!(runV[r] & 0x20)) {
-            if (objHere && (runV[r] & 0x10) && (bldcnt & 0x10)) { l->fallback = GPU_WHY_FADE_OBJ; return 0; }
-            if (!l->bdNoFade)
+            // (that part unfaded: a rectangle where the fade's stencil bit is
+            // cleared (the backdrop, sprites there), no texture; too many:
+            // the backdrop as a strip, sprites there can't be)
+            int objNeed = objHere && (runV[r] & 0x10) && (bldcnt & 0x10);
+            if ((objNeed || !l->bdNoFade) && !GpuList_NoFadeLine(line, runX[r], runX[r + 1], objNeed)) {
+                if (objNeed) { l->fallback = GPU_WHY_FADE_OBJ; return 0; }
                 GpuList_BackdropLine(line, l->backdrop, runX[r], runX[r + 1]);
+            }
         }
     // Sprites are whole rectangles: they must be shown (and their effect
     // allowed, if they are a first target) all along the line (sa3-3ds:
@@ -2272,7 +2280,8 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         // sa3-3ds: an affine sprite's pixels as the renderer samples them,
         // made into a slot its bounding box's size (64 at most: the texture's
         // largest slots), its look the matrix's too
-        if (affine && (boundW > 64 || boundH > 64)) { l->fallback = GPU_WHY_OBJ_AFFINE; return 0; }
+        // (larger: in pieces of 64 x 64 at most, each its own slot: the
+        // title cards' and the act clear's zoomed letters, sa3-3ds)
         // Semi-transparent: always a first target, alpha blending (whatever
         // the effect, and the windows' effect bit). Also a second target:
         // a first target background in front of it would blend with it (the
@@ -2327,6 +2336,52 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                 for (int k2 = 0; k2 < 4; k2++) { hsh ^= (parts[i] >> (k2 * 8)) & 0xFF; hsh *= 16777619u; }
             look = 0x20000000u | (hsh & 0x1FFFFFFFu);
             flags &= ~(GQ_HFLIP | GQ_VFLIP); // (the matrix flips: the bits mean its number)
+            if (boundW > 64 || boundH > 64) {
+                if (semiBgs) { l->fallback = GPU_WHY_OBJ_AFFINE; return 0; } // (the semi checks: one quad a sprite)
+                int pixReady = 0;
+                unsigned bankBase = color256 ? 0 : palBank * 16;
+                uint16_t bank = color256 ? 0xFFFF : (uint16_t)palBank;
+                l->objBanks |= color256 ? 0xFFFF : (uint16_t)(1u << palBank);
+                for (int py0 = 0; py0 < boundH; py0 += 64)
+                    for (int px0 = 0; px0 < boundW; px0 += 64) {
+                        int pw = boundW - px0 < 64 ? boundW - px0 : 64, ph = boundH - py0 < 64 ? boundH - py0 : 64;
+                        if (x + px0 >= sW || x + px0 + pw <= 0 || y + py0 >= lines || y + py0 + ph <= 0)
+                            continue; // (this piece not on the screen)
+                        uint32_t ph2 = hsh;
+                        unsigned piece = (unsigned)((py0 >> 6) * 4 + (px0 >> 6)) + 1;
+                        for (int k2 = 0; k2 < 4; k2++) { ph2 ^= (piece >> (k2 * 8)) & 0xFF; ph2 *= 16777619u; }
+                        int made;
+                        uint16_t *pd2 = GpuList_Obj(x + px0, y + py0, pw, ph, flags, GpuKeyObj(prio, n),
+                                                    0x20000000u | (ph2 & 0x1FFFFFFFu), changed, bank, &made);
+                        if ((made || pd2 != NULL) && (*gGpuObjCount) - 1 - firstQuad < 128)
+                            sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = bank;
+                        if (made)
+                            continue;
+                        if (pd2 == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
+                        static uint8_t bpix[64][64];
+                        if (!pixReady) {
+                            for (int ty = 0; ty < h; ty++) {
+                                unsigned rowTile = tileNum + (ty >> 3) * rowStride;
+                                for (int tx = 0; tx < w; tx += 8)
+                                    ObjTileRow(rowTile + (tx >> 3) * tileStep, ty, color256, &bpix[ty][tx]);
+                            }
+                            pixReady = 1;
+                        }
+                        for (int row = 0; row < ph; row++, pd2 += GPU_OBJ_W) {
+                            int cy = py0 + row - boundH / 2;
+                            int cx = px0 - boundW / 2;
+                            int fx = pa * cx + pb * cy, fy = pc * cx + pd * cy;
+                            for (int bx = 0; bx < pw; bx++, fx += pa, fy += pc) {
+                                int tx = (fx >> 8) + w / 2, ty = (fy >> 8) + h / 2;
+                                unsigned idx = 0;
+                                if ((unsigned)tx < (unsigned)w && (unsigned)ty < (unsigned)h)
+                                    idx = bpix[ty][tx];
+                                pd2[bx] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
+                            }
+                        }
+                    }
+                continue;
+            }
         }
         uint16_t *dst = GpuList_Obj(x, y, boundW, boundH, flags, GpuKeyObj(prio, n), look, changed,
                                     color256 ? 0xFFFF : (uint16_t)palBank, &made);

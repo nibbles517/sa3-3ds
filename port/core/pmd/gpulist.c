@@ -66,9 +66,70 @@ void GpuList_Begin(int w, int h)
     l->objBanks = 0;
     l->hwFadeOn = 0;
     l->bdNoFade = 0;
+    l->noFadeN = 0;
     for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
         sRecLine[b] = -2;
+    }
+}
+
+// sa3-3ds: a part of a line left unfaded (gpulist.h: noFade), the line
+// before's rectangle made taller where it is the same part (the
+// rectangles reaching the line before: sNfPrev; this line's: sNfCur)
+static uint16_t sNfPrev[64], sNfCur[64];
+static int sNfPrevN, sNfCurN, sNfLine = -2;
+
+static void NoFadeLineStart(int line)
+{
+    if (sNfLine == line)
+        return;
+    if (sNfLine == line - 1 && gGpuList.noFadeN) {
+        memcpy(sNfPrev, sNfCur, sizeof(sNfCur[0]) * (size_t)sNfCurN);
+        sNfPrevN = sNfCurN;
+    }
+    else
+        sNfPrevN = 0;
+    sNfCurN = 0;
+    sNfLine = line;
+}
+
+int GpuList_NoFadeLine(int line, int x0, int x1, int all)
+{
+    GpuList *l = &gGpuList;
+    if (!l->noFadeN)
+        sNfLine = -2; // (a new frame)
+    NoFadeLineStart(line);
+    if (sNfCurN == (int)(sizeof(sNfCur) / sizeof(sNfCur[0])))
+        return 0;
+    for (int k = 0; k < sNfPrevN; k++) {
+        int i = sNfPrev[k];
+        if (l->noFade[i].y1 == line && l->noFade[i].x0 == x0 && l->noFade[i].x1 == x1 && l->noFade[i].all == all) {
+            l->noFade[i].y1 = (int16_t)(line + 1);
+            sNfCur[sNfCurN++] = (uint16_t)i;
+            return 1;
+        }
+    }
+    if (l->noFadeN == GPU_MAX_NOFADE)
+        return 0;
+    l->noFade[l->noFadeN].x0 = (int16_t)x0;
+    l->noFade[l->noFadeN].x1 = (int16_t)x1;
+    l->noFade[l->noFadeN].y0 = (int16_t)line;
+    l->noFade[l->noFadeN].y1 = (int16_t)(line + 1);
+    l->noFade[l->noFadeN].all = (int16_t)all;
+    sNfCur[sNfCurN++] = (uint16_t)l->noFadeN++;
+    return 1;
+}
+
+// ... and all of the line before's, the line repeating it
+void GpuList_NoFadeRepeat(int line)
+{
+    GpuList *l = &gGpuList;
+    if (!l->noFadeN || sNfLine != line - 1)
+        return;
+    NoFadeLineStart(line);
+    for (int k = 0; k < sNfPrevN; k++) {
+        l->noFade[sNfPrev[k]].y1 = (int16_t)(line + 1);
+        sNfCur[sNfCurN++] = sNfPrev[k];
     }
 }
 
@@ -574,6 +635,18 @@ static uint16_t Blend(uint16_t a, uint16_t b, int eva, int evb)
     return (uint16_t)(r | (g << 5) | (bl << 10));
 }
 
+// sa3-3ds: the windows' parts without the fade (all: those of either kind)
+static void GpuList_NoFadeMark(const GpuList *l, uint8_t *fadeMark, int all)
+{
+    for (int i = 0; l->hwFadeOn && i < l->noFadeN; i++) {
+        if (l->noFade[i].all != all)
+            continue;
+        for (int y = l->noFade[i].y0 < 0 ? 0 : l->noFade[i].y0; y < l->noFade[i].y1 && y < l->h; y++)
+            for (int x = l->noFade[i].x0 < 0 ? 0 : l->noFade[i].x0; x < l->noFade[i].x1 && x < l->w; x++)
+                fadeMark[y * l->w + x] = 0;
+    }
+}
+
 // A texel as drawn: the palettes' colours as they are (the renderer's)
 static inline uint16_t Texel(int tex, int x, int y)
 {
@@ -632,6 +705,7 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
         for (int x = 0; x < l->w; x++)
             dst[y * stride + x] = l->backdrop;
     memset(second, l->bdSecond, (size_t)l->w * l->h);
+    GpuList_NoFadeMark(l, fadeMark, 0);
 
     for (int n = 0; n < count; n++) {
         const GpuQuad *q = &quads[order[n]];
@@ -661,6 +735,7 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
             }
         }
     }
+    GpuList_NoFadeMark(l, fadeMark, 1);
     for (int y = 0; l->hwFadeOn && y < l->h; y++)
         for (int x = 0; x < l->w; x++)
             if (fadeMark[y * l->w + x])
