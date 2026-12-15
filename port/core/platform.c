@@ -166,11 +166,18 @@ static void RunSound(void *arg)
 // the lines are drawn on both cores)
 // (sa3-3ds: its time, for the log: gPortWorkTicks, 0 the sound; 1 the
 // list's sprites, 2 lines drawn, 3 waiting for the main core: Ppu_SplitHelp)
-uint64_t gPortWorkTicks[4];
+uint64_t gPortWorkTicks[5]; // (sa3-3ds: 4, the background cache prepared: Ppu_FrameEarly)
 extern uint64_t (*gPpuTicks)(void);
+int Ppu_PrepareJobTake(void); // (ppu_frame.c)
+void Ppu_FrameEarly(void);
 static void WorkerFrame(void *arg)
 {
     uint64_t (*ticks)(void) = gPpuTicks;
+    uint64_t tp = ticks ? ticks() : 0;
+    // (sa3-3ds: first the frame's background cache, if given: the main
+    // core describes the lines once it's done, after the frame's interrupts)
+    if (Ppu_PrepareJobTake() && ticks)
+        gPortWorkTicks[4] += ticks() - tp;
     uint64_t t0 = ticks ? ticks() : 0;
     RunSound(arg);
     if (ticks)
@@ -190,15 +197,23 @@ void VBlankIntrWait(void)
     int sound = sSoundRequests;
     sSoundRequests = 0;
     Ppu_SplitBegin();
+    // (sa3-3ds: whether the frame is drawn decided before the worker starts
+    // (it waits for the last frame's GPU job, which the worker does before
+    // anything new): a drawing-list frame's background cache is then given
+    // to the worker to prepare first, Ppu_FrameEarly)
+    sStep = STEP_DRAW;
+    bool draw = Backend_ShouldDraw();
+    if (draw) {
+        Backend_DrawStart();
+        gPortListMode = Backend_GpuListMode();
+        Ppu_FrameEarly();
+    }
     bool soundAsync = Backend_StartWorker(WorkerFrame, (void *)(intptr_t)sound);
     gPortSplitHelper = soundAsync; // (the worker draws lines too)
     if (sound > 0 && !soundAsync)
         RunSound((void *)(intptr_t)sound); // (no other core: here, as the game would)
 
-    sStep = STEP_DRAW;
-    if (Backend_ShouldDraw()) {
-        Backend_DrawStart();
-        gPortListMode = Backend_GpuListMode();
+    if (draw) {
         Ppu_DrawFramePmd(sFrame);
         REG_VCOUNT = DISPLAY_HEIGHT + 1; // in VBlank
         sStep = STEP_PRESENT;

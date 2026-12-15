@@ -188,10 +188,10 @@ static void MeterEndFrame(void)
                     (double)TicksToMs(sPartTicks[T_DRAW], sMeterDrawn), (double)TicksToMs(sPartTicks[T_PRESENT], sMeterDrawn),
                     (unsigned long)sMeterLate);
         { // (the worker's time: what of it is the sound, the list's sprites, lines drawn, waiting for this core)
-            extern uint64_t gPortWorkTicks[4];
+            extern uint64_t gPortWorkTicks[5];
             if (sWorkerCore >= 0)
-                Backend_Log("  core %d, ms per frame: sound %.2f sprites %.2f lines %.2f waiting %.2f (then the list's textures and commands: below)",
-                            sWorkerCore, (double)TicksToMs(gPortWorkTicks[0], sMeterFrames), (double)TicksToMs(gPortWorkTicks[1], sMeterFrames),
+                Backend_Log("  core %d, ms per frame: background cache %.2f sound %.2f sprites %.2f lines %.2f waiting %.2f (then the list's textures and commands: below)",
+                            sWorkerCore, (double)TicksToMs(gPortWorkTicks[4], sMeterFrames), (double)TicksToMs(gPortWorkTicks[0], sMeterFrames), (double)TicksToMs(gPortWorkTicks[1], sMeterFrames),
                             (double)TicksToMs(gPortWorkTicks[2], sMeterFrames), (double)TicksToMs(gPortWorkTicks[3], sMeterFrames));
         }
         char worst[160];
@@ -249,7 +249,7 @@ static void MeterEndFrame(void)
     memset(sPartTicks, 0, sizeof(sPartTicks));
     memset(sWorst, 0, sizeof(sWorst));
     sWorkTicks = 0;
-    { extern uint64_t gPortWorkTicks[4]; for (int k = 0; k < 4; k++) gPortWorkTicks[k] = 0; }
+    { extern uint64_t gPortWorkTicks[5]; for (int k = 0; k < 5; k++) gPortWorkTicks[k] = 0; }
     sSpikesLogged = 0;
     sMeterFrames = sMeterLate = sMeterDrawn = sMeterListed = 0;
     sMeterStart = now;

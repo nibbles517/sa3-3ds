@@ -195,24 +195,25 @@ extern struct PortWideBg gPortWideBg[4];
 // The wide view's level maps (screen blocks 32-63: 512x512, rows of 64
 // entries, as sa3's widescreen build lays them out; background.c) drawn
 // through the renderer's wide-map path, scrolled by the line's registers.
-static void SetWideMaps(void)
+static void SetWideMapsFrom(const u8 *regs) // (sa3-3ds: from a line's saved registers too)
 {
-    u16 dispcnt = *(u16 *)&REG_BASE[0];
+    u16 dispcnt = *(const u16 *)&regs[0];
     int mode = dispcnt & 7;
     for (int bg = 0; bg < 4; bg++) {
-        u16 cnt = *(u16 *)&REG_BASE[0x08 + bg * 2];
+        u16 cnt = *(const u16 *)&regs[0x08 + bg * 2];
         int text = mode == 0 || (mode == 1 && bg < 2);
         int sb = (cnt >> 8) & 0x3F;
         struct PortWideBg *w = &gPortWideBg[bg];
         if (gPortWideView && text && sb >= 32) {
             w->map = (uint16_t *)&VRAM[sb * 0x800];
-            w->scrollX = *(u16 *)&REG_BASE[0x10 + bg * 4] & 0x1FF;
-            w->scrollY = *(u16 *)&REG_BASE[0x12 + bg * 4] & 0x1FF;
+            w->scrollX = *(const u16 *)&regs[0x10 + bg * 4] & 0x1FF;
+            w->scrollY = *(const u16 *)&regs[0x12 + bg * 4] & 0x1FF;
         } else {
             w->map = NULL;
         }
     }
 }
+static void SetWideMaps(void) { SetWideMapsFrom(REG_BASE); }
 
 // The framed view's picture frame (view.c, gPortFramedDecor): a thin gold
 // frame drawn just outside a part of the GBA screen (GBA coordinates), with
@@ -307,6 +308,45 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const ui
 
 #define SPLIT_REGS 0x60
 #define SPLIT_CHUNK 8
+
+// sa3-3ds: a drawing-list frame's background cache prepared on the other
+// core (before its sound) while this one runs the frame's interrupts, from
+// copies of the frame's start's registers, palettes and wide maps
+// (Ppu_FrameEarly); the lines then described from their saved registers
+// (DrawSplit). Taken by whichever core gets to it first (Ppu_PrepareJobTake,
+// PrepareJobFinish): 0 none, 1 given, 2 being done, 3 done.
+void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
+static volatile int sPrepJob;
+static uint8_t sPrepRegs[SPLIT_REGS];
+static uint16_t sPrepPal[256];
+static struct PortWideBg sPrepWide[4];
+static int sPrepWideOn;
+static void PrepareJobRun(void)
+{
+    BgCache_PrepareFrom(sPrepRegs, sPrepWideOn, sPrepPal, sPrepWide);
+}
+int Ppu_PrepareJobTake(void) // (the other core, platform.c: before its sound)
+{
+    int expect = 1;
+    if (!__atomic_compare_exchange_n(&sPrepJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 0;
+    PrepareJobRun();
+    __atomic_store_n(&sPrepJob, 3, __ATOMIC_RELEASE);
+    return 1;
+}
+static void PrepareJobFinish(void) // (here: done, by this core if the other hasn't taken it)
+{
+    if (__atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) == 0)
+        return;
+    int expect = 1;
+    if (__atomic_compare_exchange_n(&sPrepJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        PrepareJobRun();
+        __atomic_store_n(&sPrepJob, 3, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) != 3)
+        ; // (the other core's: about a millisecond, begun before this core's interrupts)
+    __atomic_store_n(&sPrepJob, 0, __ATOMIC_RELAXED);
+}
 struct LineJob {
     uint8_t regs[SPLIT_REGS];
     int32_t affX[2], affY[2];
@@ -437,7 +477,7 @@ static void DrawJobs(int b, int s0, int s1)
 // The other core's part (platform.c: after the frame's sound): waits until
 // the main core has run the frame's interrupts, then draws chunks of lines
 // with the second copy (or nothing, the frame not drawn that way)
-extern uint64_t gPortWorkTicks[4]; // (platform.c: the worker's time, for the log)
+extern uint64_t gPortWorkTicks[5]; // (platform.c: the worker's time, for the log)
 void Ppu_SplitHelp(void)
 {
     uint64_t (*ticks)(void) = gPpuTicks;
@@ -490,6 +530,7 @@ static int SplitPalCheck(int *ver)
         return 0; // (more changes than kept apart: the last kept for the rest)
     (*ver)++;
     memcpy(sPalV[*ver], PLTT, PLTT_SIZE);
+    PrepareJobFinish(); // (sa3-3ds: the caches prepared first, if the other core's on it)
     BgCache_PaletteVersion(*ver, (const uint16_t *)sPalV[*ver]);
     return 1;
 }
@@ -507,6 +548,11 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     else
         PpuB_SetView(gPortWideView);
     PpuB_BeginFrame();
+    // (sa3-3ds: the cache given to the other core: the lines described after
+    // the interrupts, from their saved registers; else as they run)
+    int twoPhase = __atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) != 0 && sListOk;
+    if (!twoPhase)
+        PrepareJobFinish();
 
     int ver = 0, ok = 1;
     memcpy(sPalV[0], PLTT, PLTT_SIZE);
@@ -558,7 +604,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         TrackLine(j, 0);
         uint64_t tc = ticks ? ticks() : 0;
         tSnap += tc - tb;
-        if (sListOk) { // (the drawing list: the line described, from the live registers)
+        if (sListOk && !twoPhase) { // (the drawing list: the line described, from the live registers)
             if (ver != 0) {
                 Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
                 sListOk = 0;
@@ -601,6 +647,39 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         LineEnd();
         if (ticks)
             tIntr += ticks() - te;
+    }
+    if (twoPhase) { // (sa3-3ds: the cache prepared (waited for: the other core's), the lines described)
+        uint64_t tw = ticks ? ticks() : 0;
+        PrepareJobFinish();
+        uint64_t tx = ticks ? ticks() : 0;
+        sProf[PROF_PREPARE] += tx - tw;
+        for (int line = 0; line < DISPLAY_HEIGHT && sListOk; line++) {
+            struct LineJob *j = &sJobs[line + oy];
+            if (j->palVer != 0) {
+                Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
+                sListOk = 0;
+                break;
+            }
+            Ppu_SetLineRegs(j->regs);
+            if (gPortWideView)
+                SetWideMapsFrom(j->regs);
+            if (line == 0) { // (the sprites: on the other core, if it can, while the lines are described here)
+                int async;
+                sListOk = Ppu_ListObjectsStart(outH, j->regs, gPortSplitHelper, &async);
+                if (async && gPortSplitHelper) {
+                    __atomic_store_n(&sSplitReady, 3, __ATOMIC_RELEASE);
+                    Backend_HelperSignal();
+                }
+            }
+            if (sListOk) {
+                Ppu_ListAffine(j->affX, j->affY);
+                sListOk = Ppu_ListLine(line);
+            }
+        }
+        Ppu_SetLineRegs(NULL);
+        if (gPortWideView)
+            SetWideMaps();
+        tList += (ticks ? ticks() : 0) - tx;
     }
     {
         uint64_t tj = ticks ? ticks() : 0;
@@ -685,6 +764,26 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     memcpy(REG_BASE, live, SPLIT_REGS);
 }
 
+// sa3-3ds: before the other core starts its frame (platform.c), a frame to
+// be drawn: if the drawing list will be tried, its background cache given
+// to the other core (as Ppu_DrawFramePmd would prepare it; the same tests)
+void Ppu_FrameEarly(void)
+{
+    extern int gPortHoldFrames, gPortBlackFrames;
+    __atomic_store_n(&sPrepJob, 0, __ATOMIC_RELAXED);
+    if (gPortHoldFrames > 0 || gPortBlackFrames > 0 || sDumpWanted || !gPortListMode || sSplitSeqFrames != 0)
+        return;
+    if ((gPortFramedView && !gPortWideView) || (gPortWideView && gPortLetterbox))
+        return; // (framed, letterboxed: not listed)
+    SetWideMaps();
+    memcpy(sPrepRegs, REG_BASE, SPLIT_REGS);
+    memcpy(sPrepPal, PLTT, sizeof(sPrepPal));
+    memcpy(sPrepWide, gPortWideBg, sizeof(sPrepWide));
+    sPrepWideOn = gPortWideView;
+    gBgCacheDeferPal = gPortListMode == 3; // (as Ppu_DrawFramePmd)
+    __atomic_store_n(&sPrepJob, 1, __ATOMIC_RELEASE);
+}
+
 void Ppu_DrawFramePmd(uint16_t *out)
 {
     extern int gPortHoldFrames, gPortBlackFrames;
@@ -722,9 +821,12 @@ void Ppu_DrawFramePmd(uint16_t *out)
     SetWideMaps();
     // (a frame the GPU will draw, if its list works out: the palette
     // animations' marks for this renderer's colours later, bgcache.c)
-    gBgCacheDeferPal = !dump && gPortListMode == 3 && sSplitSeqFrames == 0 && !framed && !bars
-                       && gPortBlackFrames <= 0;
-    BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
+    if (__atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) == 0) {
+        gBgCacheDeferPal = !dump && gPortListMode == 3 && sSplitSeqFrames == 0 && !framed && !bars
+                           && gPortBlackFrames <= 0;
+        BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
+    }
+    // (else given to the other core, Ppu_FrameEarly: done before the lines are described, DrawSplit)
     sDrawing = 1;
     Ppu_BeginFrame();
     uint64_t t1 = ticks ? ticks() : 0;
@@ -762,6 +864,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
         gPortFrameListed = listMode == 3 && sListOk;
         goto end;
     }
+    PrepareJobFinish(); // (sa3-3ds: given, but drawn here: prepared first)
     if (sSplitSeqFrames > 0)
         sSplitSeqFrames--;
     gPortFrameListed = 0;

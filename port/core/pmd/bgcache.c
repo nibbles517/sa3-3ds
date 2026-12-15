@@ -201,9 +201,14 @@ static void BuildTableFrom(const BgCache *c, uint16_t *table, const uint16_t *pa
     }
 }
 
+// sa3-3ds: the palettes and wide maps BgCache_PrepareFrom works from (the
+// frame's start's, while the main core's interrupts may change them)
+static const uint16_t *sPrepPal = PAL16;
+static const struct PortWideBg *sPrepWide = gPortWideBg;
+
 static void BuildTable(BgCache *c)
 {
-    BuildTableFrom(c, c->table, PAL16);
+    BuildTableFrom(c, c->table, sPrepPal);
     for (int n = 0; n < 256; n++)
         c->table32[n] = c->table[n];
 }
@@ -323,6 +328,16 @@ void BgCache_ApplyPending(void)
 
 void BgCache_Prepare(const uint8_t *regs, int wide)
 {
+    BgCache_PrepareFrom(regs, wide, PAL16, gPortWideBg);
+}
+
+// sa3-3ds: as BgCache_Prepare, from copies of the palettes and wide maps
+// (ppu_frame.c: on the other core, while this one runs the frame's
+// interrupts; VRAM read as it is: a write there then is seen next frame)
+void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg)
+{
+    sPrepPal = pal;
+    sPrepWide = wbg;
     if (!gBgCacheDeferPal)
         BgCache_ApplyPending();
     if (!sNibPairReady)
@@ -346,8 +361,8 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
     }
     unsigned palChanged = 0;
     for (int bank = 0; bank < 16; bank++) {
-        if (memcmp(&sPalCopy[bank * 16], &PAL16[bank * 16], 32) != 0) {
-            memcpy(&sPalCopy[bank * 16], &PAL16[bank * 16], 32);
+        if (memcmp(&sPalCopy[bank * 16], &sPrepPal[bank * 16], 32) != 0) {
+            memcpy(&sPalCopy[bank * 16], &sPrepPal[bank * 16], 32);
             palChanged |= 1u << bank;
         }
     }
@@ -363,8 +378,8 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
             BgCache want;
             want.charBase = ((cnt >> 2) & 3) * 0x4000;
             want.color256 = (cnt >> 7) & 1;
-            if (wide && gPortWideBg[bg].map) {
-                want.wideMap = gPortWideBg[bg].map;
+            if (wide && sPrepWide[bg].map) {
+                want.wideMap = sPrepWide[bg].map;
                 want.screenBase = 0;
                 want.size = 3;
                 want.edge = 0;
@@ -420,7 +435,7 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
             c->byIndex = 1;
             c->catchUp = 0;
             // (after it, the rows on the screen are done first)
-            int top = c->wideMap ? gPortWideBg[bg].scrollY
+            int top = c->wideMap ? sPrepWide[bg].scrollY
                                  : (regs[0x12 + bg * 4] | (regs[0x13 + bg * 4] << 8));
             c->catchStart = ((top & 511) >> 3) & (c->tilesH - 1);
         }
@@ -530,6 +545,8 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
                 c->byIndex = 0;
         }
     }
+    sPrepPal = PAL16;
+    sPrepWide = gPortWideBg;
 }
 
 // sa3-3ds: the background palettes changed during the frame (the water's
