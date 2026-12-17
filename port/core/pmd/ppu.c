@@ -55,8 +55,12 @@ uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is thi
 int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
 unsigned char gPortFramedBg2LinesOn; // (view.c: the Special Stage's floor lines, gPortFramedBg2Lines)
+// (sa3-3ds: view.c's: the framed view's fill past the GBA screen; weak, for
+// the renderer's tests, which have no view.c)
+__attribute__((weak)) unsigned char gPortFramedFill;
 #else
 extern unsigned char gPortFramedBg2LinesOn;
+extern unsigned char gPortFramedFill;
 #endif
 
 // The wide view's size (Ppu_SetView: SCREEN_W x SCREEN_H as they were then)
@@ -1881,15 +1885,15 @@ static int RenderTextBg(int bg, int line, uint16_t *out);
 
 // Whether, on this line, such a background has a pixel over one of such a
 // sprite's (the background's line drawn as the renderer does, once)
-static int SemiCovered(int line, uint16_t dispcnt, const int *runX, const uint8_t *runV, int runN)
+static int SemiCovered(int line, int ol, uint16_t dispcnt, const int *runX, const uint8_t *runV, int runN)
 {
     static uint16_t bgLine[4][W];
     unsigned drawn = 0;
     for (int i = 0; i < sSemiN; i++) {
         const GpuQuad *q = &gGpuList.quads[sSemiQuad[i]];
-        if (line < q->dy || line >= q->dy + q->h)
+        if (ol < q->dy || ol >= q->dy + q->h)
             continue;
-        int j = line - q->dy;
+        int j = ol - q->dy;
         const uint16_t *row = gGpuObj[q->sy + ((q->flags & GQ_VFLIP) ? q->h - 1 - j : j)];
         for (int b = 0; b < 4; b++) {
             if (!((sSemiBgs[i] >> b) & 1) || !(dispcnt & (0x100 << b)))
@@ -1920,7 +1924,8 @@ static int SemiCovered(int line, uint16_t dispcnt, const int *runX, const uint8_
 // only those need the sprites shown all along (the windows)
 static uint8_t sObjOnLine[SCREEN_H_MAX + 1];
 uint8_t gListObjHidden[SCREEN_H_MAX + 1]; // (the lines whose windows show no sprites: listframe.c)
-static void ObjLinesMake(int lines)
+static int sListOy; // (sa3-3ds: the output line of game line 0: the framed view's, the letterboxed view's)
+static void ObjLinesMake(int lo, int hi)
 {
     memset(sObjOnLine, 0, sizeof(sObjOnLine));
     for (int k = 0; k < sObjCount; k++) {
@@ -1938,8 +1943,8 @@ static void ObjLinesMake(int lines)
             y = wholeY;
         else if (y + h > 256)
             y -= 256;
-        for (int j = y < 0 ? 0 : y; j < y + h && j < lines && j <= SCREEN_H_MAX; j++)
-            sObjOnLine[j] = 1;
+        for (int j = y < lo ? lo : y; j < y + h && j < hi && j + sListOy <= SCREEN_H_MAX; j++)
+            sObjOnLine[j + sListOy] = 1;
     }
 }
 
@@ -1954,6 +1959,48 @@ void Ppu_ListAffine(const int32_t x[2], const int32_t y[2])
     }
 }
 
+// sa3-3ds: the framed view, the letterboxed view, for the drawing list
+// (ppu_frame.c, each frame before its lines): game line 0 at output line
+// oy, the game's gameH lines; bars: the letterbox's (above and below them,
+// only the HUD's sprites: Ppu_ListClipView)
+static int sListFirst, sListGameH = GBA_H, sListBars, sListRectOn;
+static int sListPrevGl[4];
+static uint8_t sObjBar[128]; // (shown in the bars: a HUD sprite wholly outside the game's lines)
+void Ppu_ListView(int oy, int gameH, int bars)
+{
+    sListOy = oy;
+    sListGameH = gameH;
+    sListBars = bars;
+    sListFirst = 1;
+}
+// ... whether the framed view's picture is blank past the GBA screen (its
+// fill, or nothing shown there: the list's rectangle)
+int Ppu_ListRectOn(void)
+{
+    return sFramed && sListRectOn;
+}
+
+#define GL_NONE (-9999)
+// The framed view: the game line a text background shows on game line
+// `line` (its mode up and down: FramedTextBg), GL_NONE: none
+static int FramedGl(int b, int line, int rectOn)
+{
+    if (line >= 0 && line < GBA_H)
+        return line;
+    if (rectOn)
+        return GL_NONE;
+    int mode = FramedMode(b), vm = mode >> 4;
+    if (vm == 0)
+        vm = mode & 15;
+    switch (vm) {
+    case PORT_FRAME_CLIP: return GL_NONE;
+    case PORT_FRAME_CLAMP: return line < 0 ? 0 : GBA_H - 1;
+    case PORT_FRAME_MIRROR: return line < 0 ? -1 - line : 2 * GBA_H - 1 - line;
+    case PORT_FRAME_REPEAT: return ((line % GBA_H) + GBA_H) % GBA_H;
+    default: return line;
+    }
+}
+
 int Ppu_ListLine(int line)
 {
     static uint8_t wm[W] __attribute__((aligned(4)));
@@ -1962,9 +2009,33 @@ int Ppu_ListLine(int line)
     GpuList *l = &gGpuList;
     sPalTBuilt = 0;
     sVLimit = sWide ? sViewH : GBA_H;
+    // (sa3-3ds: `line` the game's; ol the output's: the framed view's,
+    // letterboxed view's lines below the top)
+    int ol = line + sListOy, firstLine = sListFirst;
+    sListFirst = 0;
     if (dispcnt & 0x80) { l->fallback = GPU_WHY_BLANK; return 0; }
     int mode = dispcnt & 7;
-    if (mode > 2 || (sFramed && mode != 0)) { l->fallback = GPU_WHY_MODE; return 0; }
+    if (mode > 2) { l->fallback = GPU_WHY_MODE; return 0; }
+    // sa3-3ds: the framed view: whether nothing shows past the GBA screen
+    // (all its modes PORT_FRAME_CLIP: black, as Ppu_RenderLine; its fill:
+    // ppu_frame.c), the same on every line; each text background's game line
+    int rectOn = 0, glNow[4], framedContig = 1, contig[4] = { 1, 1, 1, 1 };
+    if (sFramed) {
+        int k = 0;
+        while (k < 5 && FramedMode(k) == PORT_FRAME_CLIP) k++;
+        rectOn = k == 5 || gPortFramedFill;
+        if (firstLine)
+            sListRectOn = rectOn;
+        else if (rectOn != sListRectOn) { l->fallback = GPU_WHY_MODE; return 0; }
+        if (sSemiN) { l->fallback = GPU_WHY_OBJ_SEMI; return 0; } // (SemiCovered: the GBA screen's lines only)
+        for (int b = 0; b < 4; b++) {
+            glNow[b] = FramedGl(b, line, rectOn);
+            int prev = sListPrevGl[b];
+            contig[b] = !firstLine && ((glNow[b] == GL_NONE && prev == GL_NONE) || (glNow[b] != GL_NONE && prev != GL_NONE && glNow[b] == prev + 1));
+            framedContig &= contig[b];
+            sListPrevGl[b] = glNow[b];
+        }
+    }
     if (dispcnt & 0x8000) { l->fallback = GPU_WHY_WINDOW; return 0; } // (the object window)
     uint16_t bldcnt = R16(0x50), bldalpha = R16(0x52);
     int effect = (bldcnt >> 6) & 3;
@@ -1985,7 +2056,7 @@ int Ppu_ListLine(int line)
     // first target: as the list draws them, the fade after, where the
     // pixels' marks say)
     
-    if (line == 0) {
+    if (firstLine) {
         sFade0 = fade;
         sEvy0 = evy;
         if (fade) {
@@ -2000,7 +2071,7 @@ int Ppu_ListLine(int line)
     }
     else if (fade != sFade0 || (fade && evy != sEvy0)) { l->fallback = GPU_WHY_FADE_LINES; return 0; }
     static uint16_t sObjBits;
-    if (line == 0) {
+    if (firstLine) {
         int eva = bldalpha & 0x1F, evb = (bldalpha >> 8) & 0x1F;
         l->backdrop = Pal(0); // (the palettes don't change during a frame)
         l->bdSecond = (second >> 5) & 1;
@@ -2029,9 +2100,9 @@ int Ppu_ListLine(int line)
         key.in = R16(0x48); key.out = R16(0x4A);
         key.h0 = R16(0x40); key.h1 = R16(0x42);
         key.wide = (uint16_t)(sWide | (sW << 1));
-        key.in0 = (dispcnt & 0x2000) && InWindowRange(line, v0 >> 8, WinBottom(v0 & 0xFF), sVLimit);
-        key.in1 = (dispcnt & 0x4000) && InWindowRange(line, v1 >> 8, WinBottom(v1 & 0xFF), sVLimit);
-        if (key.in1 && sWide && gPortWin1X[line].valid)
+        key.in0 = (dispcnt & 0x2000) && WinLine(line, v0); // (sa3-3ds: as WindowMask: the framed view's lines too)
+        key.in1 = (dispcnt & 0x4000) && WinLine(line, v1);
+        if (key.in1 && sWide && !sOy && line >= 0 && gPortWin1X[line].valid)
             key.x1 = gPortWin1X[line];
     }
     else
@@ -2047,7 +2118,7 @@ int Ppu_ListLine(int line)
     static const BgCache *sClearC[4];
     static int sClearY[4];
     static uint32_t sClearM[4][2]; // (the tile columns that count: a 32-column map's second word means nothing)
-    int sameWin = line > 0 && memcmp(&key, &sWinKey, sizeof(key)) == 0;
+    int sameWin = !firstLine && memcmp(&key, &sWinKey, sizeof(key)) == 0;
     // (not DISPSTAT, VCOUNT: they change every line, and the picture doesn't follow them)
     int clearOkB[4];
     for (int i = 0; i < 4; i++) { // (a layer clear before: its next row clear all along too)
@@ -2070,11 +2141,12 @@ int Ppu_ListLine(int line)
     int sameButScroll = sameBase && memcmp(sPrevRegs + 8, gPortRegs + 8, 8) == 0
                         && memcmp(sPrevRegs + 0x20, gPortRegs + 0x20, sizeof(sPrevRegs) - 0x20) == 0;
     if (sameButScroll && memcmp(sPrevRegs + 0x10, gPortRegs + 0x10, 0x10) == 0
-        && sObjOnLine[line] == sObjOnLine[line - 1] // (sa3-3ds: the sprites' checks with the windows made again)
-        && clearOkB[0] && clearOkB[1] && clearOkB[2] && clearOkB[3] && GpuList_RepeatLine(line)) {
-        GpuList_NoFadeRepeat(line); // (sa3-3ds: the line before's unfaded parts)
-        GpuList_AffRepeat(line); // (sa3-3ds: its affine backgrounds' rectangles)
-        gListObjHidden[line] = gListObjHidden[line - 1]; // (sa3-3ds: its windows the same: its sprites hidden as there)
+        && sObjOnLine[ol] == sObjOnLine[ol - 1] // (sa3-3ds: the sprites' checks with the windows made again)
+        && framedContig // (sa3-3ds: the framed view: each background a row further down, or none still)
+        && clearOkB[0] && clearOkB[1] && clearOkB[2] && clearOkB[3] && GpuList_RepeatLine(ol)) {
+        GpuList_NoFadeRepeat(ol); // (sa3-3ds: the line before's unfaded parts)
+        GpuList_AffRepeat(ol); // (sa3-3ds: its affine backgrounds' rectangles)
+        gListObjHidden[ol] = gListObjHidden[ol - 1]; // (sa3-3ds: its windows the same: its sprites hidden as there)
         sPrevLine = line;
         for (int i = 0; i < 4; i++)
             if (sClear[i] == 1)
@@ -2083,7 +2155,7 @@ int Ppu_ListLine(int line)
     }
     int layerSame[4];
     for (int i = 0; i < 4; i++)
-        layerSame[i] = sameButScroll && memcmp(sPrevRegs + 0x10 + 4 * i, gPortRegs + 0x10 + 4 * i, 4) == 0;
+        layerSame[i] = sameButScroll && contig[i] && memcmp(sPrevRegs + 0x10 + 4 * i, gPortRegs + 0x10 + 4 * i, 4) == 0;
     memcpy(sPrevRegs, gPortRegs, sizeof(sPrevRegs));
     sPrevLine = line;
     if (!sameWin) {
@@ -2106,36 +2178,56 @@ int Ppu_ListLine(int line)
     unsigned shown = 0; // (the layers shown somewhere on the line)
     for (int r = 0; r < runN; r++)
         shown |= runV[r];
-    if (sSemiN && SemiCovered(line, dispcnt, runX, runV, runN)) { l->fallback = GPU_WHY_OBJ_SEMI; return 0; }
+    if (sSemiN && SemiCovered(line, ol, dispcnt, runX, runV, runN)) { l->fallback = GPU_WHY_OBJ_SEMI; return 0; }
     // (sa3-3ds: where the windows leave the fade out (the game's iris and
     // band transitions): the layers there not faded (their flags below),
     // the backdrop drawn there in its colour; sprites must be faded all
     // along, or not shown)
-    if (line == 0)
-        ObjLinesMake(sVLimit);
-    int objHere = (dispcnt & 0x1000) && sObjOnLine[line];
+    if (firstLine) { // (sa3-3ds: the game lines sprites show on: the framed view's, letterboxed view's)
+        if (sFramed && !sListRectOn && gPortFramedBg[4] == PORT_FRAME_WRAP)
+            ObjLinesMake(-sListOy, l->h - sListOy);
+        else if (sFramed)
+            ObjLinesMake(0, GBA_H);
+        else if (sListBars)
+            ObjLinesMake(0, sListGameH);
+        else
+            ObjLinesMake(0, sVLimit);
+    }
+    int objHere = (dispcnt & 0x1000) && sObjOnLine[ol];
+    // (sa3-3ds: the framed view, its picture blank past the GBA screen: what
+    // the lines show only in its columns, none on the lines past it)
+    int visA = 0, visB = sW;
+    if (rectOn) {
+        visA = sOx;
+        visB = sOx + GBA_W;
+        if (line < 0 || line >= GBA_H)
+            visB = visA;
+    }
     for (int r = 0; fade && r < runN; r++)
         if (!(runV[r] & 0x20)) {
+            int ra = runX[r] < visA ? visA : runX[r], rb = runX[r + 1] > visB ? visB : runX[r + 1];
+            if (ra >= rb)
+                continue;
             // (that part unfaded: a rectangle where the fade's stencil bit is
             // cleared (the backdrop, sprites there), no texture; too many:
             // the backdrop as a strip, sprites there can't be)
             int objNeed = objHere && (runV[r] & 0x10) && (bldcnt & 0x10);
-            if ((objNeed || !l->bdNoFade) && !GpuList_NoFadeLine(line, runX[r], runX[r + 1], objNeed)) {
+            if ((objNeed || !l->bdNoFade) && !GpuList_NoFadeLine(ol, ra, rb, objNeed)) {
                 if (objNeed) { l->fallback = GPU_WHY_FADE_OBJ; return 0; }
-                GpuList_BackdropLine(line, l->backdrop, runX[r], runX[r + 1]);
+                GpuList_BackdropLine(ol, l->backdrop, ra, rb);
             }
         }
     // Sprites are whole rectangles: they must be shown (and their effect
     // allowed, if they are a first target) all along the line (sa3-3ds:
     // a line that has some)
-    if (line == 0)
+    if (firstLine)
         memset(gListObjHidden, 0, sizeof(gListObjHidden));
     if (objHere) {
         unsigned need = 0x10 | ((first & 0x10) ? 0x20 : 0), none = 1;
         for (int r = 0; r < runN; r++)
             none &= !(runV[r] & 0x10);
         if (none) // (sa3-3ds: none shown on the line: their rectangles cut there, Ppu_ListClipObjects)
-            gListObjHidden[line] = 1;
+            gListObjHidden[ol] = 1;
         else
             for (int r = 0; r < runN; r++)
                 if ((runV[r] & need) != need) { l->fallback = GPU_WHY_OBJ_WINDOW; return 0; }
@@ -2145,7 +2237,7 @@ int Ppu_ListLine(int line)
         // (sa3-3ds: modes 1 and 2: BG2 (and BG3 in mode 2) affine; BG3 not
         // shown in mode 1, unless the port adds it as a text one: port_view.h)
         int affine = (mode == 1 && b == 2) || (mode == 2 && b >= 2);
-        int off = (mode == 1 && b == 3 && !gPortMode1Bg3) || (mode == 2 && b < 2);
+        int off = (mode == 1 && b == 3 && (!gPortMode1Bg3 || sFramed)) || (mode == 2 && b < 2);
         if (off || !(dispcnt & (0x100 << b)) || !(shown & (1u << b))) {
             sClear[b] = 0; // (nothing: the same next line, its registers the same)
             continue;
@@ -2159,14 +2251,28 @@ int Ppu_ListLine(int line)
             uint16_t key = GpuKeyBg(cnt & 3, b);
             int16_t pa = (int16_t)R16(0x20 + i * 0x10), pb = (int16_t)R16(0x22 + i * 0x10);
             int16_t pc = (int16_t)R16(0x24 + i * 0x10), pd = (int16_t)R16(0x26 + i * 0x10);
+            int affA = visA, affB = visB;
+            if (sFramed) { // (sa3-3ds: as FramedAffineClip)
+                if ((FramedMode(b) & 15) == PORT_FRAME_WRAP) {
+                    if (line < gPortFramedAffineSplit[i] || (b == 2 && gPortFramedBg2LinesOn)) { l->fallback = GPU_WHY_MODE; return 0; }
+                }
+                else if (line < 0 || line >= GBA_H)
+                    continue;
+                else {
+                    affA = sOx;
+                    affB = sOx + GBA_W;
+                }
+            }
             for (int r = 0; r < runN; r++) {
                 uint8_t v = runV[r];
                 if (!(v & (1u << b)))
                     continue;
                 int flags = (((first >> b) & 1) && (v & 0x20) ? GQ_BLEND : 0) | ((second >> b) & 1 ? GQ_SECOND : 0)
                             | ((fade && (!((bldcnt >> b) & 1) || !(v & 0x20))) ? GQ_PREFADED : 0);
-                int a = runX[r];
-                GpuList_AffLine(line, i, key, flags, a, runX[r + 1], sListAffX[i] + (a - sOx) * pa,
+                int a = runX[r] < affA ? affA : runX[r], e = runX[r + 1] > affB ? affB : runX[r + 1];
+                if (a >= e)
+                    continue;
+                GpuList_AffLine(ol, i, key, flags, a, e, sListAffX[i] + (a - sOx) * pa,
                                 sListAffY[i] + (a - sOx) * pc, pa, pb, pc, pd);
             }
             continue;
@@ -2175,8 +2281,21 @@ int Ppu_ListLine(int line)
             sClear[b] = 0;
             continue; // (sa3-3ds: as Ppu_RenderLine)
         }
+        // sa3-3ds: the framed view: its game line (none: nothing on this
+        // line), its mode sideways, its pixels moved (gPortFramedBgCopy)
+        int gl = line, hm = PORT_FRAME_WRAP, copyF = 0;
+        if (sFramed) {
+            gl = glNow[b];
+            if (gl == GL_NONE) {
+                sClear[b] = 0;
+                continue;
+            }
+            hm = rectOn ? PORT_FRAME_CLIP : (FramedMode(b) & 15);
+            if (gPortFramedBgCopy[b][0] && R16(0x08 + b * 2) == gPortFramedBgCnt[b])
+                copyF = gPortFramedBgCopy[b][0];
+        }
         if (layerSame[b]) { // (its line before again, a row further down)
-            if (sClear[b] ? clearOkB[b] : GpuList_RepeatLayer(line, b)) {
+            if (sClear[b] ? clearOkB[b] : GpuList_RepeatLayer(ol, b)) {
                 if (sClear[b] == 1)
                     sClearY[b]++;
                 continue;
@@ -2191,7 +2310,7 @@ int Ppu_ListLine(int line)
         sListSide = 0;
         sListMode = 1;
         sWantPtr = 0;
-        int any = RenderTextBg(b, line, sBg[b]);
+        int any = RenderTextBg(b, gl, sBg[b]);
         sListMode = 0;
         if (!any) {
             if (sDesc.have) { // (from its cache: whether the next row is clear too can be seen)
@@ -2213,7 +2332,10 @@ int Ppu_ListLine(int line)
             continue;
         }
         // What the layer's line is made of: a piece of its cache, pixels
-        int pa[5], pb[5], pn = 0, descAt = -1, sideAt = -1;
+        // (sa3-3ds: the framed view's past the GBA screen's sides: its
+        // middle's cache mirrored or repeated, or the renderer's pixels)
+        enum { PK_DESC, PK_SIDE, PK_STRIP, PK_MIRROR, PK_SHIFT, PK_STRETCH, PK_PIX };
+        int pa[7], pb[7], pk[7], pd[7], pn = 0, descAt = -1, sideAt = -1;
         if (sDesc.have) {
             descAt = pn;
             pa[pn] = sListXa; pb[pn++] = sDesc.xb;
@@ -2229,7 +2351,68 @@ int Ppu_ListLine(int line)
         else {
             pa[pn] = 0; pb[pn++] = sW;
         }
+        for (int k = 0; k < pn; k++)
+            pk[k] = k == descAt ? PK_DESC : (sideAt >= 0 && k >= sideAt) ? PK_SIDE : PK_STRIP;
         int wPx = sDesc.have ? sDesc.c->tilesW * 8 : 0;
+        if (copyF) {
+            // (sa3-3ds: the framed view's line moved, or its right edge
+            // carried on, as FramedCopy: its cache's piece moved, or its
+            // column stretched; else the renderer's pixels)
+            if (!(pn == 1 && descAt == 0 && pa[0] <= 0 && pb[0] >= sW && hm == PORT_FRAME_WRAP)) {
+                pn = 1;
+                pa[0] = 0; pb[0] = sW; pk[0] = PK_PIX;
+            }
+            else {
+                const int16_t *c = gPortFramedBgCopy[b];
+                int from = sOx + c[1], by = c[2], R = sOx + GBA_W;
+                pn = 0;
+                if (copyF & PORT_FRAME_SHIFT) {
+                    pa[pn] = 0; pb[pn] = from; pk[pn++] = PK_DESC;
+                    pa[pn] = from + by; pb[pn] = sW; pd[pn] = -by; pk[pn++] = PK_SHIFT;
+                }
+                else {
+                    pa[pn] = 0; pb[pn] = sW; pk[pn++] = PK_DESC;
+                }
+                if (copyF & PORT_FRAME_RCLAMP) {
+                    for (int k = 0; k < pn; k++)
+                        if (pb[k] > R)
+                            pb[k] = R;
+                    int d = R - 1, show = 1;
+                    if ((copyF & PORT_FRAME_SHIFT) && R - 1 >= from) {
+                        d = R - 1 - by;
+                        show = R - 1 >= from + by;
+                    }
+                    if (show) {
+                        pa[pn] = R; pb[pn] = sW; pd[pn] = d; pk[pn++] = PK_STRETCH;
+                    }
+                }
+            }
+        }
+        if (hm != PORT_FRAME_WRAP && !copyF) {
+            int L = sOx, R = sOx + GBA_W;
+            // the middle: one piece of the cache all along it (mirrored or
+            // repeated from it), else the renderer's pixels to the sides
+            int whole = pn == 1 && descAt == 0 && pa[0] <= L && pb[0] >= R;
+            for (int k = 0; k < pn; k++) {
+                if (pa[k] < L) pa[k] = L;
+                if (pb[k] > R) pb[k] = R;
+            }
+            if (hm != PORT_FRAME_CLIP) {
+                int kind = (whole && hm == PORT_FRAME_MIRROR) ? PK_MIRROR : (whole && hm == PORT_FRAME_REPEAT) ? PK_SHIFT : PK_PIX;
+                pa[pn] = 0; pb[pn] = L; pd[pn] = GBA_W; pk[pn++] = kind;
+                pa[pn] = R; pb[pn] = sW; pd[pn] = -GBA_W; pk[pn++] = kind;
+            }
+        }
+        if (visA > 0 || visB < sW) // (the framed view's picture blank past the GBA screen)
+            for (int k = 0; k < pn; k++) {
+                if (pa[k] < visA) pa[k] = visA;
+                if (pb[k] > visB) pb[k] = visB;
+            }
+        int pixDone = 0, anyPix = 0;
+        for (int k = 0; k < pn; k++)
+            anyPix |= pk[k] == PK_PIX;
+        // (the renderer's pixels last: they take sBg[b], the strips' pixels)
+        for (int pass = 0; pass < 1 + anyPix; pass++)
         for (int r = 0; r < runN; r++) {
             uint8_t v = runV[r];
             if (!(v & (1u << b)))
@@ -2242,20 +2425,45 @@ int Ppu_ListLine(int line)
             for (int k = 0; k < pn; k++) {
                 int a = pa[k] > runX[r] ? pa[k] : runX[r];
                 int e = pb[k] < runX[r + 1] ? pb[k] : runX[r + 1];
-                if (a >= e)
+                if (a >= e || (pk[k] == PK_PIX) != pass)
                     continue;
-                if (k == descAt)
-                    GpuList_BgLine(line, b, key, cacheFlags, sDesc.y, (sDesc.x + a) & (wPx - 1), wPx, a, e);
-                else if (sideAt >= 0 && k >= sideAt) {
+                if (pk[k] == PK_DESC)
+                    GpuList_BgLine(ol, b, key, cacheFlags, sDesc.y, (sDesc.x + a) & (wPx - 1), wPx, a, e);
+                else if (pk[k] == PK_SIDE) {
                     for (int x = a; x < e;) { // (a piece of the tile, then whole tiles)
                         int t = (x + sListSidePhase) & 7, n = 8 - t;
                         if (n > e - x) n = e - x;
-                        GpuList_BgLine(line, b, key, cacheFlags, sDesc.y, sListSideX + t, wPx, x, x + n);
+                        GpuList_BgLine(ol, b, key, cacheFlags, sDesc.y, sListSideX + t, wPx, x, x + n);
                         x += n;
                     }
                 }
+                else if (pk[k] == PK_SHIFT) // (sa3-3ds: columns pd over: the GBA screen's repeated, a line moved)
+                    GpuList_BgLine(ol, b, key, cacheFlags, sDesc.y, (sDesc.x + a + pd[k]) & (wPx - 1), wPx, a, e);
+                else if (pk[k] == PK_STRETCH) // (sa3-3ds: a column carried on)
+                    GpuList_BgStretch(ol, b, key, cacheFlags, sDesc.y, (sDesc.x + pd[k]) & (wPx - 1), a, e);
+                else if (pk[k] == PK_MIRROR) {
+                    // (sa3-3ds: mirrored at the GBA screen's edge: screen x
+                    // shows its cache column base - 1 - x, flipped pieces)
+                    int base = sDesc.x + 2 * (a < sOx ? sOx : sOx + GBA_W);
+                    for (int x1 = e; x1 > a;) {
+                        int sx = (base - x1) & (wPx - 1), n = x1 - a;
+                        if (n > wPx - sx) n = wPx - sx;
+                        GpuList_BgLine(ol, b, key, cacheFlags | GQ_HFLIP, sDesc.y, sx, wPx, x1 - n, x1);
+                        x1 -= n;
+                    }
+                }
+                else if (pk[k] == PK_PIX) { // (sa3-3ds: the renderer's, as Ppu_RenderLine)
+                    if (!pixDone) {
+                        sWantPtr = 0;
+                        int pany = FramedTextBg(b, line);
+                        if (copyF)
+                            FramedCopy(b, pany);
+                        pixDone = 1;
+                    }
+                    GpuList_StripLine(ol, b, key, flags, sBgSrc[b], a, e);
+                }
                 else
-                    GpuList_StripLine(line, b, key, flags, sBg[b], a, e); // (sa3-3ds: its pixels the palettes' colours: faded as the layer)
+                    GpuList_StripLine(ol, b, key, flags, sBg[b], a, e); // (sa3-3ds: its pixels the palettes' colours: faded as the layer)
             }
         }
     }
@@ -2306,6 +2514,11 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         if (sWide && (wholeY & 0xFF) == y)
             y = wholeY;
         else if (y + boundH > 256) y -= 256;
+        // (sa3-3ds: the letterboxed view: shown in the bars, a HUD sprite
+        // wholly outside the game's lines, as Ppu_RenderObjBarLine; the
+        // output's lines: the framed and letterboxed views' below the top)
+        sObjBar[n] = sListBars && gPortOamHud[n] && (y + boundH <= 0 || y >= sListGameH);
+        y += sListOy;
         if (y >= lines || y + boundH <= 0)
             continue;
         int x = a1 & 0x1FF;
@@ -2516,6 +2729,47 @@ int Ppu_ListObjects(int lines) { return Ppu_ListObjectsRegs(lines, gPortRegs); }
 
 // Whether the sprites can be described apart from the lines (listframe.c):
 // not with a semi-transparent one (the lines check those: SemiCovered)
+// sa3-3ds: the sprites' rectangles cut to where the view shows them: the
+// framed view's GBA screen (unless its sprites are shown past it), the
+// letterboxed view's game lines (but the HUD's in the bars). Returns whether
+// they fitted (cutting doesn't add any: 1).
+int Ppu_ListClipView(void)
+{
+    GpuList *l = &gGpuList;
+    int framedClip = sFramed && (sListRectOn || gPortFramedBg[4] != PORT_FRAME_WRAP);
+    if (!framedClip && !sListBars)
+        return 1;
+    for (int i = 0; i < l->quadCount; i++) {
+        GpuQuad *q = &l->quads[i];
+        if (q->tex != GTEX_OBJ || q->h <= 0)
+            continue;
+        int x0 = 0, x1 = l->w, y0 = sListOy, y1 = sListOy + sListGameH;
+        if (framedClip) {
+            x0 = sOx;
+            x1 = sOx + GBA_W;
+            y1 = sListOy + GBA_H;
+        }
+        else if (sObjBar[q->key & 127])
+            continue;
+        int cl = x0 - q->dx, cr = q->dx + q->w - x1, ct = y0 - q->dy, cb = q->dy + q->h - y1;
+        if (cl < 0) cl = 0;
+        if (cr < 0) cr = 0;
+        if (ct < 0) ct = 0;
+        if (cb < 0) cb = 0;
+        if (cl + cr >= q->w || ct + cb >= q->h) {
+            q->h = 0;
+            continue;
+        }
+        q->sx = (int16_t)(q->sx + ((q->flags & GQ_HFLIP) ? cr : cl));
+        q->sy = (int16_t)(q->sy + ((q->flags & GQ_VFLIP) ? cb : ct));
+        q->dx = (int16_t)(q->dx + cl);
+        q->dy = (int16_t)(q->dy + ct);
+        q->w = (int16_t)(q->w - cl - cr);
+        q->h = (int16_t)(q->h - ct - cb);
+    }
+    return 1;
+}
+
 int Ppu_ListObjectsAsyncOk(const uint8_t *regs)
 {
     if (!((regs[1] << 8) & 0x1000))

@@ -134,6 +134,17 @@ int Ppu_ListClipObjects(void)
     return 1;
 }
 
+// sa3-3ds: the backdrop only in this rectangle, `outside` past it (gpulist.h)
+void Ppu_ListSetRect(int x0, int y0, int x1, int y1, uint16_t outside)
+{
+    GpuList *l = &gGpuList;
+    l->rect[0] = (int16_t)x0;
+    l->rect[1] = (int16_t)y0;
+    l->rect[2] = (int16_t)x1;
+    l->rect[3] = (int16_t)y1;
+    l->outside = outside;
+}
+
 // (ppu_frame.c: 100 the palettes, 101 tiles or sprites, changed down the screen)
 void Ppu_ListFail(int why)
 {

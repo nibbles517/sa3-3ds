@@ -59,7 +59,8 @@ enum {
 #define GPU_MAX_QUADS 4096
 #define GPU_MAX_AFF 1024
 
-enum { GQ_HFLIP = 1, GQ_VFLIP = 2, GQ_BLEND = 4, GQ_SECOND = 8, GQ_PREFADED = 16 };
+enum { GQ_HFLIP = 1, GQ_VFLIP = 2, GQ_BLEND = 4, GQ_SECOND = 8, GQ_PREFADED = 16,
+       GQ_STRETCH = 32 }; // (sa3-3ds: one texel column (sx) all along the rectangle)
 
 typedef struct {
     uint8_t tex, flags; // GQ_*
@@ -127,6 +128,12 @@ typedef struct {
     // targets, nothing there (all 1: cleared after them)
     int noFadeN;
     struct { int16_t x0, y0, x1, y1, all; } noFade[GPU_MAX_NOFADE];
+    // sa3-3ds: the framed view, the letterboxed view: the backdrop only in
+    // this rectangle (x0, y0, x1, y1); outside it the picture is `outside`
+    // (BGR555), neither faded nor a second target, and nothing else is there
+    // but what the rectangles put there (the sprites in the bars)
+    int16_t rect[4];
+    uint16_t outside;
     int affN; // (sa3-3ds: affine backgrounds' rectangles, GTEX_AFF2/3)
     GpuAffQuad aff[GPU_MAX_AFF];
 } GpuList;
@@ -164,6 +171,8 @@ int GpuList_RepeatLine(int line);
 int GpuList_RepeatLayer(int line, int bg);
 void GpuList_LinesDone(void); // (sa3-3ds: after a frame's last line: the repeated lines' heights)
 void GpuList_BackdropLine(int line, uint16_t color, int xa, int xb); // (sa3-3ds)
+// (sa3-3ds) ... a column of it (x0) carried on, screen x xa..xb-1
+void GpuList_BgStretch(int line, int bg, uint16_t key, int flags, int y, int x0, int xa, int xb);
 int GpuList_NoFadeLine(int line, int x0, int x1, int all); // (sa3-3ds: 0: too many)
 void GpuList_NoFadeRepeat(int line);
 int GpuList_AffPrepare(int i, uint16_t cnt); // (sa3-3ds: the plane, once a frame; 0: can't)

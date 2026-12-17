@@ -691,7 +691,17 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         C3D_TexEnvColor(env, 0xFF000000 | (b << 16) | (g << 8) | r);
         C3D_DirtyTexEnv(env); // (sent again: the border's draw sent its colour)
     }
-    {
+    // (sa3-3ds: the framed view, the letterboxed view: the backdrop only in
+    // the list's rectangle; outside it the list's colour, unfaded, and not a
+    // second target: its stencil bits cleared)
+    const int rectPart = l->rect[0] > 0 || l->rect[1] > 0 || l->rect[2] < l->w || l->rect[3] < l->h;
+    if (rectPart) {
+        unsigned c[3];
+        for (int k = 0; k < 3; k++)
+            c[k] = ((l->outside >> (5 * k)) & 31) * 255 / 31 * level / 255;
+        C3D_TexEnvColor(env, 0xFF000000 | (c[2] << 16) | (c[1] << 8) | c[0]);
+        C3D_StencilTest(true, GPU_ALWAYS, 0, 0xFF, 0x03);
+        C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
         float x0 = px, y0 = py, x1 = px + l->w * sx, y1 = py + l->h * sy;
         C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
         C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
@@ -699,6 +709,24 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmDrawEnd();
+        C3D_TexEnvColor(env, 0xFF000000 | (b << 16) | (g << 8) | r);
+        C3D_DirtyTexEnv(env);
+        C3D_StencilTest(true, GPU_ALWAYS, (l->bdSecond ? 1 : 0) | (hw && !l->bdNoFade ? 2 : 0), 0xFF, 0x03);
+    }
+    {
+        float x0 = px, y0 = py, x1 = px + l->w * sx, y1 = py + l->h * sy;
+        if (rectPart) {
+            x0 = px + l->rect[0] * sx; y0 = py + l->rect[1] * sy;
+            x1 = px + l->rect[2] * sx; y1 = py + l->rect[3] * sy;
+        }
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_ImmDrawEnd();
+        if (rectPart)
+            C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
     }
 
     if (hw)
@@ -840,6 +868,10 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             continue;
         }
         r->u0 = (float)u0 / GL_TEX; r->u1 = (float)u1 / GL_TEX; r->v0 = GlV(t0); r->v1 = GlV(t1);
+        if (q->flags & GQ_STRETCH) { // (sa3-3ds: one texel column all along: within it)
+            r->u0 = ((float)q->sx + 0.25f) / GL_TEX;
+            r->u1 = ((float)q->sx + 0.75f) / GL_TEX;
+        }
     }
     GL_FLUSH_BATCH();
 #undef GL_FLUSH_BATCH

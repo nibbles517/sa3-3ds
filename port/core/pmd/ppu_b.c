@@ -21,6 +21,9 @@
 #define Ppu_ListObjects PpuB_ListObjects
 #define Ppu_ListObjectsRegs PpuB_ListObjectsRegs
 #define Ppu_ListObjectsAsyncOk PpuB_ListObjectsAsyncOk
+#define Ppu_ListView PpuB_ListView
+#define Ppu_ListRectOn PpuB_ListRectOn
+#define Ppu_ListClipView PpuB_ListClipView
 #define gListObjHidden gListObjHiddenB
 #define Ppu_RenderObjBarLine PpuB_RenderObjBarLine
 #define gPortWideBg gPortWideBgB

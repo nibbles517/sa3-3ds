@@ -90,6 +90,10 @@ void GpuList_Begin(int w, int h)
     l->backdrop = 0;
     l->bdSecond = 0;
     l->border = 0;
+    l->rect[0] = l->rect[1] = 0;
+    l->rect[2] = (int16_t)w;
+    l->rect[3] = (int16_t)h;
+    l->outside = 0;
     l->eva = 16;
     l->evb = 0;
     l->quadCount = 0;
@@ -444,6 +448,12 @@ void GpuList_BgLine(int line, int bg, uint16_t key, int flags, int y, int x0, in
         sx += n;
         x = 0;
     }
+}
+
+void GpuList_BgStretch(int line, int bg, uint16_t key, int flags, int y, int x0, int xa, int xb)
+{
+    if (xb > xa)
+        Add(line, bg, GTEX_BG0 + bg, key, flags | GQ_STRETCH, xa, xb - xa, x0, y);
 }
 
 // sa3-3ds: the backdrop in its colour as it is, xa..xb of the line, behind
@@ -908,6 +918,13 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
         for (int x = 0; x < l->w; x++)
             dst[y * stride + x] = l->backdrop;
     memset(second, l->bdSecond, (size_t)l->w * l->h);
+    for (int y = 0; y < l->h; y++) // (sa3-3ds: outside the backdrop's rectangle)
+        for (int x = 0; x < l->w; x++)
+            if (x < l->rect[0] || x >= l->rect[2] || y < l->rect[1] || y >= l->rect[3]) {
+                dst[y * stride + x] = l->outside;
+                fadeMark[y * l->w + x] = 0;
+                second[y * l->w + x] = 0;
+            }
     GpuList_NoFadeMark(l, fadeMark, 0);
 
     for (int n = 0; n < count; n++) {
@@ -925,7 +942,7 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                 if (x < 0 || x >= l->w)
                     continue;
                 uint16_t t = q->tex >= GTEX_AFF2 ? AffTexel(l, q, i, j)
-                                                 : Texel(q->tex, q->sx + ((q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
+                                                 : Texel(q->tex, q->sx + ((q->flags & GQ_STRETCH) ? 0 : (q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
                 if (t & 0x8000)
                     continue;
                 if ((q->flags & GQ_BLEND) && sec[x]) {

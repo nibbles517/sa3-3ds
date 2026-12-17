@@ -25,6 +25,10 @@ int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async)
 void Ppu_ListObjectsWork(void);
 int Ppu_ListObjectsJoin(void);
 int Ppu_ListClipObjects(void);
+void Ppu_ListView(int oy, int gameH, int bars); // (pmd/ppu.c: sa3-3ds, the framed and letterboxed views)
+int Ppu_ListRectOn(void);
+int Ppu_ListClipView(void);
+void Ppu_ListSetRect(int x0, int y0, int x1, int y1, uint16_t outside); // (pmd/listframe.c)
 void Ppu_ListBegin(int w, int h);
 void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH);
 extern int gPortListMode;
@@ -553,6 +557,11 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     int twoPhase = __atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) != 0 && sListOk;
     if (!twoPhase)
         PrepareJobFinish();
+    // (sa3-3ds: the framed and letterboxed views' lines, the GBA screen's
+    // and those above and below it: described after, from their registers)
+    int describeAfter = sListOk && (twoPhase || framed || bars);
+    if (sListOk)
+        Ppu_ListView(oy, DISPLAY_HEIGHT, bars);
 
     int ver = 0, ok = 1;
     memcpy(sPalV[0], PLTT, PLTT_SIZE);
@@ -604,7 +613,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         TrackLine(j, 0);
         uint64_t tc = ticks ? ticks() : 0;
         tSnap += tc - tb;
-        if (sListOk && !twoPhase) { // (the drawing list: the line described, from the live registers)
+        if (sListOk && !describeAfter) { // (the drawing list: the line described, from the live registers)
             if (ver != 0) {
                 Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
                 sListOk = 0;
@@ -648,13 +657,16 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         if (ticks)
             tIntr += ticks() - te;
     }
-    if (twoPhase) { // (sa3-3ds: the cache prepared (waited for: the other core's), the lines described)
+    if (describeAfter) { // (sa3-3ds: the cache prepared (waited for: the other core's), the lines described)
         uint64_t tw = ticks ? ticks() : 0;
-        PrepareJobFinish();
+        if (twoPhase)
+            PrepareJobFinish();
         uint64_t tx = ticks ? ticks() : 0;
         sProf[PROF_PREPARE] += tx - tw;
-        for (int line = 0; line < DISPLAY_HEIGHT && sListOk; line++) {
-            struct LineJob *j = &sJobs[line + oy];
+        // (the framed view: every line of the output; the letterbox: the game's)
+        int s0 = framed ? 0 : oy, s1 = framed ? outH : oy + DISPLAY_HEIGHT;
+        for (int s = s0; s < s1 && sListOk; s++) {
+            struct LineJob *j = &sJobs[s];
             if (j->palVer != 0) {
                 Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
                 sListOk = 0;
@@ -663,7 +675,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             Ppu_SetLineRegs(j->regs);
             if (gPortWideView)
                 SetWideMapsFrom(j->regs);
-            if (line == 0) { // (the sprites: on the other core, if it can, while the lines are described here)
+            if (s == s0) { // (the sprites: on the other core, if it can, while the lines are described here)
                 int async;
                 sListOk = Ppu_ListObjectsStart(outH, j->regs, gPortSplitHelper, &async);
                 if (async && gPortSplitHelper) {
@@ -673,7 +685,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             }
             if (sListOk) {
                 Ppu_ListAffine(j->affX, j->affY);
-                sListOk = Ppu_ListLine(line);
+                sListOk = Ppu_ListLine(j->gameLine);
             }
         }
         Ppu_SetLineRegs(NULL);
@@ -687,6 +699,19 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             sListOk = 0;
         if (sListOk && !Ppu_ListClipObjects()) // (sa3-3ds: where the windows hide the sprites)
             sListOk = 0;
+        if (sListOk && !Ppu_ListClipView()) // (sa3-3ds: where the framed and letterboxed views show them)
+            sListOk = 0;
+        if (sListOk && (bars || (framed && Ppu_ListRectOn()))) {
+            // (sa3-3ds: the backdrop only on the game's part; past it black,
+            // or the framed view's fill, unfaded, as drawn here below)
+            int ox = framed ? (outW - DISPLAY_WIDTH) / 2 : 0;
+            uint16_t outside = 0;
+            if (framed && gPortFramedFill) {
+                uint16_t bd = sPostBackdrop;
+                outside = DecorColor(bd & 31, (bd >> 5) & 31, (bd >> 10) & 31);
+            }
+            Ppu_ListSetRect(ox, oy, ox + DISPLAY_WIDTH, oy + DISPLAY_HEIGHT, outside);
+        }
         if (ticks)
             tList += ticks() - tj;
     }
@@ -764,6 +789,17 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     memcpy(REG_BASE, live, SPLIT_REGS);
 }
 
+// sa3-3ds: whether the drawing list can take the view (the framed view's
+// zoom, Special Stage floor lines and picture frame: not), as
+// Ppu_DrawFramePmd decides it, from the live registers
+static int ListableView(void)
+{
+    if (!gPortFramedView || gPortWideView)
+        return 1;
+    int zoom = gPortFramedZoom > 1 && *(u16 *)&REG_BASE[0x08] == gPortFramedZoomCnt;
+    return !zoom && !gPortFramedBg2LinesOn && !gPortFramedDecor;
+}
+
 // sa3-3ds: before the other core starts its frame (platform.c), a frame to
 // be drawn: if the drawing list will be tried, its background cache given
 // to the other core (as Ppu_DrawFramePmd would prepare it; the same tests)
@@ -773,8 +809,8 @@ void Ppu_FrameEarly(void)
     __atomic_store_n(&sPrepJob, 0, __ATOMIC_RELAXED);
     if (gPortHoldFrames > 0 || gPortBlackFrames > 0 || sDumpWanted || !gPortListMode || sSplitSeqFrames != 0)
         return;
-    if ((gPortFramedView && !gPortWideView) || (gPortWideView && gPortLetterbox))
-        return; // (framed, letterboxed: not listed)
+    if (!ListableView())
+        return; // (not listed)
     SetWideMaps();
     memcpy(sPrepRegs, REG_BASE, SPLIT_REGS);
     memcpy(sPrepPal, PLTT, sizeof(sPrepPal));
@@ -822,7 +858,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
     // (a frame the GPU will draw, if its list works out: the palette
     // animations' marks for this renderer's colours later, bgcache.c)
     if (__atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) == 0) {
-        gBgCacheDeferPal = !dump && gPortListMode == 3 && sSplitSeqFrames == 0 && !framed && !bars
+        gBgCacheDeferPal = !dump && gPortListMode == 3 && sSplitSeqFrames == 0 && ListableView()
                            && gPortBlackFrames <= 0;
         BgCache_Prepare(REG_BASE, gPortWideView); // (before the first line)
     }
@@ -853,7 +889,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
     int listMode = dump ? 0 : gPortListMode;
     if (!dump && (gPortSplitHelper || gPortSplitTest || listMode) && sSplitSeqFrames == 0) {
         sSplitZoom = zoom;
-        sListOk = listMode && !framed && !bars && !zoom && gPortBlackFrames <= 0;
+        sListOk = listMode && !zoom && !bg2Lines && !(framed && gPortFramedDecor) && gPortBlackFrames <= 0;
         if (listMode)
             Ppu_ListBegin(outW, outH);
         DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines, zoomNoObj ? sNoObj : NULL);
