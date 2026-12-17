@@ -1964,6 +1964,8 @@ void Ppu_ListAffine(const int32_t x[2], const int32_t y[2])
 // oy, the game's gameH lines; bars: the letterbox's (above and below them,
 // only the HUD's sprites: Ppu_ListClipView)
 static int sListFirst, sListGameH = GBA_H, sListBars, sListRectOn;
+static uint16_t sListAlphaReg[GPU_MAX_ALPHA]; // (BLDALPHA of the list's alphaEva/Evb entries)
+static uint8_t gListLineAlpha[SCREEN_H_MAX + 1]; // (each output line's entry)
 static int sListPrevGl[4];
 static uint8_t sObjBar[128]; // (shown in the bars: a HUD sprite wholly outside the game's lines)
 void Ppu_ListView(int oy, int gameH, int bars)
@@ -2019,7 +2021,7 @@ static int FramedGl(int b, int line, int rectOn)
 int Ppu_ListLine(int line)
 {
     static uint8_t wm[W] __attribute__((aligned(4)));
-    static uint16_t sBld0, sAlpha0; // (the sprites were listed with line 0's)
+    static uint16_t sBld0; // (the sprites were listed with line 0's)
     uint16_t dispcnt = R16(0x00);
     GpuList *l = &gGpuList;
     sPalTBuilt = 0;
@@ -2094,12 +2096,34 @@ int Ppu_ListLine(int line)
         l->bdSecond = (second >> 5) & 1;
         l->eva = (uint8_t)(eva > 16 ? 16 : eva);
         l->evb = (uint8_t)(evb > 16 ? 16 : evb);
+        l->alphaEva[0] = l->eva;
+        l->alphaEvb[0] = l->evb;
+        l->alphaN = 1;
+        sListAlphaReg[0] = bldalpha;
+        gGpuListAlpha = 0;
+        memset(gListLineAlpha, 0, sizeof(gListLineAlpha));
         sObjBits = dispcnt & 0x1040;
         sBld0 = bldcnt;
-        sAlpha0 = bldalpha;
     }
     else if ((dispcnt & 0x1040) != sObjBits) { l->fallback = GPU_WHY_OBJ_CHANGE; return 0; }
-    else if (bldcnt != sBld0 || ((effect == 1 || sListSemi) && bldalpha != sAlpha0)) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    else if (bldcnt != sBld0) { l->fallback = GPU_WHY_EFFECT; return 0; }
+    else if ((effect == 1 || sListSemi) && bldalpha != sListAlphaReg[gGpuListAlpha]) {
+        // (sa3-3ds: the blending's amounts changed down the screen: the
+        // rectangles from here on with these, an entry of the list's table)
+        int k = 0;
+        while (k < l->alphaN && sListAlphaReg[k] != bldalpha) k++;
+        if (k == l->alphaN) {
+            if (k == GPU_MAX_ALPHA) { l->fallback = GPU_WHY_EFFECT; return 0; }
+            int eva = bldalpha & 0x1F, evb = (bldalpha >> 8) & 0x1F;
+            l->alphaEva[k] = (uint8_t)(eva > 16 ? 16 : eva);
+            l->alphaEvb[k] = (uint8_t)(evb > 16 ? 16 : evb);
+            sListAlphaReg[k] = bldalpha;
+            l->alphaN++;
+        }
+        gGpuListAlpha = (uint8_t)k;
+    }
+    if (ol >= 0 && ol <= SCREEN_H_MAX)
+        gListLineAlpha[ol] = gGpuListAlpha; // (the sprites' pieces: Ppu_ListClipView)
 
     // The line's window mask, as runs of the same value (the last line's,
     // when what makes the mask is the same)
@@ -2805,6 +2829,41 @@ int Ppu_ListClipView(void)
 {
     GpuList *l = &gGpuList;
     int framedClip = sFramed && (sListRectOn || gPortFramedBg[4] != PORT_FRAME_WRAP);
+    if (l->alphaN > 1) {
+        // (blended sprites: in pieces where the lines' blending amounts
+        // change, each piece with its lines')
+        int n = l->quadCount;
+        for (int i = 0; i < n; i++) {
+            GpuQuad *q = &l->quads[i];
+            if (q->tex != GTEX_OBJ || !(q->flags & GQ_BLEND) || q->h <= 0)
+                continue;
+            GpuQuad whole = *q;
+            int y0 = whole.dy < 0 ? 0 : whole.dy, y1 = whole.dy + whole.h > l->h ? l->h : whole.dy + whole.h;
+            if (y0 >= y1)
+                continue;
+            int first = 1;
+            for (int a = y0; a < y1;) {
+                int b = a + 1;
+                while (b < y1 && gListLineAlpha[b] == gListLineAlpha[a])
+                    b++;
+                GpuQuad *p = q;
+                if (!first) {
+                    if (l->quadCount >= GPU_MAX_QUADS)
+                        return 0;
+                    p = &l->quads[l->quadCount++];
+                }
+                *p = whole;
+                // (the first piece from the rectangle's top, the last to its bottom: off the picture too)
+                int pa = first ? whole.dy : a, pb = b == y1 ? whole.dy + whole.h : b;
+                p->dy = (int16_t)pa;
+                p->h = (int16_t)(pb - pa);
+                p->sy = (int16_t)((whole.flags & GQ_VFLIP) ? whole.sy + (whole.dy + whole.h) - pb : whole.sy + (pa - whole.dy));
+                p->alpha = gListLineAlpha[a];
+                first = 0;
+                a = b;
+            }
+        }
+    }
     if (!framedClip && !sListBars)
         return 1;
     for (int i = 0; i < l->quadCount; i++) {

@@ -803,13 +803,14 @@ static int ListableView(void)
 // sa3-3ds: before the other core starts its frame (platform.c), a frame to
 // be drawn: if the drawing list will be tried, its background cache given
 // to the other core (as Ppu_DrawFramePmd would prepare it; the same tests)
+int gPortEarlyPrepOff; // (sa3-3ds: the 3DS's test switch: the cache prepared on this core)
 void Ppu_FrameEarly(void)
 {
     extern int gPortHoldFrames, gPortBlackFrames;
     __atomic_store_n(&sPrepJob, 0, __ATOMIC_RELAXED);
     if (gPortHoldFrames > 0 || gPortBlackFrames > 0 || sDumpWanted || !gPortListMode || sSplitSeqFrames != 0)
         return;
-    if (!ListableView())
+    if (!ListableView() || gPortEarlyPrepOff)
         return; // (not listed)
     SetWideMaps();
     memcpy(sPrepRegs, REG_BASE, SPLIT_REGS);

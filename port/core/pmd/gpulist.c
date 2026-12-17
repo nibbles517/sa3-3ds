@@ -17,6 +17,7 @@ uint16_t gPortPalBase[512], gPortPalValue[512] = { [0 ... 511] = 0x8000 };
 PortPalFade gPortPalFade[512];
 uint16_t gGpuStrip[GPU_STRIP_ROWS][GPU_STRIP_W];
 uint16_t gGpuObj[GPU_OBJ_H][GPU_OBJ_W];
+uint8_t gGpuListAlpha;
 
 const char *const gGpuWhy[GPU_WHY_COUNT] = {
     "none", "blank", "mode", "window", "effect", "obj-change", "obj-affine", "obj-semi", "obj-mosaic", "full", "obj-window", "obj-full", "strip-full", "palette", "vram", "fade-semi", "fade-lines", "fade-obj",
@@ -96,6 +97,10 @@ void GpuList_Begin(int w, int h)
     l->outside = 0;
     l->eva = 16;
     l->evb = 0;
+    l->alphaN = 1;
+    l->alphaEva[0] = 16;
+    l->alphaEvb[0] = 0;
+    gGpuListAlpha = 0;
     l->quadCount = 0;
     l->stripRows = 0;
     l->frame++;
@@ -224,6 +229,7 @@ void GpuList_AffLine(int line, int i, uint16_t key, int flags, int xa, int xb, i
         GpuQuad *q = &l->quads[sAffPrev[i][k]];
         const GpuAffQuad *a = &l->aff[q->sx];
         if (q->dy + q->h == line && q->dx == xa && q->w == xb - xa && q->key == key && q->flags == flags
+            && q->alpha == gGpuListAlpha
             && a->pa == pa && a->pb == pb && a->pc == pc && a->pd == pd
             && a->x + (int32_t)pb * q->h == x && a->y + (int32_t)pd * q->h == y) {
             q->h++;
@@ -239,6 +245,7 @@ void GpuList_AffLine(int line, int i, uint16_t key, int flags, int xa, int xb, i
     GpuAffQuad *a = &l->aff[l->affN];
     a->x = x; a->y = y; a->pa = pa; a->pb = pb; a->pc = pc; a->pd = pd;
     GpuQuad *q = &l->quads[l->quadCount];
+    q->alpha = gGpuListAlpha;
     q->tex = (uint8_t)(GTEX_AFF2 + i);
     q->flags = (uint8_t)flags;
     q->key = key;
@@ -340,7 +347,7 @@ static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int 
     if (dx >= 0 && dx < 512 && sDxStamp[bg][dx] == (l->frame << 10 | (uint32_t)(line - 1))) {
         GpuQuad *q = &l->quads[sDxQuad[bg][dx]];
         if (q->sx == sx && q->w == w && q->tex == tex && q->key == key && q->flags == flags && q->dy + q->h == line
-            && q->sy + q->h == sy) {
+            && q->sy + q->h == sy && q->alpha == gGpuListAlpha) {
             q->h++;
             sDxStamp[bg][dx] = l->frame << 10 | (uint32_t)line;
             Record(line, bg, sDxQuad[bg][dx]);
@@ -352,6 +359,7 @@ static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int 
         return;
     }
     GpuQuad *q = &l->quads[l->quadCount];
+    q->alpha = gGpuListAlpha;
     q->tex = (uint8_t)tex;
     q->flags = (uint8_t)flags;
     q->key = key;
@@ -492,10 +500,12 @@ void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t
 }
 
 // The sprite slots: class c (64, 32, 16, 8 pixels) takes a quarter of the
-// texture: (0,0), (256,0), (0,256), (256,256); its slots in rows of 256 / size.
+// texture (sa3-3ds: 1024 x 512): 64s at (0,0) 512 x 256, 32s at (512,0)
+// 512 x 384, 16s at (0,256) 512 x 256, 8s at (512,384) 512 x 128; its slots
+// in rows of 512 / size.
 GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
-static const int sClassFirst[4] = { 0, 16, 80, 336 }, sClassCount[4] = { 16, 64, 256, 1024 };
-static const int sClassSize[4] = { 64, 32, 16, 8 }, sClassX[4] = { 0, 256, 0, 256 }, sClassY[4] = { 0, 0, 256, 256 };
+static const int sClassFirst[4] = { 0, 32, 224, 736 }, sClassCount[4] = { 32, 192, 512, 1024 };
+static const int sClassSize[4] = { 64, 32, 16, 8 }, sClassX[4] = { 0, 512, 0, 512 }, sClassY[4] = { 0, 0, 256, 384 };
 // A hash of looks to slots (index + 1; stale ones are skipped by comparing
 // the look); made again when too full of stale ones
 #define OBJ_HASH 4096
@@ -620,7 +630,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
             return NULL;
         }
         GpuObjSlot *s = &gGpuObjSlots[slot];
-        int k = slot - sClassFirst[c], perRow = 256 / sClassSize[c];
+        int k = slot - sClassFirst[c], perRow = 512 / sClassSize[c];
         s->look = look;
         s->x = (uint16_t)(sClassX[c] + (k % perRow) * sClassSize[c]);
         s->y = (uint16_t)(sClassY[c] + (k / perRow) * sClassSize[c]);
@@ -633,6 +643,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
     s->bank = bank;
     GpuQuad *q = &l->quads[(*gGpuObjCount)++];
     q->tex = GTEX_OBJ;
+    q->alpha = 0; // (sa3-3ds: the lines' later, Ppu_ListClipView)
     q->flags = (uint8_t)flags;
     q->key = key;
     q->dx = (int16_t)x;
@@ -946,7 +957,7 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                 if (t & 0x8000)
                     continue;
                 if ((q->flags & GQ_BLEND) && sec[x]) {
-                    d[x] = Blend(t, d[x], l->eva, l->evb);
+                    d[x] = Blend(t, d[x], l->alphaEva[q->alpha], l->alphaEvb[q->alpha]);
                     fadeMark[y * l->w + x] = 0; // (sa3-3ds: blended: not faded, as the GBA)
                 } else {
                     d[x] = t;

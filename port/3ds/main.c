@@ -46,6 +46,11 @@ static void LogWrite(void);
 static int sAudioOn;
 static int sScaled = 1; // 1.5x (Y switches to 1:1)
 static int sSkipOn = 1; // frame skip (touching the bottom screen switches it)
+// (sa3-3ds: a test switch, the bottom screen's bottom-left corner: 0 normal;
+// 1 the background cache not prepared on core 1 (Ppu_FrameEarly); 2 every
+// frame drawn by the CPU (no drawing list))
+static int sDebugDraw;
+extern int gPortEarlyPrepOff; // (ppu_frame.c)
 static int sDumpNote;   // the status line about frame dumps: 1 asked for, 2 saved, 3 failed
 static int sDumpNum;    // the last dump's number
 static bool sGpu;       // the GPU puts the picture on the screen (else the CPU copies it)
@@ -771,7 +776,7 @@ void Backend_Present(const uint16_t *frame, int width, int height)
 
 int Backend_GpuListMode(void)
 {
-    return sGpu && sGpuDraw ? 3 : 0;
+    return sGpu && sGpuDraw && sDebugDraw != 2 ? 3 : 0;
 }
 
 // The frame's drawing list (width x height), drawn by the GPU where the
@@ -873,6 +878,7 @@ static void PrintStatus(void)
         printf("Corner : \x1b[31mcouldn't save the dump\x1b[0m        \n");
     else
         printf("Corner : frame dump (bottom right)    \n");
+    printf("Test   : %s (bottom left)\n", sDebugDraw == 0 ? "normal           " : sDebugDraw == 1 ? "cache: main core " : "CPU drawing      ");
     printf("HOME   : exit\n\n");
     printf("Speed  : %5.1f fps   \n", (double)sFps);
     printf("Drawn  : %5.1f fps   \n", (double)sDrawnFps);
@@ -901,7 +907,11 @@ uint16_t Backend_PollKeys(void)
     if (down & KEY_TOUCH) {
         touchPosition t;
         hidTouchRead(&t);
-        if (t.px >= 240 && t.py >= 180) {
+        if (t.px < 80 && t.py >= 180) { // the bottom-left corner: the test switch
+            sDebugDraw = (sDebugDraw + 1) % 3;
+            gPortEarlyPrepOff = sDebugDraw == 1;
+            Backend_Log("test switch: %s", sDebugDraw == 0 ? "normal" : sDebugDraw == 1 ? "cache on main core" : "CPU drawing");
+        } else if (t.px >= 240 && t.py >= 180) {
             Port_RequestDump(); // the bottom-right corner: a frame dump
             sDumpNote = 1;
         } else {

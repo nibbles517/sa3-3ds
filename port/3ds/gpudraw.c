@@ -35,7 +35,8 @@
 
 void Backend_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-#define GL_TEX 512 // every list texture is 512x512
+#define GL_TEX 512 // every list texture is 512x512 (sa3-3ds: but the sprites')
+#define GL_OBJ_W GPU_OBJ_W // (sa3-3ds: the sprite texture's width; 512 high)
 static C3D_Tex sGlBg[4], sGlStrip, sGlObj;
 static C3D_Tex sGlAff[2]; // (sa3-3ds: the affine backgrounds' planes, gGpuAff: made at their size when shown)
 static int sGlAffSize[2];
@@ -98,14 +99,15 @@ bool GpuDraw_Init(int projLoc)
             sGlPair[y][k] = (uint8_t)(sGlMorton[y][2 * k] >> 1);
     C3D_Tex *all[6] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj };
     for (int i = 0; i < 6; i++) {
-        if (!C3D_TexInit(all[i], GL_TEX, GL_TEX, GPU_RGBA5551)) { // (linear memory)
+        int texW = all[i] == &sGlObj ? GL_OBJ_W : GL_TEX;
+        if (!C3D_TexInit(all[i], texW, GL_TEX, GPU_RGBA5551)) { // (linear memory)
             Backend_Log("gpu drawing: not available (no memory for its textures)");
             for (int k = 0; k < i; k++)
                 C3D_TexDelete(all[k]);
             return false;
         }
-        memset(all[i]->data, 0, GL_TEX * GL_TEX * 2);
-        GlFlushRange(all[i]->data, GL_TEX * GL_TEX * 2);
+        memset(all[i]->data, 0, (size_t)texW * GL_TEX * 2);
+        GlFlushRange(all[i]->data, texW * GL_TEX * 2);
         C3D_TexSetFilter(all[i], GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetWrap(all[i], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     }
@@ -158,7 +160,7 @@ static void GlFlush(C3D_Tex *t)
 {
     if (sGlHi > sGlLo) {
         u64 t0 = svcGetSystemTick();
-        GlFlushRange((uint16_t *)t->data + sGlLo * GL_TEX, (sGlHi - sGlLo) * GL_TEX * 2);
+        GlFlushRange((uint16_t *)t->data + sGlLo * t->width, (sGlHi - sGlLo) * t->width * 2);
         sGlFrameFlush += svcGetSystemTick() - t0;
     }
     sGlLo = GL_TEX;
@@ -186,6 +188,11 @@ static uint16_t sGlLut16[256], sGlLut256[256];
 static inline uint16_t *GlTile(uint16_t *tex, int tx, int ty)
 {
     return tex + (((sGlFlip ? GL_TEX / 8 - 1 - ty : ty) * (GL_TEX / 8) + tx) << 6);
+}
+// (sa3-3ds: ... of the sprite texture, GL_OBJ_W wide)
+static inline uint16_t *GlObjTile(uint16_t *tex, int tx, int ty)
+{
+    return tex + (((sGlFlip ? GL_TEX / 8 - 1 - ty : ty) * (GL_OBJ_W / 8) + tx) << 6);
 }
 
 // The colours each background tile in the GPU's textures uses (made when
@@ -556,7 +563,7 @@ static void GpuListUpload(const GpuList *l)
                         buf32[m[k]] = ta | (tb << 16);
                     }
                 }
-                memcpy(GlTile(obj, tx, ty), buf32, sizeof(buf32));
+                memcpy(GlObjTile(obj, tx, ty), buf32, sizeof(buf32));
                 sSumObjTiles++;
             }
         GlTouch(o->y, o->y + o->h);
@@ -757,8 +764,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     int prefadedNow = -1;
     C3D_AlphaTest(true, GPU_GREATER, 0);
     sGlState = -1;
-    unsigned eva = l->eva * 255 / 16, evb = l->evb * 255 / 16;
-    C3D_BlendingColor((evb << 24) | (eva << 16) | (eva << 8) | eva);
+    int alphaNow = -1; // (sa3-3ds: the blending amounts set: the list's alphaEva/Evb[n])
 
     // Back to front: the keys from the largest down (each key's in the order added)
     memset(start, 0, sizeof(start));
@@ -778,7 +784,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     // them all), as overlapping ones must be drawn in their order
     typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1, u2, v2; } GlRect; // (u2, v2: the bottom left's, u1, v1 the top right's: an affine plane's; else u0, v1 / u1, v0)
     static GlRect batch[128];
-    int bn = 0, bTex = -1, bFlags = 0, bKey = -1, boundTex = -1;
+    int bn = 0, bTex = -1, bFlags = 0, bKey = -1, bAlpha = 0, boundTex = -1;
 #define GL_FLUSH_BATCH() do { \
         if (bn) { \
             if (bTex != boundTex) { C3D_TexBind(0, texs[bTex]); boundTex = bTex; } \
@@ -814,8 +820,14 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                     GlSetBlend(false, ((bFlags & GQ_SECOND) ? 1 : 0) | fadeBit, GPU_ALWAYS, GPU_STENCIL_REPLACE); \
                 else if (pass == 0) /* a first target over what isn't a second one: as it is (faded as it is) */ \
                     GlSetBlend(false, fadeBit, GPU_EQUAL, GPU_STENCIL_REPLACE); \
-                else /* ... over a second target: blended, and the flags cleared (not faded) */ \
+                else { /* ... over a second target: blended, and the flags cleared (not faded) */ \
+                    if (bAlpha != alphaNow) { \
+                        unsigned eva = l->alphaEva[bAlpha] * 255 / 16, evb = l->alphaEvb[bAlpha] * 255 / 16; \
+                        C3D_BlendingColor((evb << 24) | (eva << 16) | (eva << 8) | eva); \
+                        alphaNow = bAlpha; \
+                    } \
                     GlSetBlend(true, 1, GPU_EQUAL, GPU_STENCIL_ZERO); \
+                } \
                 C3D_DrawArrays(GPU_TRIANGLES, first, bn * 6); \
             } \
             bn = 0; \
@@ -837,10 +849,11 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         if (q->flags & GQ_VFLIP) { t0 = q->sy + (dy1 - cy0); t1 = q->sy + (dy1 - cy1); }
         else                     { t0 = q->sy + (cy0 - dy0); t1 = q->sy + (cy1 - dy0); }
         int flags = q->flags & (GQ_BLEND | GQ_SECOND | GQ_PREFADED);
-        if (bn && (q->tex != bTex || flags != bFlags || ((flags & GQ_BLEND) && q->key != bKey)
+        if (bn && (q->tex != bTex || flags != bFlags || ((flags & GQ_BLEND) && (q->key != bKey || q->alpha != bAlpha))
                    || bn == (int)(sizeof(batch) / sizeof(batch[0]))))
             GL_FLUSH_BATCH();
         bTex = q->tex;
+        bAlpha = q->alpha;
         bFlags = flags;
         bKey = q->key;
         GlRect *r = &batch[bn++];
@@ -867,7 +880,8 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             r->u2 = (X + a->pb * h) / S;       r->v2 = (Y + a->pd * h) / S;
             continue;
         }
-        r->u0 = (float)u0 / GL_TEX; r->u1 = (float)u1 / GL_TEX; r->v0 = GlV(t0); r->v1 = GlV(t1);
+        float texW = q->tex == GTEX_OBJ ? (float)GL_OBJ_W : (float)GL_TEX; // (sa3-3ds: the sprites' is wider)
+        r->u0 = (float)u0 / texW; r->u1 = (float)u1 / texW; r->v0 = GlV(t0); r->v1 = GlV(t1);
         if (q->flags & GQ_STRETCH) { // (sa3-3ds: one texel column all along: within it)
             r->u0 = ((float)q->sx + 0.25f) / GL_TEX;
             r->u1 = ((float)q->sx + 0.75f) / GL_TEX;

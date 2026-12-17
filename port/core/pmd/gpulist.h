@@ -54,7 +54,7 @@ enum {
 #define GPU_STRIP_W 512
 #define GPU_STRIP_ROWS 512
 #define GPU_MAX_NOFADE 512
-#define GPU_OBJ_W 512
+#define GPU_OBJ_W 1024 // (sa3-3ds: twice as wide: the Options screen's rows filled the 32s)
 #define GPU_OBJ_H 512
 #define GPU_MAX_QUADS 4096
 #define GPU_MAX_AFF 1024
@@ -68,6 +68,7 @@ typedef struct {
     int16_t dx, dy;    // where on the picture (sprites can start off it)
     int16_t w, h;
     int16_t sx, sy;    // the texture's texel at the rectangle's top left (before flips)
+    uint8_t alpha;     // (sa3-3ds) its blending's amounts: the list's alphaEva/Evb[alpha]
 } GpuQuad;
 
 // sa3-3ds: an affine background's rectangle: the plane's point (8 bits of
@@ -101,6 +102,11 @@ typedef struct {
     uint16_t backdrop; // BGR555
     uint8_t bdSecond;  // the backdrop is a second target
     uint8_t eva, evb;  // alpha blending's amounts (0-16)
+    // sa3-3ds: ... each rectangle's (GpuQuad.alpha: BLDALPHA changing down
+    // the screen, the Options screen's rows); [0] eva, evb's
+#define GPU_MAX_ALPHA 16
+    int alphaN;
+    uint8_t alphaEva[GPU_MAX_ALPHA], alphaEvb[GPU_MAX_ALPHA];
     uint16_t base[512];// the base palette (BGR555): what the textures are coloured from
     PortPalFade fade;  // ... and the fade on it (mul 256, add 0: none)
     int fadeOn;        // (the fade isn't none)
@@ -150,6 +156,7 @@ extern const char *const gGpuWhy[GPU_WHY_COUNT];
 enum { GPU_PAL_STEADY, GPU_PAL_FADE, GPU_PAL_OTHER }; // the palettes: as their base; a fade of it; neither
 
 extern GpuList gGpuList;
+extern uint8_t gGpuListAlpha; // (sa3-3ds: the blending amounts' index for the rectangles the lines add now)
 extern uint16_t gGpuStrip[GPU_STRIP_ROWS][GPU_STRIP_W];
 extern uint16_t gGpuObj[GPU_OBJ_H][GPU_OBJ_W]; // OBJ colour numbers (0-255), 0x8000: transparent
 
@@ -204,8 +211,8 @@ static inline uint32_t GpuObjLook(unsigned tile, int shape, int size, int color2
 }
 
 // The sprite texture's slots: four size classes (64, 32, 16, 8 pixels), a
-// quarter of the texture each
-#define GPU_OBJ_SLOTS (16 + 64 + 256 + 1024)
+// part of the texture each (sa3-3ds: 1024 x 512: 32, 192, 512 and 1024 slots)
+#define GPU_OBJ_SLOTS (32 + 192 + 512 + 1024)
 typedef struct {
     uint32_t look;     // (0: free)
     uint32_t used;     // the frame it was last shown
