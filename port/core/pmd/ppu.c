@@ -1980,6 +1980,21 @@ int Ppu_ListRectOn(void)
     return sFramed && sListRectOn;
 }
 
+// sa3-3ds: an affine background's colour number at plane point (fx, fy)
+// (8 bits of fraction), as RenderAffineBg reads it (no mosaic); 0: clear
+static unsigned AffSample(int bg, int32_t fx, int32_t fy)
+{
+    uint16_t cnt = R16(0x08 + bg * 2);
+    int sizePx = 128 << ((cnt >> 14) & 3);
+    int x = fx >> 8, y = fy >> 8;
+    if ((cnt >> 13) & 1) { x &= sizePx - 1; y &= sizePx - 1; }
+    else if (x < 0 || y < 0 || x >= sizePx || y >= sizePx) return 0;
+    unsigned mapOff = ((cnt >> 8) & 0x1F) * 0x800 + (y >> 3) * (sizePx >> 3) + (x >> 3);
+    unsigned tile = mapOff < 0x10000 ? gPortVram[mapOff] : 0;
+    unsigned a = ((cnt >> 2) & 3) * 0x4000 + tile * 64 + (y & 7) * 8 + (x & 7);
+    return a < 0x10000 ? gPortVram[a] : 0;
+}
+
 #define GL_NONE (-9999)
 // The framed view: the game line a text background shows on game line
 // `line` (its mode up and down: FramedTextBg), GL_NONE: none
@@ -2035,6 +2050,8 @@ int Ppu_ListLine(int line)
             framedContig &= contig[b];
             sListPrevGl[b] = glNow[b];
         }
+        if (gPortFramedBg2LinesOn) // (the floor's ends filled on some lines: each line its own)
+            framedContig = 0;
     }
     if (dispcnt & 0x8000) { l->fallback = GPU_WHY_WINDOW; return 0; } // (the object window)
     uint16_t bldcnt = R16(0x50), bldalpha = R16(0x52);
@@ -2251,10 +2268,31 @@ int Ppu_ListLine(int line)
             uint16_t key = GpuKeyBg(cnt & 3, b);
             int16_t pa = (int16_t)R16(0x20 + i * 0x10), pb = (int16_t)R16(0x22 + i * 0x10);
             int16_t pc = (int16_t)R16(0x24 + i * 0x10), pd = (int16_t)R16(0x26 + i * 0x10);
-            int affA = visA, affB = visB;
+            int affA = visA, affB = visB, mirror = 0, fillL = -1, fillR = -1;
             if (sFramed) { // (sa3-3ds: as FramedAffineClip)
+                if (rectOn && (line < 0 || line >= GBA_H))
+                    continue;
                 if ((FramedMode(b) & 15) == PORT_FRAME_WRAP) {
-                    if (line < gPortFramedAffineSplit[i] || (b == 2 && gPortFramedBg2LinesOn)) { l->fallback = GPU_WHY_MODE; return 0; }
+                    if (line < gPortFramedAffineSplit[i])
+                        mirror = !rectOn; // (mirrored sideways at the GBA screen's edges)
+                    else if (b == 2 && gPortFramedBg2LinesOn) {
+                        // (the Special Stage's floor: its see-through ends
+                        // filled with the line's nearest pixel)
+                        int32_t fx = sListAffX[i] - sOx * pa, fy = sListAffY[i] - sOx * pc;
+                        int x0 = 0, x1 = sW - 1;
+                        while (x0 < sW && !AffSample(b, fx + x0 * pa, fy + x0 * pc)) x0++;
+                        if (x0 == sW)
+                            continue; // (all clear)
+                        while (x1 > x0 && !AffSample(b, fx + x1 * pa, fy + x1 * pc)) x1--;
+                        if (x0 > 0 || x1 < sW - 1) {
+                            uint16_t c0 = PAL16[AffSample(b, fx + x0 * pa, fy + x0 * pc)] & 0x7FFF;
+                            uint16_t c1 = PAL16[AffSample(b, fx + x1 * pa, fy + x1 * pc)] & 0x7FFF;
+                            for (int x = 0; x < x0; x++) sBg[b][x] = c0;
+                            for (int x = x1 + 1; x < sW; x++) sBg[b][x] = c1;
+                            fillL = x0;
+                            fillR = x1 + 1;
+                        }
+                    }
                 }
                 else if (line < 0 || line >= GBA_H)
                     continue;
@@ -2272,6 +2310,36 @@ int Ppu_ListLine(int line)
                 int a = runX[r] < affA ? affA : runX[r], e = runX[r + 1] > affB ? affB : runX[r + 1];
                 if (a >= e)
                     continue;
+                if (fillL >= 0) { // (sa3-3ds: the filled ends as the line's strip, the rest as the plane)
+                    if (a < fillL)
+                        GpuList_StripLine(ol, b, key, flags, sBg[b], a, e < fillL ? e : fillL);
+                    if (e > fillR)
+                        GpuList_StripLine(ol, b, key, flags, sBg[b], a > fillR ? a : fillR, e);
+                    if (a < fillL) a = fillL;
+                    if (e > fillR) e = fillR;
+                    if (a >= e)
+                        continue;
+                }
+                if (mirror) {
+                    // (sa3-3ds: screen x past an edge E shows the plane's
+                    // point at 2E - 1 - x: the plane stepped backwards)
+                    int L = sOx, R = sOx + GBA_W;
+                    for (int part = 0; part < 3; part++) {
+                        int pa0 = part == 0 ? 0 : part == 1 ? L : R, pb0 = part == 0 ? L : part == 1 ? R : sW;
+                        int a2 = a > pa0 ? a : pa0, e2 = e < pb0 ? e : pb0;
+                        if (a2 >= e2)
+                            continue;
+                        if (part == 1)
+                            GpuList_AffLine(ol, i, key, flags, a2, e2, sListAffX[i] + (a2 - sOx) * pa,
+                                            sListAffY[i] + (a2 - sOx) * pc, pa, pb, pc, pd);
+                        else {
+                            int m = 2 * (part == 0 ? L : R) - 1 - a2;
+                            GpuList_AffLine(ol, i, key, flags, a2, e2, sListAffX[i] + (m - sOx) * pa,
+                                            sListAffY[i] + (m - sOx) * pc, (int16_t)-pa, pb, (int16_t)-pc, pd);
+                        }
+                    }
+                    continue;
+                }
                 GpuList_AffLine(ol, i, key, flags, a, e, sListAffX[i] + (a - sOx) * pa,
                                 sListAffY[i] + (a - sOx) * pc, pa, pb, pc, pd);
             }

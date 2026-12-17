@@ -797,7 +797,7 @@ static int ListableView(void)
     if (!gPortFramedView || gPortWideView)
         return 1;
     int zoom = gPortFramedZoom > 1 && *(u16 *)&REG_BASE[0x08] == gPortFramedZoomCnt;
-    return !zoom && !gPortFramedBg2LinesOn && !gPortFramedDecor;
+    return !zoom && !gPortFramedDecor;
 }
 
 // sa3-3ds: before the other core starts its frame (platform.c), a frame to
@@ -889,7 +889,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
     int listMode = dump ? 0 : gPortListMode;
     if (!dump && (gPortSplitHelper || gPortSplitTest || listMode) && sSplitSeqFrames == 0) {
         sSplitZoom = zoom;
-        sListOk = listMode && !zoom && !bg2Lines && !(framed && gPortFramedDecor) && gPortBlackFrames <= 0;
+        sListOk = listMode && !zoom && !(framed && gPortFramedDecor) && gPortBlackFrames <= 0;
         if (listMode)
             Ppu_ListBegin(outW, outH);
         DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines, zoomNoObj ? sNoObj : NULL);
