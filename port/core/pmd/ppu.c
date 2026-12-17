@@ -1964,6 +1964,11 @@ void Ppu_ListAffine(const int32_t x[2], const int32_t y[2])
 // oy, the game's gameH lines; bars: the letterbox's (above and below them,
 // only the HUD's sprites: Ppu_ListClipView)
 static int sListFirst, sListGameH = GBA_H, sListBars, sListRectOn;
+#ifndef PPU_INSTANCE_B
+int gPortObjAffOff; // (sa3-3ds: the rotated sprites made as pictures again: the host runner's SA3HOST_OBJAFF=0)
+#else
+extern int gPortObjAffOff;
+#endif
 static uint16_t sListAlphaReg[GPU_MAX_ALPHA]; // (BLDALPHA of the list's alphaEva/Evb entries)
 static uint8_t gListLineAlpha[SCREEN_H_MAX + 1]; // (each output line's entry)
 static int sListPrevGl[4];
@@ -2584,6 +2589,13 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
     if (objFade && !(bldcnt & 0x10))
         objFlags |= GQ_PREFADED; // (not a first target: not faded)
     GpuList_ObjTiles(&gPortVram[0x10000]); // (which tiles changed: the sprites made again)
+    // sa3-3ds: rotated sprites drawn by the GPU through their matrix
+    // (GTEX_OBJAFF): not in a frame with blended sprites (their copies,
+    // below, read the sprites' pixels as rectangles)
+    int objAffOk = !(objFlags & GQ_BLEND) && !gPortObjAffOff;
+    for (int k = 0; objAffOk && k < sObjCount; k++)
+        if (((gPortOam[sObjList[k] * 8 + 1] >> 2) & 3) == 1)
+            objAffOk = 0;
 
     for (int k = 0; k < sObjCount; k++) {
         int n = sObjList[k];
@@ -2679,6 +2691,50 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                 for (int k2 = 0; k2 < 4; k2++) { hsh ^= (parts[i] >> (k2 * 8)) & 0xFF; hsh *= 16777619u; }
             look = 0x20000000u | (hsh & 0x1FFFFFFFu);
             flags &= ~(GQ_HFLIP | GQ_VFLIP); // (the matrix flips: the bits mean its number)
+            // sa3-3ds: its picture, unrotated, on a slot with clear texels
+            // around it, the GPU reading it through the matrix: made once
+            // while it turns (each angle was a new picture made here, and
+            // sent to the GPU: the main menu's turning letters)
+            int big = w > h ? w : h, slotSz = 8;
+            while (slotSz < big + 2 * GPU_OBJAFF_BORDER)
+                slotSz *= 2;
+            if (objAffOk && slotSz <= 128) {
+                int sc = slotSz == 128 ? 4 : slotSz == 64 ? 0 : slotSz == 32 ? 1 : slotSz == 16 ? 2 : 3;
+                uint32_t plook = 0x10000000u | ((unsigned)sc << 20) | (GpuObjLook(tileNum, shape, size, color256, palBank, oneD) & 0xFFFFFu);
+                int32_t X0 = pa * (-boundW / 2) + pb * (-boundH / 2) + ((w / 2) << 8);
+                int32_t Y0 = pc * (-boundW / 2) + pd * (-boundH / 2) + ((h / 2) << 8);
+                uint16_t bank = color256 ? 0xFFFF : (uint16_t)palBank;
+                int made;
+                uint16_t *d = GpuList_ObjAff(x, y, boundW, boundH, flags, GpuKeyObj(prio, n), plook, changed, bank, &made,
+                                             slotSz, w, h, X0, Y0, pa, pb, pc, pd);
+                if (made < 0) // (no slot of its size free: made the old way)
+                    goto objAffOld;
+                l->objBanks |= color256 ? 0xFFFF : (uint16_t)(1u << palBank);
+                if ((made || d != NULL) && (*gGpuObjCount) - 1 - firstQuad < 128)
+                    sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = bank;
+                if (made)
+                    continue;
+                if (d == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
+                unsigned bankBase = color256 ? 0 : palBank * 16;
+                static uint8_t ppix[64][64];
+                for (int ty = 0; ty < h; ty++) {
+                    unsigned rowTile = tileNum + (ty >> 3) * rowStride;
+                    for (int tx = 0; tx < w; tx += 8)
+                        ObjTileRow(rowTile + (tx >> 3) * tileStep, ty, color256, &ppix[ty][tx]);
+                }
+                int offX = (slotSz - w) / 2, offY = (slotSz - h) / 2;
+                for (int row = 0; row < slotSz; row++) {
+                    uint16_t *dr = d + row * GPU_OBJ_W;
+                    int ty = row - offY;
+                    for (int col = 0; col < slotSz; col++) {
+                        int tx = col - offX;
+                        unsigned idx = (ty >= 0 && ty < h && tx >= 0 && tx < w) ? ppix[ty][tx] : 0;
+                        dr[col] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
+                    }
+                }
+                continue;
+            }
+        objAffOld:
             if (boundW > 64 || boundH > 64) {
                 if (semiBgs) { l->fallback = GPU_WHY_OBJ_AFFINE; return 0; } // (the semi checks: one quad a sprite)
                 int pixReady = 0;
@@ -2868,7 +2924,7 @@ int Ppu_ListClipView(void)
         return 1;
     for (int i = 0; i < l->quadCount; i++) {
         GpuQuad *q = &l->quads[i];
-        if (q->tex != GTEX_OBJ || q->h <= 0)
+        if ((q->tex != GTEX_OBJ && q->tex != GTEX_OBJAFF) || q->h <= 0)
             continue;
         int x0 = 0, x1 = l->w, y0 = sListOy, y1 = sListOy + sListGameH;
         if (framedClip) {
@@ -2887,8 +2943,10 @@ int Ppu_ListClipView(void)
             q->h = 0;
             continue;
         }
-        q->sx = (int16_t)(q->sx + ((q->flags & GQ_HFLIP) ? cr : cl));
-        q->sy = (int16_t)(q->sy + ((q->flags & GQ_VFLIP) ? cb : ct));
+        if (q->tex == GTEX_OBJ) { // (sa3-3ds: a rotated sprite's: its record has its box)
+            q->sx = (int16_t)(q->sx + ((q->flags & GQ_HFLIP) ? cr : cl));
+            q->sy = (int16_t)(q->sy + ((q->flags & GQ_VFLIP) ? cb : ct));
+        }
         q->dx = (int16_t)(q->dx + cl);
         q->dy = (int16_t)(q->dy + ct);
         q->w = (int16_t)(q->w - cl - cr);

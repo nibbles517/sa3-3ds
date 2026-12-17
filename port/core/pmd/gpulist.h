@@ -50,6 +50,8 @@ enum {
     GTEX_STRIP,                             // GPU_STRIP_W pixels a row, GPU_STRIP_ROWS rows
     GTEX_OBJ,                               // GPU_OBJ_W x GPU_OBJ_H
     GTEX_AFF2, GTEX_AFF3, // (sa3-3ds) an affine background's plane (gGpuAff): sx is its GpuAffQuad's index
+    GTEX_OBJAFF, // (sa3-3ds) a rotated sprite: its picture, unrotated, on a slot of the sprite
+                 // texture, read through its matrix: sx is its GpuObjAff's index
 };
 #define GPU_STRIP_W 512
 #define GPU_STRIP_ROWS 512
@@ -78,6 +80,22 @@ typedef struct {
     int32_t x, y;
     int16_t pa, pb, pc, pd;
 } GpuAffQuad;
+
+// sa3-3ds: a rotated (affine) sprite's rectangle (GTEX_OBJAFF): its
+// picture's point (8 bits of fraction, in its pixels) at screen pixel
+// (ox, oy), its bounding box's top left (the rectangle may be a part of the
+// box: cut), and how it moves a pixel right (pa, pc) and down (pb, pd); the
+// picture: w x h at texel (tu, tv) of the sprite texture, with clear texels
+// around it (GPU_OBJAFF_BORDER), as the GBA reads it (outside: clear)
+#define GPU_OBJAFF_BORDER 2
+#define GPU_MAX_OBJAFF 256
+typedef struct {
+    int32_t x, y;
+    int16_t pa, pb, pc, pd;
+    int16_t ox, oy;
+    uint16_t tu, tv;
+    uint8_t w, h;
+} GpuObjAff;
 
 // sa3-3ds: an affine background's plane (BG2: 0, BG3: 1) as colour numbers
 // (256 colours; 0 clear), made again where its map or tiles changed; the
@@ -142,6 +160,8 @@ typedef struct {
     uint16_t outside;
     int affN; // (sa3-3ds: affine backgrounds' rectangles, GTEX_AFF2/3)
     GpuAffQuad aff[GPU_MAX_AFF];
+    int objAffN; // (sa3-3ds: rotated sprites' rectangles, GTEX_OBJAFF)
+    GpuObjAff objAff[GPU_MAX_OBJAFF];
 } GpuList;
 
 enum {
@@ -201,6 +221,17 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
 extern uint32_t gGpuObjTileChanged[1024];
 int GpuList_ObjOverlap(const GpuQuad *a, const GpuQuad *b);
 void GpuList_ObjTiles(const uint8_t *objVram);
+// sa3-3ds: a rotated sprite (bounding box at (x, y), bw x bh; its picture
+// w x h, its point at the box's top left (X0, Y0), its matrix): its
+// rectangle (GTEX_OBJAFF), its picture on a slot of the texture's size
+// class `size` (at least its larger side and twice GPU_OBJAFF_BORDER); look:
+// the picture's, not the matrix's (made once while it turns). Returns the
+// slot's top left (all of it to be made: clear, the picture at
+// ((size - w) / 2, (size - h) / 2)) as GpuList_Obj does; NULL with *made
+// -1: no slot free (not the list's failure: the sprite made the old way).
+uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, uint32_t look, uint32_t changed,
+                         uint16_t bank, int *made, int size, int w, int h, int32_t X0, int32_t Y0,
+                         int16_t pa, int16_t pb, int16_t pc, int16_t pd);
 // The pixels GpuList_Obj last asked for won't be made after all (the frame
 // isn't listed): its slot forgotten, so it isn't taken as made later
 void GpuList_ObjForget(void);
@@ -210,9 +241,10 @@ static inline uint32_t GpuObjLook(unsigned tile, int shape, int size, int color2
          | ((bank & 15) << 15) | ((unsigned)oneD << 19);
 }
 
-// The sprite texture's slots: four size classes (64, 32, 16, 8 pixels), a
-// part of the texture each (sa3-3ds: 1024 x 512: 32, 192, 512 and 1024 slots)
-#define GPU_OBJ_SLOTS (32 + 192 + 512 + 1024)
+// The sprite texture's slots: size classes (64, 32, 16, 8 pixels), a part
+// of the texture each (sa3-3ds: 1024 x 512: 32, 128, 256 and 1024 slots;
+// and 8 of 128, for rotated sprites' 64-pixel pictures: GpuList_ObjAff)
+#define GPU_OBJ_SLOTS (32 + 128 + 256 + 1024 + 8)
 typedef struct {
     uint32_t look;     // (0: free)
     uint32_t used;     // the frame it was last shown

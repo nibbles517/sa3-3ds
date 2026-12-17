@@ -74,7 +74,7 @@ static void GlFlushRange(const void *p, u32 size)
 // through the command buffer one attribute at a time, as citro3d's
 // immediate drawing does, a frame's few hundred rectangles cost about a
 // millisecond on an Old 3DS)
-#define GL_VBO_VERTS (GPU_MAX_QUADS * 6)
+#define GL_VBO_VERTS (GPU_MAX_QUADS * 6 + 8192) // (sa3-3ds: rotated sprites' polygons: up to 18 a rectangle)
 static float *sGlVbo[2];
 static int sGlVboCur, sGlVboUsed;
 
@@ -642,7 +642,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 {
     const float sx = (float)fw / sGlFrameW, sy = (float)fh / sGlFrameH;
     const float px = fx + sGlOx * sx, py = fy + sGlOy * sy;
-    C3D_Tex *texs[8] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj, &sGlAff[0], &sGlAff[1] };
+    C3D_Tex *texs[9] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj, &sGlAff[0], &sGlAff[1], &sGlObj };
     static uint16_t order[GPU_MAX_QUADS], start[1024];
 
     // (sa3-3ds: the GBA's brightening or darkening, l->hwFadeOn: the picture
@@ -785,26 +785,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1, u2, v2; } GlRect; // (u2, v2: the bottom left's, u1, v1 the top right's: an affine plane's; else u0, v1 / u1, v0)
     static GlRect batch[128];
     int bn = 0, bTex = -1, bFlags = 0, bKey = -1, bAlpha = 0, boundTex = -1;
-#define GL_FLUSH_BATCH() do { \
-        if (bn) { \
-            if (bTex != boundTex) { C3D_TexBind(0, texs[bTex]); boundTex = bTex; } \
-            int first = sGlVboUsed; \
-            float *v = vbo + first * 5; \
-            for (int k = 0; k < bn; k++, v += 30) { \
-                const GlRect *r = &batch[k]; \
-                float trU = r->u1, trV = r->v0, blU = r->u0, blV = r->v1, brU = r->u1, brV = r->v1; \
-                if (bTex >= GTEX_AFF2) { /* (sa3-3ds: a parallelogram of the plane) */ \
-                    trV = r->v1; blU = r->u2; blV = r->v2; \
-                    brU = r->u1 + r->u2 - r->u0; brV = r->v1 + r->v2 - r->v0; \
-                } \
-                v[0] = r->x0;  v[1] = r->y0;  v[2] = 0.5f;  v[3] = r->u0;  v[4] = r->v0; \
-                v[5] = r->x1;  v[6] = r->y0;  v[7] = 0.5f;  v[8] = trU;    v[9] = trV; \
-                v[10] = r->x0; v[11] = r->y1; v[12] = 0.5f; v[13] = blU;   v[14] = blV; \
-                v[15] = r->x1; v[16] = r->y0; v[17] = 0.5f; v[18] = trU;   v[19] = trV; \
-                v[20] = r->x1; v[21] = r->y1; v[22] = 0.5f; v[23] = brU;   v[24] = brV; \
-                v[25] = r->x0; v[26] = r->y1; v[27] = 0.5f; v[28] = blU;   v[29] = blV; \
-            } \
-            sGlVboUsed += bn * 6; \
+#define GL_DRAW_PASSES(firstV, countV) do { \
             int passes = (bFlags & GQ_BLEND) ? 2 : 1; \
             for (int pass = 0; pass < passes; pass++) { \
                 int prefaded = (hw || (bFlags & GQ_PREFADED)) ? 1 : 0; \
@@ -828,8 +809,30 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                     } \
                     GlSetBlend(true, 1, GPU_EQUAL, GPU_STENCIL_ZERO); \
                 } \
-                C3D_DrawArrays(GPU_TRIANGLES, first, bn * 6); \
+                C3D_DrawArrays(GPU_TRIANGLES, firstV, countV); \
             } \
+    } while (0)
+#define GL_FLUSH_BATCH() do { \
+        if (bn) { \
+            if (bTex != boundTex) { C3D_TexBind(0, texs[bTex]); boundTex = bTex; } \
+            int first = sGlVboUsed; \
+            float *v = vbo + first * 5; \
+            for (int k = 0; k < bn; k++, v += 30) { \
+                const GlRect *r = &batch[k]; \
+                float trU = r->u1, trV = r->v0, blU = r->u0, blV = r->v1, brU = r->u1, brV = r->v1; \
+                if (bTex >= GTEX_AFF2) { /* (sa3-3ds: a parallelogram of the plane) */ \
+                    trV = r->v1; blU = r->u2; blV = r->v2; \
+                    brU = r->u1 + r->u2 - r->u0; brV = r->v1 + r->v2 - r->v0; \
+                } \
+                v[0] = r->x0;  v[1] = r->y0;  v[2] = 0.5f;  v[3] = r->u0;  v[4] = r->v0; \
+                v[5] = r->x1;  v[6] = r->y0;  v[7] = 0.5f;  v[8] = trU;    v[9] = trV; \
+                v[10] = r->x0; v[11] = r->y1; v[12] = 0.5f; v[13] = blU;   v[14] = blV; \
+                v[15] = r->x1; v[16] = r->y0; v[17] = 0.5f; v[18] = trU;   v[19] = trV; \
+                v[20] = r->x1; v[21] = r->y1; v[22] = 0.5f; v[23] = brU;   v[24] = brV; \
+                v[25] = r->x0; v[26] = r->y1; v[27] = 0.5f; v[28] = blU;   v[29] = blV; \
+            } \
+            sGlVboUsed += bn * 6; \
+            GL_DRAW_PASSES(first, bn * 6); \
             bn = 0; \
         } \
     } while (0)
@@ -842,6 +845,75 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         int cx1 = dx1 > l->w ? l->w : dx1, cy1 = dy1 > l->h ? l->h : dy1;
         if (cx0 >= cx1 || cy0 >= cy1)
             continue;
+        if (q->tex == GTEX_OBJAFF) {
+            // sa3-3ds: a rotated sprite: the part of its cut rectangle whose
+            // pixels read its picture (half a texel more all round: clear
+            // texels there), as a polygon, its texels through the matrix
+            GL_FLUSH_BATCH();
+            const GpuObjAff *a = &l->objAff[q->sx];
+            // (the picture's point at a pixel's centre (cx + 0.5): the
+            // GBA's at the pixel's corner, X = x + pa * (cx - ox) + ...)
+            float ax = (float)a->x - (float)a->pa * (0.5f + a->ox) - (float)a->pb * (0.5f + a->oy);
+            float ay = (float)a->y - (float)a->pc * (0.5f + a->ox) - (float)a->pd * (0.5f + a->oy);
+            float poly[2][12][2];
+            int pn = 4, cur = 0;
+            poly[0][0][0] = cx0; poly[0][0][1] = cy0;
+            poly[0][1][0] = cx1; poly[0][1][1] = cy0;
+            poly[0][2][0] = cx1; poly[0][2][1] = cy1;
+            poly[0][3][0] = cx0; poly[0][3][1] = cy1;
+            // (kept: A * x + B * y + C >= 0: X >= -128, X <= w * 256 + 128, the same for Y)
+            float hp[4][3] = {
+                { a->pa, a->pb, ax + 128.0f },
+                { -(float)a->pa, -(float)a->pb, (float)a->w * 256.0f + 128.0f - ax },
+                { a->pc, a->pd, ay + 128.0f },
+                { -(float)a->pc, -(float)a->pd, (float)a->h * 256.0f + 128.0f - ay },
+            };
+            for (int e = 0; e < 4 && pn > 0; e++) {
+                int nn = 0;
+                for (int k = 0; k < pn; k++) {
+                    const float *P = poly[cur][k], *Q = poly[cur][(k + 1) % pn];
+                    float fp = hp[e][0] * P[0] + hp[e][1] * P[1] + hp[e][2];
+                    float fq = hp[e][0] * Q[0] + hp[e][1] * Q[1] + hp[e][2];
+                    if (fp >= 0) {
+                        poly[cur ^ 1][nn][0] = P[0]; poly[cur ^ 1][nn][1] = P[1]; nn++;
+                    }
+                    if ((fp >= 0) != (fq >= 0) && nn < 12) {
+                        float t = fp / (fp - fq);
+                        poly[cur ^ 1][nn][0] = P[0] + (Q[0] - P[0]) * t;
+                        poly[cur ^ 1][nn][1] = P[1] + (Q[1] - P[1]) * t;
+                        nn++;
+                    }
+                }
+                pn = nn;
+                cur ^= 1;
+            }
+            if (pn < 3 || sGlVboUsed + (pn - 2) * 3 > GL_VBO_VERTS)
+                continue;
+            bTex = GTEX_OBJAFF;
+            bFlags = q->flags & (GQ_BLEND | GQ_SECOND | GQ_PREFADED);
+            bKey = q->key;
+            bAlpha = q->alpha;
+            if (bTex != boundTex) { C3D_TexBind(0, texs[bTex]); boundTex = bTex; }
+            int first = sGlVboUsed;
+            float *v = vbo + first * 5;
+            for (int k = 1; k + 1 < pn; k++) {
+                const int idx[3] = { 0, k, k + 1 };
+                for (int m = 0; m < 3; m++, v += 5) {
+                    float X = poly[cur][idx[m]][0], Y = poly[cur][idx[m]][1];
+                    // (+0.5: as the planes', a margin for the GPU's rounding)
+                    float U = ax + a->pa * X + a->pb * Y + 0.5f, V = ay + a->pc * X + a->pd * Y + 0.5f;
+                    v[0] = px + X * sx;
+                    v[1] = py + Y * sy;
+                    v[2] = 0.5f;
+                    v[3] = ((float)a->tu + U / 256.0f) / GL_OBJ_W;
+                    v[4] = ((float)a->tv + V / 256.0f) / GL_TEX;
+                }
+            }
+            sGlVboUsed += (pn - 2) * 3;
+            GL_DRAW_PASSES(first, (pn - 2) * 3);
+            bTex = -1;
+            continue;
+        }
         // The texels at the cut rectangle's edges (flips: read from the other end)
         int u0, u1, t0, t1;
         if (q->flags & GQ_HFLIP) { u0 = q->sx + (dx1 - cx0); u1 = q->sx + (dx1 - cx1); }

@@ -417,6 +417,10 @@ int main(int argc, char **argv)
         gPortSplitTest = atoi(getenv("SA3HOST_SPLIT"));
     // (the drawing list: 1, the frames it takes counted; 2, also drawn from
     // it in software and checked against the renderer's picture)
+    if (getenv("SA3HOST_OBJAFF")) { // (0: rotated sprites made as pictures, as before)
+        extern int gPortObjAffOff;
+        gPortObjAffOff = !atoi(getenv("SA3HOST_OBJAFF"));
+    }
     if (getenv("SA3HOST_LIST"))
         sListMode = atoi(getenv("SA3HOST_LIST"));
     // (1: the list's sprites described apart from its lines, as with the

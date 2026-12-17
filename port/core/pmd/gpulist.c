@@ -113,6 +113,7 @@ void GpuList_Begin(int w, int h)
     l->bdNoFade = 0;
     l->noFadeN = 0;
     l->affN = 0;
+    l->objAffN = 0;
     for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
         sRecLine[b] = -2;
@@ -501,11 +502,12 @@ void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t
 
 // The sprite slots: class c (64, 32, 16, 8 pixels) takes a quarter of the
 // texture (sa3-3ds: 1024 x 512): 64s at (0,0) 512 x 256, 32s at (512,0)
-// 512 x 384, 16s at (0,256) 512 x 256, 8s at (512,384) 512 x 128; its slots
-// in rows of 512 / size.
+// 512 x 256, 16s at (0,256) 256 x 256, 8s at (256,256) 256 x 256, 128s at
+// (512,256) 512 x 256; its slots in rows of the part's width / size.
 GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
-static const int sClassFirst[4] = { 0, 32, 224, 736 }, sClassCount[4] = { 32, 192, 512, 1024 };
-static const int sClassSize[4] = { 64, 32, 16, 8 }, sClassX[4] = { 0, 512, 0, 512 }, sClassY[4] = { 0, 0, 256, 384 };
+static const int sClassFirst[5] = { 0, 32, 160, 416, 1440 }, sClassCount[5] = { 32, 128, 256, 1024, 8 };
+static const int sClassSize[5] = { 64, 32, 16, 8, 128 }, sClassX[5] = { 0, 512, 0, 256, 512 }, sClassY[5] = { 0, 0, 256, 256, 256 };
+static const int sClassW[5] = { 512, 512, 256, 256, 512 };
 // A hash of looks to slots (index + 1; stale ones are skipped by comparing
 // the look); made again when too full of stale ones
 #define OBJ_HASH 4096
@@ -592,16 +594,12 @@ int gGpuObjMax = GPU_MAX_QUADS;
 // (the slot GpuList_Obj last gave pixels to make: GpuList_ObjForget)
 static int sObjLastMade = -1;
 
-uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint32_t look, uint32_t changed,
-                      uint16_t bank, int *made)
+// The slot for a look of size class c (found, else a free one, else the one
+// shown longest ago, not this frame): its index, -1 none; *build: whether
+// its pixels are to be made
+static int ObjSlot(int c, uint32_t look, uint32_t changed, int w, int h, int *build)
 {
     GpuList *l = &gGpuList;
-    *made = 0;
-    if (*gGpuObjCount >= gGpuObjMax) {
-        l->full = 1;
-        return NULL;
-    }
-    int big = w > h ? w : h, c = big > 32 ? 0 : big > 16 ? 1 : big > 8 ? 2 : 3;
     int slot = ObjFind(look);
     if (slot >= 0 && (slot < sClassFirst[c] || slot >= sClassFirst[c] + sClassCount[c])) {
         // Its slot is another size's: a blended sprite's copy (its look is
@@ -617,7 +615,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
         slot = -1;
 #endif
     }
-    int build = slot < 0 || changed > gGpuObjSlots[slot].built;
+    *build = slot < 0 || changed > gGpuObjSlots[slot].built;
     if (slot < 0) { // a slot of its class: a free one, else the one shown longest ago (not this frame)
         uint32_t oldest = 0xFFFFFFFF;
         for (int i = sClassFirst[c]; i < sClassFirst[c] + sClassCount[c]; i++) {
@@ -625,16 +623,33 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
             if (!s->look) { slot = i; break; }
             if (s->used != l->frame && s->used < oldest) { oldest = s->used; slot = i; }
         }
-        if (slot < 0) {
-            l->full = 1;
-            return NULL;
-        }
+        if (slot < 0)
+            return -1;
         GpuObjSlot *s = &gGpuObjSlots[slot];
-        int k = slot - sClassFirst[c], perRow = 512 / sClassSize[c];
+        int k = slot - sClassFirst[c], perRow = sClassW[c] / sClassSize[c];
         s->look = look;
         s->x = (uint16_t)(sClassX[c] + (k % perRow) * sClassSize[c]);
         s->y = (uint16_t)(sClassY[c] + (k / perRow) * sClassSize[c]);
         ObjHashAdd(look, slot);
+    }
+    return slot;
+}
+
+uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint32_t look, uint32_t changed,
+                      uint16_t bank, int *made)
+{
+    GpuList *l = &gGpuList;
+    *made = 0;
+    if (*gGpuObjCount >= gGpuObjMax) {
+        l->full = 1;
+        return NULL;
+    }
+    int big = w > h ? w : h, c = big > 32 ? 0 : big > 16 ? 1 : big > 8 ? 2 : 3;
+    int build;
+    int slot = ObjSlot(c, look, changed, w, h, &build);
+    if (slot < 0) {
+        l->full = 1;
+        return NULL;
     }
     GpuObjSlot *s = &gGpuObjSlots[slot];
     s->used = l->frame;
@@ -652,6 +667,56 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
     q->h = (int16_t)h;
     q->sx = (int16_t)s->x;
     q->sy = (int16_t)s->y;
+    if (!build) {
+        *made = 1;
+        return NULL;
+    }
+    s->built = l->frame;
+    s->gpuDirty = 1;
+    sObjLastMade = slot;
+    return &gGpuObj[s->y][s->x];
+}
+
+uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, uint32_t look, uint32_t changed,
+                         uint16_t bank, int *made, int size, int w, int h, int32_t X0, int32_t Y0,
+                         int16_t pa, int16_t pb, int16_t pc, int16_t pd)
+{
+    GpuList *l = &gGpuList;
+    *made = 0;
+    if (*gGpuObjCount >= gGpuObjMax || l->objAffN >= GPU_MAX_OBJAFF) {
+        l->full = 1;
+        return NULL;
+    }
+    int c = size > 64 ? 4 : size > 32 ? 0 : size > 16 ? 1 : size > 8 ? 2 : 3;
+    int build;
+    int slot = ObjSlot(c, look, changed, size, size, &build);
+    if (slot < 0) {
+        *made = -1;
+        return NULL;
+    }
+    GpuObjSlot *s = &gGpuObjSlots[slot];
+    s->used = l->frame;
+    s->w = (uint16_t)size;
+    s->h = (uint16_t)size;
+    s->bank = bank;
+    GpuObjAff *a = &l->objAff[l->objAffN];
+    a->x = X0; a->y = Y0;
+    a->pa = pa; a->pb = pb; a->pc = pc; a->pd = pd;
+    a->ox = (int16_t)x; a->oy = (int16_t)y;
+    a->tu = (uint16_t)(s->x + (size - w) / 2);
+    a->tv = (uint16_t)(s->y + (size - h) / 2);
+    a->w = (uint8_t)w; a->h = (uint8_t)h;
+    GpuQuad *q = &l->quads[(*gGpuObjCount)++];
+    q->tex = GTEX_OBJAFF;
+    q->alpha = 0;
+    q->flags = (uint8_t)(flags & ~(GQ_HFLIP | GQ_VFLIP));
+    q->key = key;
+    q->dx = (int16_t)x;
+    q->dy = (int16_t)y;
+    q->w = (int16_t)bw;
+    q->h = (int16_t)bh;
+    q->sx = (int16_t)l->objAffN++;
+    q->sy = 0;
     if (!build) {
         *made = 1;
         return NULL;
@@ -739,6 +804,15 @@ static int OddShown(const GpuList *l, const uint8_t *odd, uint32_t oddBanks)
                         for (int x = 0; x < 8; x++)
                             if (!(px[x] & 0x8000) && odd[idx[x]] && (c->color256 || idx[x] != 0x10))
                                 return 1;
+                }
+        }
+        else if (q->tex == GTEX_OBJAFF && (oddBanks >> 16)) { // (sa3-3ds: its picture)
+            const GpuObjAff *a = &l->objAff[q->sx];
+            for (int j = 0; j < a->h; j++)
+                for (int x = 0; x < a->w; x++) {
+                    uint16_t n = gGpuObj[a->tv + j][a->tu + x];
+                    if (!(n & 0x8000) && odd[256 + n])
+                        return 1;
                 }
         }
         else if (q->tex == GTEX_OBJ && (oddBanks >> 16)) {
@@ -876,6 +950,19 @@ static inline uint16_t Texel(int tex, int x, int y)
 
 // sa3-3ds: an affine background's texel (i, j) of its rectangle, as the
 // renderer samples its plane (RenderAffineBg)
+// sa3-3ds: a rotated sprite's texel at its rectangle's pixel (i, j), as the
+// renderer reads it (outside its picture: clear)
+static uint16_t ObjAffTexel(const GpuList *l, const GpuQuad *q, int i, int j)
+{
+    const GpuObjAff *a = &l->objAff[q->sx];
+    int px = q->dx + i - a->ox, py = q->dy + j - a->oy;
+    int32_t X = a->x + a->pa * px + a->pb * py, Y = a->y + a->pc * px + a->pd * py;
+    int tx = X >> 8, ty = Y >> 8;
+    if (tx < 0 || ty < 0 || tx >= a->w || ty >= a->h)
+        return 0x8000;
+    return Texel(GTEX_OBJ, a->tu + tx, a->tv + ty);
+}
+
 static uint16_t AffTexel(const GpuList *l, const GpuQuad *q, int i, int j)
 {
     const GpuAffQuad *a = &l->aff[q->sx];
@@ -952,7 +1039,8 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                 int x = q->dx + i;
                 if (x < 0 || x >= l->w)
                     continue;
-                uint16_t t = q->tex >= GTEX_AFF2 ? AffTexel(l, q, i, j)
+                uint16_t t = q->tex == GTEX_OBJAFF ? ObjAffTexel(l, q, i, j)
+                           : q->tex >= GTEX_AFF2 ? AffTexel(l, q, i, j)
                                                  : Texel(q->tex, q->sx + ((q->flags & GQ_STRETCH) ? 0 : (q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
                 if (t & 0x8000)
                     continue;

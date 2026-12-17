@@ -96,7 +96,7 @@ int Ppu_ListClipObjects(void)
     int n = l->quadCount;
     for (int i = 0; i < n; i++) {
         GpuQuad *q = &l->quads[i];
-        if (q->tex != GTEX_OBJ)
+        if (q->tex != GTEX_OBJ && q->tex != GTEX_OBJAFF)
             continue;
         int y0 = q->dy < 0 ? 0 : q->dy, y1 = q->dy + q->h > l->h ? l->h : q->dy + q->h, any = 0;
         for (int y = y0; y < y1 && !any; y++)
@@ -124,7 +124,8 @@ int Ppu_ListClipObjects(void)
             *p = whole;
             p->dy = (int16_t)a;
             p->h = (int16_t)(b - a);
-            p->sy = (int16_t)((whole.flags & GQ_VFLIP) ? whole.sy + (whole.dy + whole.h) - b : whole.sy + (a - whole.dy));
+            if (whole.tex == GTEX_OBJ) // (sa3-3ds: a rotated sprite's: its record has its box)
+                p->sy = (int16_t)((whole.flags & GQ_VFLIP) ? whole.sy + (whole.dy + whole.h) - b : whole.sy + (a - whole.dy));
             first = 0;
             a = b;
         }
