@@ -198,6 +198,7 @@ static ObjLine sObj;
 // sprites wholly outside the game's lines (0 to this) are drawn
 static int sBarH;
 static int sObjAny, sObjSemiAny, sObjWinAny;
+static int sObjWinOnly; // (sa3-3ds: RenderObjects for the object window's shapes only: the drawing list's windows)
 static int sVLimit = GBA_H;
 static int sObjMinX = W, sObjMaxX = -1; // span sprites touched (this line)
 static int sObjDirtyMin = 0, sObjDirtyMax = W - 1; // span to clear (last line)
@@ -1025,7 +1026,7 @@ static void RenderObjects(int line, uint16_t dispcnt)
             continue;
 
         int mode = (a0 >> 10) & 3;
-        if (mode == 3)
+        if (mode == 3 || (sObjWinOnly && mode != 2))
             continue;
         uint16_t a2 = (uint16_t)(o[4] | (o[5] << 8));
         int color256 = (a0 >> 13) & 1;
@@ -2060,12 +2061,36 @@ int Ppu_ListLine(int line)
         if (gPortFramedBg2LinesOn) // (the floor's ends filled on some lines: each line its own)
             framedContig = 0;
     }
-    if (dispcnt & 0x8000) { l->fallback = GPU_WHY_WINDOW; return 0; } // (the object window)
+    // sa3-3ds: the object window: its sprites' shapes on the line, found as
+    // the renderer finds them (only those sprites), for WindowMask's runs;
+    // each line its own (not the line before's windows)
+    int objWin = (dispcnt & 0x8000) != 0;
+    if (objWin) {
+        if (sListBars) { l->fallback = GPU_WHY_WINDOW; return 0; }
+        sObjWinOnly = 1;
+        RenderObjects(line, dispcnt);
+        if (sFramed)
+            FramedObjClip(line);
+        sObjWinOnly = 0;
+        sObjDirtyMin = sObjMinX;
+        sObjDirtyMax = sObjMaxX;
+    }
     uint16_t bldcnt = R16(0x50), bldalpha = R16(0x52);
     int effect = (bldcnt >> 6) & 3;
     unsigned first = effect == 1 ? bldcnt & 0x3F : 0, second = (bldcnt >> 8) & 0x3F;
     if (effect >= 2 && (R16(0x54) & 0x1F) == 0) // (sa3-3ds: brightening/darkening by 0 changes nothing)
         effect = 0;
+    // sa3-3ds: blending's targets that change nothing: the backdrop as a
+    // first target (nothing is under it); a lone first-target layer also a
+    // second target (nothing that blends can be above it: no other first
+    // target, and no semi-transparent sprites, unless it is the sprites',
+    // whose pixels never blend with each other). The intro's and the new
+    // game opening's (BG0 alone, all second targets: drawn by the CPU).
+    if (effect == 1) {
+        first &= ~0x20u;
+        if ((first & second) && (first & (first - 1)) == 0 && (first == 0x10 || !sListSemi))
+            second &= ~first;
+    }
     if ((first & second) || (first & 0x20)) { l->fallback = GPU_WHY_EFFECT; return 0; }
     // sa3-3ds: brightening or darkening (the game's fades): the GPU's fade,
     // for its first targets (the others: GQ_PREFADED), the same on every
@@ -2164,7 +2189,7 @@ int Ppu_ListLine(int line)
     static const BgCache *sClearC[4];
     static int sClearY[4];
     static uint32_t sClearM[4][2]; // (the tile columns that count: a 32-column map's second word means nothing)
-    int sameWin = !firstLine && memcmp(&key, &sWinKey, sizeof(key)) == 0;
+    int sameWin = !firstLine && !objWin && memcmp(&key, &sWinKey, sizeof(key)) == 0;
     // (not DISPSTAT, VCOUNT: they change every line, and the picture doesn't follow them)
     int clearOkB[4];
     for (int i = 0; i < 4; i++) { // (a layer clear before: its next row clear all along too)
@@ -2215,6 +2240,7 @@ int Ppu_ListLine(int line)
         else {
             for (int x = 0; x < sW; x++)
                 if (x == 0 || wm[x] != wm[x - 1]) {
+                    if (runN >= W / 2 + 1) { l->fallback = GPU_WHY_WINDOW; return 0; } // (sa3-3ds: the object window's shapes: too many runs)
                     runX[runN] = x;
                     runV[runN++] = wm[x];
                 }
