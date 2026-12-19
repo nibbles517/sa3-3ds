@@ -283,38 +283,52 @@ static void GlAffUpload(const GpuList *l, uint16_t changed256)
         t->border = 0;
         C3D_TexSetWrap(t, p->wrap ? GPU_REPEAT : GPU_CLAMP_TO_BORDER, p->wrap ? GPU_REPEAT : GPU_CLAMP_TO_BORDER);
         uint16_t *tex = (uint16_t *)t->data;
-        int lo = cells, hi = -1; // (tile rows in memory order)
+        // sa3-3ds: the cells to write: all (a new plane), those whose
+        // colours changed, else only those marked (a few a frame: the
+        // Special Stage's floor, 16384 cells, ~20 marked); and the data
+        // cache flushed for each written row's span only (the rows between
+        // the first and the last written: up to the whole 2 MB plane, ~5 ms
+        // a frame on an Old 3DS)
+        int scanAll = p->all || changed256 != 0;
+        int words = (cells + 31) >> 5;
         for (int cy = 0; cy < cells; cy++) {
             int my = sGlFlip ? cells - 1 - cy : cy;
-            for (int cx = 0; cx < cells; cx++) {
-                int dirty = p->all || ((p->dirty[cy][cx >> 5] >> (cx & 31)) & 1) || (sGlAffUse[i][cy][cx] & changed256);
-                if (!dirty)
+            int rowLo = cells, rowHi = -1;
+            for (int w = 0; w < words; w++) {
+                uint32_t bits = p->dirty[cy][w];
+                if (!scanAll && !bits)
                     continue;
-                uint32_t buf32[32];
-                const uint8_t *idx = &p->idx[(cy * 8) * S + cx * 8];
-                uint32_t use = 0;
-                for (int r = 0; r < 8; r++, idx += S) {
-                    int y = sGlFlip ? 7 - r : r;
-                    uint32_t *o = buf32 + ((y & 1) | ((y & 2) << 1) | ((y & 4) << 2));
-                    uint32_t e[8];
-                    for (int k = 0; k < 8; k++) {
-                        e[k] = sGlTab256[idx[k]];
-                        use |= e[k];
+                int c0 = w * 32, c1 = c0 + 32 > cells ? cells : c0 + 32;
+                for (int cx = c0; cx < c1; cx++) {
+                    int dirty = p->all || ((bits >> (cx & 31)) & 1) || (sGlAffUse[i][cy][cx] & changed256);
+                    if (!dirty)
+                        continue;
+                    uint32_t buf32[32];
+                    const uint8_t *idx = &p->idx[(cy * 8) * S + cx * 8];
+                    uint32_t use = 0;
+                    for (int r = 0; r < 8; r++, idx += S) {
+                        int y = sGlFlip ? 7 - r : r;
+                        uint32_t *o = buf32 + ((y & 1) | ((y & 2) << 1) | ((y & 4) << 2));
+                        uint32_t e[8];
+                        for (int k = 0; k < 8; k++) {
+                            e[k] = sGlTab256[idx[k]];
+                            use |= e[k];
+                        }
+                        o[0] = (e[0] & 0xFFFF) | (e[1] << 16);
+                        o[2] = (e[2] & 0xFFFF) | (e[3] << 16);
+                        o[8] = (e[4] & 0xFFFF) | (e[5] << 16);
+                        o[10] = (e[6] & 0xFFFF) | (e[7] << 16);
                     }
-                    o[0] = (e[0] & 0xFFFF) | (e[1] << 16);
-                    o[2] = (e[2] & 0xFFFF) | (e[3] << 16);
-                    o[8] = (e[4] & 0xFFFF) | (e[5] << 16);
-                    o[10] = (e[6] & 0xFFFF) | (e[7] << 16);
+                    sGlAffUse[i][cy][cx] = (uint16_t)(use >> 16);
+                    memcpy(tex + ((my * cells + cx) << 6), buf32, sizeof(buf32));
+                    sGlFrameTiles++;
+                    if (cx < rowLo) rowLo = cx;
+                    if (cx > rowHi) rowHi = cx;
                 }
-                sGlAffUse[i][cy][cx] = (uint16_t)(use >> 16);
-                memcpy(tex + ((my * cells + cx) << 6), buf32, sizeof(buf32));
-                sGlFrameTiles++;
-                if (my < lo) lo = my;
-                if (my > hi) hi = my;
             }
+            if (rowHi >= rowLo)
+                GlFlushRange(tex + ((my * cells + rowLo) << 6), (size_t)(rowHi - rowLo + 1) * 64 * 2);
         }
-        if (hi >= lo)
-            GlFlushRange(tex + lo * cells * 64, (size_t)(hi - lo + 1) * cells * 64 * 2);
         memset(p->dirty, 0, sizeof(p->dirty));
         p->all = 0;
     }
@@ -457,7 +471,7 @@ static void GpuListUpload(const GpuList *l)
             const GpuQuad *q = &l->quads[i];
             if (q->tex != b)
                 continue;
-            int tx0 = q->sx >> 3, tx1 = (q->sx + q->w - 1) >> 3;
+            int tx0 = q->sx >> 3, tx1 = (q->sx + GpuQuadTexW(q) - 1) >> 3;
             for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3; ty++)
                 for (int w = tx0 >> 5; w <= tx1 >> 5; w++) {
                 // (a word of the marks at a time: most of a frame's tiles have none)

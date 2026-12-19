@@ -182,7 +182,13 @@ int GpuList_AffPrepare(int i, uint16_t cnt)
         memset(p->dirty, 0, sizeof(p->dirty));
         p->all = 1;
     }
-    for (int cy = 0; cy < cells; cy++)
+    for (int cy = 0; cy < cells; cy++) {
+        // (sa3-3ds: a row of the map unchanged, and no tile changed: nothing
+        // to do there; the Special Stage's floor: 128 rows of 128, every frame)
+        unsigned rowOff = screenBase + (unsigned)(cy * cells);
+        if (!whole && !anyTile && rowOff + (unsigned)cells <= 0x10000
+            && memcmp(&sAffMap[i][cy * cells], &vram[rowOff], (size_t)cells) == 0)
+            continue;
         for (int cx = 0; cx < cells; cx++) {
             unsigned off = screenBase + (unsigned)(cy * cells + cx);
             uint8_t e = off < 0x10000 ? vram[off] : 0;
@@ -192,6 +198,7 @@ int GpuList_AffPrepare(int i, uint16_t cnt)
                 AffCell(p, i, charBase, cx, cy);
             }
         }
+    }
     return 1;
 }
 
@@ -412,7 +419,7 @@ static int CanRepeat(int line, int bg)
         int y2 = q->sy + (line - q->dy); // (its row on this line: its height lags, RecMaterialize)
         if ((y2 & 7) == 0) {
             const BgCache *c = &gBgCache[q->tex - GTEX_BG0];
-            if (y2 >= c->tilesH * 8 || GpuList_RowTodo(c, y2 >> 3, q->sx >> 3, (q->sx + q->w - 1) >> 3))
+            if (y2 >= c->tilesH * 8 || GpuList_RowTodo(c, y2 >> 3, q->sx >> 3, (q->sx + GpuQuadTexW(q) - 1) >> 3))
                 return 0;
         }
     }
@@ -760,7 +767,7 @@ static unsigned BgBanksUsed(const GpuList *l)
         if (c->color256)
             return 0xFFFF;
         for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3; ty++)
-            for (int tx = q->sx >> 3; tx <= (q->sx + q->w - 1) >> 3; tx++) {
+            for (int tx = q->sx >> 3; tx <= (q->sx + GpuQuadTexW(q) - 1) >> 3; tx++) {
                 unsigned bank = c->entry[ty * 64 + tx] >> 12, w = tx >> 5;
                 uint32_t bit = 1u << (tx & 31);
                 if ((banks >> bank) & 1)
@@ -795,7 +802,7 @@ static int OddShown(const GpuList *l, const uint8_t *odd, uint32_t oddBanks)
             if (!c->indexOk)
                 continue; // (drawn as they are: GQ_PREFADED)
             for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3; ty++)
-                for (int tx = q->sx >> 3; tx <= (q->sx + q->w - 1) >> 3; tx++) {
+                for (int tx = q->sx >> 3; tx <= (q->sx + GpuQuadTexW(q) - 1) >> 3; tx++) {
                     if (!c->color256 && !((oddBanks >> (c->entry[ty * 64 + tx] >> 12)) & 1))
                         continue;
                     const uint16_t *px = &c->px[ty * 8 * BGC_STRIDE + tx * 8];

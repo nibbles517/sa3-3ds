@@ -73,6 +73,16 @@ typedef struct {
     uint8_t alpha;     // (sa3-3ds) its blending's amounts: the list's alphaEva/Evb[alpha]
 } GpuQuad;
 
+// sa3-3ds: how many texel columns a rectangle reads (from sx): its width,
+// but a stretched column's one (GQ_STRETCH). Its width there ran the tile
+// ranges past the cache's 64 columns: the upload wrote the next row's
+// first tiles a pixel row off, and cleared their marks (the main menu's
+// glitched tiles, different each time it loaded).
+static inline int GpuQuadTexW(const GpuQuad *q)
+{
+    return (q->flags & GQ_STRETCH) ? 1 : q->w;
+}
+
 // sa3-3ds: an affine background's rectangle: the plane's point (8 bits of
 // fraction) at its top left pixel, and how it moves a pixel right (pa, pc)
 // and a line down (pb, pd), as the GBA's
