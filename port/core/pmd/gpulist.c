@@ -512,6 +512,7 @@ void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t
 // 512 x 256, 16s at (0,256) 256 x 256, 8s at (256,256) 256 x 256, 128s at
 // (512,256) 512 x 256; its slots in rows of the part's width / size.
 GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
+uint32_t gGpuObjCheck;
 static const int sClassFirst[5] = { 0, 32, 160, 416, 1440 }, sClassCount[5] = { 32, 128, 256, 1024, 8 };
 static const int sClassSize[5] = { 64, 32, 16, 8, 128 }, sClassX[5] = { 0, 512, 0, 256, 512 }, sClassY[5] = { 0, 0, 256, 256, 256 };
 static const int sClassW[5] = { 512, 512, 256, 256, 512 };
@@ -622,6 +623,10 @@ static int ObjSlot(int c, uint32_t look, uint32_t changed, int w, int h, int *bu
         slot = -1;
 #endif
     }
+    if (slot >= 0 && gGpuObjSlots[slot].check != gGpuObjCheck) { // (sa3-3ds: a content look's hash met another's)
+        gGpuObjSlots[slot].look = 0;
+        slot = -1;
+    }
     *build = slot < 0 || changed > gGpuObjSlots[slot].built;
     if (slot < 0) { // a slot of its class: a free one, else the one shown longest ago (not this frame)
         uint32_t oldest = 0xFFFFFFFF;
@@ -635,6 +640,7 @@ static int ObjSlot(int c, uint32_t look, uint32_t changed, int w, int h, int *bu
         GpuObjSlot *s = &gGpuObjSlots[slot];
         int k = slot - sClassFirst[c], perRow = sClassW[c] / sClassSize[c];
         s->look = look;
+        s->check = gGpuObjCheck;
         s->x = (uint16_t)(sClassX[c] + (k % perRow) * sClassSize[c]);
         s->y = (uint16_t)(sClassY[c] + (k / perRow) * sClassSize[c]);
         ObjHashAdd(look, slot);
@@ -662,6 +668,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
     s->used = l->frame;
     s->w = (uint16_t)w;
     s->h = (uint16_t)h;
+    s->ux = s->uy = 0;
     s->bank = bank;
     GpuQuad *q = &l->quads[(*gGpuObjCount)++];
     q->tex = GTEX_OBJ;
@@ -703,8 +710,14 @@ uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, 
     }
     GpuObjSlot *s = &gGpuObjSlots[slot];
     s->used = l->frame;
-    s->w = (uint16_t)size;
-    s->h = (uint16_t)size;
+    { // (sa3-3ds: only the picture and its border sent: GpuObjAffPart)
+        int x0, y0, x1, y1;
+        GpuObjAffPart(size, w, h, &x0, &y0, &x1, &y1);
+        s->ux = (uint8_t)x0;
+        s->uy = (uint8_t)y0;
+        s->w = (uint16_t)(x1 - x0);
+        s->h = (uint16_t)(y1 - y0);
+    }
     s->bank = bank;
     GpuObjAff *a = &l->objAff[l->objAffN];
     a->x = X0; a->y = Y0;

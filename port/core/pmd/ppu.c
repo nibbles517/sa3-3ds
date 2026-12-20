@@ -2597,6 +2597,39 @@ int Ppu_ListLine(int line)
 // The frame's sprites for the drawing list (at its first line, from the
 // registers then: dispcnt, its OBJ bits, which the other lines must keep).
 // Returns 0 (gGpuList.fallback set) for sprites the list can't express.
+// sa3-3ds: a sprite's bounding box as Ppu_ListObjectsRegs places it (0:
+// not shown)
+static int ObjListBox(int n, int lines, int *bx, int *by, int *bw, int *bh)
+{
+    const uint8_t *o = &gPortOam[n * 8];
+    uint16_t a0 = (uint16_t)(o[0] | (o[1] << 8));
+    int affine = (a0 >> 8) & 1;
+    if (!affine && (a0 & 0x200))
+        return 0;
+    int shape = (a0 >> 14) & 3, mode = (a0 >> 10) & 3;
+    if (shape == 3 || mode == 3)
+        return 0;
+    uint16_t a1 = (uint16_t)(o[2] | (o[3] << 8));
+    int size = (a1 >> 14) & 3;
+    int boundW = sObjW[shape][size], boundH = sObjH[shape][size];
+    if (affine && (a0 & 0x200)) { boundW *= 2; boundH *= 2; }
+    int y = a0 & 0xFF;
+    int wholeY = gPortOamY[n];
+    if (sWide && (wholeY & 0xFF) == y)
+        y = wholeY;
+    else if (y + boundH > 256) y -= 256;
+    y += sListOy;
+    if (y >= lines || y + boundH <= 0)
+        return 0;
+    int x = a1 & 0x1FF;
+    if (x >= sObjXWrap) x -= 512;
+    x += sOx;
+    if (x >= sW || x + boundW <= 0)
+        return 0;
+    *bx = x; *by = y; *bw = boundW; *bh = boundH;
+    return 1;
+}
+
 int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
 {
 #define LR16(off) ((uint16_t)(regs[(off)] | (regs[(off) + 1] << 8))) // (the registers it was given: line 0's)
@@ -2616,12 +2649,21 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         objFlags |= GQ_PREFADED; // (not a first target: not faded)
     GpuList_ObjTiles(&gPortVram[0x10000]); // (which tiles changed: the sprites made again)
     // sa3-3ds: rotated sprites drawn by the GPU through their matrix
-    // (GTEX_OBJAFF): not in a frame with blended sprites (their copies,
-    // below, read the sprites' pixels as rectangles)
-    int objAffOk = !(objFlags & GQ_BLEND) && !gPortObjAffOff;
-    for (int k = 0; objAffOk && k < sObjCount; k++)
-        if (((gPortOam[sObjList[k] * 8 + 1] >> 2) & 3) == 1)
-            objAffOk = 0;
+    // (GTEX_OBJAFF): not blended sprites, nor sprites a blended one's box
+    // overlaps (the copies below read the sprites' pixels as rectangles);
+    // not at all when every sprite blends (objFlags)
+    int objAffFrame = !(objFlags & GQ_BLEND) && !gPortObjAffOff;
+    static int16_t semiBox[128][4];
+    int semiBoxN = 0;
+    for (int k = 0; objAffFrame && k < sObjCount; k++)
+        if (((gPortOam[sObjList[k] * 8 + 1] >> 2) & 3) == 1) {
+            int bx, by, bw, bh;
+            if (ObjListBox(sObjList[k], lines, &bx, &by, &bw, &bh) && semiBoxN < 128) {
+                semiBox[semiBoxN][0] = (int16_t)bx; semiBox[semiBoxN][1] = (int16_t)by;
+                semiBox[semiBoxN][2] = (int16_t)(bx + bw); semiBox[semiBoxN][3] = (int16_t)(by + bh);
+                semiBoxN++;
+            }
+        }
 
     for (int k = 0; k < sObjCount; k++) {
         int n = sObjList[k];
@@ -2704,6 +2746,34 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
             }
         int made;
         uint32_t look = GpuObjLook(tileNum, shape, size, color256, palBank, oneD);
+        // sa3-3ds: tiles that changed lately (animation: frames copied into
+        // the same tiles; the boost's afterimages, the player's last frames
+        // again and again): the picture known by its tiles' contents, so a
+        // frame that comes back finds its slot (by the tiles' place, each
+        // change made it again, and sent to the GPU)
+        uint32_t chash = 0;
+        gGpuObjCheck = 0;
+        if (changed && changed + 120 > l->frame) {
+            uint32_t h1 = 2166136261u, h2 = 0x9E3779B9u ^ ((uint32_t)shape << 8 | (uint32_t)size << 4 | (uint32_t)color256 << 2);
+            h1 ^= (uint32_t)(shape << 8 | size << 4 | color256 << 2) | (palBank << 12);
+            h2 += palBank * 0x85EBCA6Bu;
+            for (int ty = 0; ty < h; ty += 8)
+                for (int tx = 0; tx < w; tx += 8) {
+                    unsigned t = (tileNum + (ty >> 3) * rowStride + (tx >> 3) * tileStep) & 0x3FF;
+                    for (unsigned k = 0; k < tileStep; k++) {
+                        const uint32_t *v = (const uint32_t *)&gPortVram[0x10000 + ((t + k) & 0x3FF) * 32];
+                        for (int i = 0; i < 8; i++) {
+                            h1 = (h1 ^ v[i]) * 16777619u;
+                            h2 = (h2 + v[i]) * 0xC2B2AE35u;
+                            h2 ^= h2 >> 15;
+                        }
+                    }
+                }
+            chash = h1 ? h1 : 1;
+            gGpuObjCheck = h2 | 1;
+            look = 0xC0000000u | (chash & 0x3FFFFFFFu);
+            changed = 0; // (its contents: never out of date)
+        }
         int16_t pa = 0, pb = 0, pc = 0, pd = 0;
         if (affine) {
             unsigned p = ((a1 >> 9) & 0x1F) * 32;
@@ -2724,9 +2794,14 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
             int big = w > h ? w : h, slotSz = 8;
             while (slotSz < big + 2 * GPU_OBJAFF_BORDER)
                 slotSz *= 2;
+            int objAffOk = objAffFrame && mode != 1;
+            for (int sb = 0; objAffOk && sb < semiBoxN; sb++)
+                if (x < semiBox[sb][2] && x + boundW > semiBox[sb][0] && y < semiBox[sb][3] && y + boundH > semiBox[sb][1])
+                    objAffOk = 0;
             if (objAffOk && slotSz <= 128) {
                 int sc = slotSz == 128 ? 4 : slotSz == 64 ? 0 : slotSz == 32 ? 1 : slotSz == 16 ? 2 : 3;
-                uint32_t plook = 0x10000000u | ((unsigned)sc << 20) | (GpuObjLook(tileNum, shape, size, color256, palBank, oneD) & 0xFFFFFu);
+                uint32_t plook = chash ? 0x08000000u | ((unsigned)sc << 24) | (chash & 0xFFFFFFu) // (sa3-3ds: by its contents, above)
+                                       : 0x10000000u | ((unsigned)sc << 20) | (GpuObjLook(tileNum, shape, size, color256, palBank, oneD) & 0xFFFFFu);
                 int32_t X0 = pa * (-boundW / 2) + pb * (-boundH / 2) + ((w / 2) << 8);
                 int32_t Y0 = pc * (-boundW / 2) + pd * (-boundH / 2) + ((h / 2) << 8);
                 uint16_t bank = color256 ? 0xFFFF : (uint16_t)palBank;
@@ -2749,10 +2824,12 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                         ObjTileRow(rowTile + (tx >> 3) * tileStep, ty, color256, &ppix[ty][tx]);
                 }
                 int offX = (slotSz - w) / 2, offY = (slotSz - h) / 2;
-                for (int row = 0; row < slotSz; row++) {
+                int px0, py0, px1, py1; // (only the part sent to the GPU: GpuObjAffPart)
+                GpuObjAffPart(slotSz, w, h, &px0, &py0, &px1, &py1);
+                for (int row = py0; row < py1; row++) {
                     uint16_t *dr = d + row * GPU_OBJ_W;
                     int ty = row - offY;
-                    for (int col = 0; col < slotSz; col++) {
+                    for (int col = px0; col < px1; col++) {
                         int tx = col - offX;
                         unsigned idx = (ty >= 0 && ty < h && tx >= 0 && tx < w) ? ppix[ty][tx] : 0;
                         dr[col] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
@@ -2851,6 +2928,7 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                 dst[tx] = idx ? (uint16_t)(bankBase + idx) : TRANSPARENT;
             }
     }
+    gGpuObjCheck = 0; // (sa3-3ds: the copies below: their looks are places, not contents)
     // A blended sprite's shown pixels over another sprite's (one drawn before
     // it: behind): the GBA shows only the front one's pixel there, so it
     // blends with what is under the sprites; the list would draw both, and

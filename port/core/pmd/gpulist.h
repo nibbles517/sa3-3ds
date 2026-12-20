@@ -242,6 +242,18 @@ void GpuList_ObjTiles(const uint8_t *objVram);
 uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, uint32_t look, uint32_t changed,
                          uint16_t bank, int *made, int size, int w, int h, int32_t X0, int32_t Y0,
                          int16_t pa, int16_t pb, int16_t pc, int16_t pd);
+// sa3-3ds: a rotated sprite's slot (size) for a w x h picture: the part
+// of it made and sent to the GPU (its offsets, whole tiles): the picture,
+// at ((size - w) / 2, (size - h) / 2), and its clear border; the rest is
+// never read (a 64-pixel picture: 9 x 9 tiles of the slot's 16 x 16)
+static inline void GpuObjAffPart(int size, int w, int h, int *x0, int *y0, int *x1, int *y1)
+{
+    int ox = (size - w) / 2, oy = (size - h) / 2;
+    *x0 = (ox - GPU_OBJAFF_BORDER) & ~7;
+    *y0 = (oy - GPU_OBJAFF_BORDER) & ~7;
+    *x1 = (ox + w + GPU_OBJAFF_BORDER + 7) & ~7;
+    *y1 = (oy + h + GPU_OBJAFF_BORDER + 7) & ~7;
+}
 // The pixels GpuList_Obj last asked for won't be made after all (the frame
 // isn't listed): its slot forgotten, so it isn't taken as made later
 void GpuList_ObjForget(void);
@@ -260,11 +272,16 @@ typedef struct {
     uint32_t used;     // the frame it was last shown
     uint32_t built;    // the frame its pixels were made
     uint16_t x, y;     // its place in the sprite texture
-    uint16_t w, h;
+    uint16_t w, h;     // (sa3-3ds: the part sent to the GPU: from (x + ux, y + uy))
+    uint8_t ux, uy;
+    uint32_t check;    // (sa3-3ds: a content look's second hash: gGpuObjCheck)
     uint16_t bank;     // its palette bank (0xFFFF: 256 colours)
     uint8_t gpuDirty;  // made since the GPU's texture last had it
 } GpuObjSlot;
 extern GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
+// sa3-3ds: for the next GpuList_Obj / GpuList_ObjAff: a content look's
+// second hash (its slot found only if it has the same), 0 otherwise
+extern uint32_t gGpuObjCheck;
 
 // Draws the list in software: dst holds the picture (stride pixels a row)
 void GpuList_Draw(const GpuList *l, uint16_t *dst, int stride);

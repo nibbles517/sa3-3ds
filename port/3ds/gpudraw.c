@@ -564,8 +564,9 @@ static void GpuListUpload(const GpuList *l)
         if (!o->gpuDirty || o->used != l->frame)
             continue;
         o->gpuDirty = 0;
-        for (int ty = o->y >> 3; ty < (o->y + o->h) >> 3; ty++) // (slots are whole tiles)
-            for (int tx = o->x >> 3; tx < (o->x + o->w) >> 3; tx++) {
+        int ox = o->x + o->ux, oy = o->y + o->uy; // (sa3-3ds: the part sent: a rotated sprite's picture and border)
+        for (int ty = oy >> 3; ty < (oy + o->h) >> 3; ty++) // (slots are whole tiles)
+            for (int tx = ox >> 3; tx < (ox + o->w) >> 3; tx++) {
                 uint32_t buf32[32];
                             for (int r = 0; r < 8; r++) {
                     const uint16_t *src = &gGpuObj[ty * 8 + r][tx * 8];
@@ -580,7 +581,7 @@ static void GpuListUpload(const GpuList *l)
                 memcpy(GlObjTile(obj, tx, ty), buf32, sizeof(buf32));
                 sSumObjTiles++;
             }
-        GlTouch(o->y, o->y + o->h);
+        GlTouch(oy, oy + o->h);
     }
     GlFlush(&sGlObj);
     u64 t3 = svcGetSystemTick();

@@ -423,8 +423,9 @@ static int sHalfParity;   // ... this frame's turn (1: drawn)
 static int sHalfFits;     // drawn frames in a row whose work fit well within a frame
 // sa3-3ds: ... how many needed to go back to every frame: 20 (two thirds of
 // a second), twice as many each time it came straight back (within 5 s:
-// flipping 60 / 30 / 60, a hitch each time; the menus did), up to 240 (8 s);
-// 20 again after 10 s at every frame
+// flipping 60 / 30 / 60, a hitch each time; the menus did), up to 90 (3 s:
+// 240, 8 s, held boosting at 30 long after it fit again); 20 again after
+// 10 s at every frame
 static int sHalfNeed = 20;
 static u64 sHalfExitTick;
 static u64 sFrameStartTick, sWorkTick; // (this frame's work: from the wait's end to the next wait)
@@ -456,7 +457,7 @@ bool Backend_ShouldDraw(void)
         sHalfParity = 1;
         sHalfFits = 0;
         if (sHalfExitTick && now - sHalfExitTick < 5 * SYSCLOCK_ARM11)
-            sHalfNeed = sHalfNeed * 2 > 240 ? 240 : sHalfNeed * 2;
+            sHalfNeed = sHalfNeed * 2 > 90 ? 90 : sHalfNeed * 2;
         else if (!sHalfExitTick || now - sHalfExitTick >= 10 * SYSCLOCK_ARM11)
             sHalfNeed = 20;
         Backend_Log("pacing: every other frame (back after %d drawn frames that fit)", sHalfNeed);
