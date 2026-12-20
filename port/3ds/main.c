@@ -167,9 +167,11 @@ static float TicksToMs(u64 ticks, u32 frames)
 }
 
 static void PrintStatus(void);
+static void StatusTick(void);
 
 static void MeterEndFrame(void)
 {
+    StatusTick(); // (sa3-3ds: the status's changed characters, a few a frame)
     sMeterFrames++;
     sMeterLate += sLate;
     u64 now = svcGetSystemTick();
@@ -419,6 +421,12 @@ static u32 sSkipHistory;  // bit per frame (the last 30): left out
 static int sHalf;         // even pacing: every other frame drawn
 static int sHalfParity;   // ... this frame's turn (1: drawn)
 static int sHalfFits;     // drawn frames in a row whose work fit well within a frame
+// sa3-3ds: ... how many needed to go back to every frame: 20 (two thirds of
+// a second), twice as many each time it came straight back (within 5 s:
+// flipping 60 / 30 / 60, a hitch each time; the menus did), up to 240 (8 s);
+// 20 again after 10 s at every frame
+static int sHalfNeed = 20;
+static u64 sHalfExitTick;
 static u64 sFrameStartTick, sWorkTick; // (this frame's work: from the wait's end to the next wait)
 static int sThisDrawn;
 
@@ -447,7 +455,11 @@ bool Backend_ShouldDraw(void)
         sHalf = 1;
         sHalfParity = 1;
         sHalfFits = 0;
-        Backend_Log("pacing: every other frame");
+        if (sHalfExitTick && now - sHalfExitTick < 5 * SYSCLOCK_ARM11)
+            sHalfNeed = sHalfNeed * 2 > 240 ? 240 : sHalfNeed * 2;
+        else if (!sHalfExitTick || now - sHalfExitTick >= 10 * SYSCLOCK_ARM11)
+            sHalfNeed = 20;
+        Backend_Log("pacing: every other frame (back after %d drawn frames that fit)", sHalfNeed);
     }
     sThisDrawn = !skip;
     return !skip;
@@ -464,9 +476,10 @@ static void PacingFrameEnd(void)
         sHalfFits++;
     else
         sHalfFits = 0;
-    if (sHalfFits >= 20 || !sSkipOn) { // (two thirds of a second of drawn frames, at 30 a second)
+    if (sHalfFits >= sHalfNeed || !sSkipOn) { // (two thirds of a second of drawn frames at 30 a second, or more: sHalfNeed)
         sHalf = 0;
         sSkipHistory = 0;
+        sHalfExitTick = now;
         Backend_Log("pacing: every frame");
     }
 }
@@ -849,44 +862,136 @@ static void PresentJobEnd(void)
 
 // --- Bottom screen: status text ---------------------------------------------------
 
+// sa3-3ds: the bottom screen's status, cheaply. It was printed whole once a
+// second (about 600 characters through printf, each drawn pixel by pixel:
+// ~20 ms on an Old 3DS, a frame lost every second, the fps bouncing 57-61).
+// Now PrintStatus only writes the wanted text here; StatusTick draws the
+// characters that differ from what is on the screen, a few a frame, and
+// flushes only their columns.
+#define ST_ROWS 30
+#define ST_COLS 40
+#define ST_PER_FRAME 12
+static char sStWant[ST_ROWS][ST_COLS], sStHave[ST_ROWS][ST_COLS];
+static uint8_t sStWantAttr[ST_ROWS], sStHaveAttr[ST_ROWS]; // (0 plain, 1 bold, 2 red, 3 yellow)
+static int sStDirty; // (something may differ)
+static int sStRow; // (PrintStatus: the next row)
+
+static void StLine(int attr, const char *fmt, ...)
+{
+    if (sStRow >= ST_ROWS)
+        return;
+    char buf[96];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    int n = (int)strlen(buf);
+    for (int c = 0; c < ST_COLS; c++)
+        sStWant[sStRow][c] = c < n ? buf[c] : ' ';
+    sStWantAttr[sStRow] = (uint8_t)attr;
+    sStRow++;
+}
+
+static void StatusTick(void)
+{
+    if (!sStDirty)
+        return;
+    static const char *const attrs[4] = { "\x1b[0m", "\x1b[0m\x1b[1m", "\x1b[0m\x1b[31m", "\x1b[0m\x1b[33m" };
+    int budget = ST_PER_FRAME, minCol = ST_COLS, maxCol = -1, left = 0;
+    consoleSelect(&sConsole);
+    for (int r = 0; r < ST_ROWS; r++) {
+        if (sStWantAttr[r] != sStHaveAttr[r]) { // (a line's colour changed: all of it again)
+            memset(sStHave[r], 0, ST_COLS);
+            sStHaveAttr[r] = sStWantAttr[r];
+        }
+        for (int c = 0; c < ST_COLS; c++) {
+            if (sStWant[r][c] == sStHave[r][c])
+                continue;
+            if (budget == 0) {
+                left = 1;
+                break;
+            }
+            // (a run of differing characters on the row, drawn with one printf)
+            int e = c;
+            while (e < ST_COLS && e - c < budget && sStWant[r][e] != sStHave[r][e])
+                e++;
+            if (r == ST_ROWS - 1 && e == ST_COLS)
+                e--; // (the screen's last character: printing it would scroll the console)
+            if (e <= c)
+                continue;
+            printf("\x1b[%d;%dH%s%.*s\x1b[0m", r + 1, c + 1, attrs[sStWantAttr[r]], e - c, &sStWant[r][c]);
+            memcpy(&sStHave[r][c], &sStWant[r][c], (size_t)(e - c));
+            budget -= e - c;
+            if (c < minCol) minCol = c;
+            if (e - 1 > maxCol) maxCol = e - 1;
+            c = e - 1;
+        }
+        if (left)
+            break;
+    }
+    sStDirty = left;
+    if (maxCol >= minCol) { // (the bottom screen's framebuffer is in columns: 8 of them a character)
+        u16 w, h;
+        uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &w, &h);
+        // (w: the column's height in pixels (240), h: the screen's width (320))
+        FlushRange(fb + (size_t)minCol * 8 * w * 2, (u32)(maxCol - minCol + 1) * 8 * w * 2);
+    }
+}
+
 static void PrintStatus(void)
 {
-    consoleSelect(&sConsole);
-    printf("\x1b[1;1H\x1b[1mSonic Advance 3\x1b[0m\n");
-    printf("sa3-3ds (early test build)\n\n");
-    printf("Picture: %dx%d %s   \n", Port_DisplayWidth(), Port_DisplayHeight(),
+    static int sStInit;
+    if (!sStInit) { // (the console starts cleared: spaces there)
+        memset(sStHave, ' ', sizeof(sStHave));
+        sStInit = 1;
+    }
+    sStRow = 0;
+    StLine(1, "Sonic Advance 3");
+    StLine(0, "sa3-3ds (early test build)");
+    StLine(0, "");
+    StLine(0, "Picture: %dx%d %s", Port_DisplayWidth(), Port_DisplayHeight(),
            (sScaled && Port_DisplayWidth() * 3 / 2 <= TOP_W) ? "1.5x" : "1:1 ");
-    printf("Video  : %s\n", !sGpu ? "CPU" : sGpuDraw ? "GPU (drawing)" : "GPU");
+    StLine(0, "Video  : %s", !sGpu ? "CPU" : sGpuDraw ? "GPU (drawing)" : "GPU");
     if (sWorkerCore < 0)
-        printf("Sound  : main core\n");
+        StLine(0, "Sound  : main core");
     else
-        printf("Sound  : core %d\n", sWorkerCore);
-    printf("Y      : 1:1 / 1.5x\n");
-    printf("X      : wide view %s   \n", Port_WideViewWanted() ? "on " : "off");
+        StLine(0, "Sound  : core %d", sWorkerCore);
+    StLine(0, "Y      : 1:1 / 1.5x");
+    StLine(0, "X      : wide view %s", Port_WideViewWanted() ? "on " : "off");
     if (Port_WideViewWanted() != Port_WideViewOn() && Port_WideViewWanted())
-        printf("         (in the next area that has it)\n");
+        StLine(0, "         (in the next area that has it)");
     else if (Port_WideViewWanted() != Port_WideViewOn())
-        printf("         (from the next area)          \n");
+        StLine(0, "         (from the next area)");
     else
-        printf("                                       \n");
-    printf("Touch  : frame skip %s  \n", sSkipOn ? "on " : "off");
+        StLine(0, "");
+    StLine(0, "Touch  : frame skip %s", sSkipOn ? "on " : "off");
     if (sDumpNote == 1)
-        printf("Corner : dumping the next frame...    \n");
+        StLine(0, "Corner : dumping the next frame...");
     else if (sDumpNote == 2)
-        printf("Corner : saved dump-%03d.bin           \n", sDumpNum);
+        StLine(0, "Corner : saved dump-%03d.bin", sDumpNum);
     else if (sDumpNote == 3)
-        printf("Corner : \x1b[31mcouldn't save the dump\x1b[0m        \n");
+        StLine(2, "Corner : couldn't save the dump");
     else
-        printf("Corner : frame dump (bottom right)    \n");
-    printf("Test   : %s (bottom left)\n", sDebugDraw == 0 ? "normal           " : sDebugDraw == 1 ? "cache: main core " : "CPU drawing      ");
-    printf("HOME   : exit\n\n");
-    printf("Speed  : %5.1f fps   \n", (double)sFps);
-    printf("Drawn  : %5.1f fps   \n", (double)sDrawnFps);
-    if (!sAudioOn)
-        printf("\n\x1b[33mNo sound: sdmc:/3ds/dspfirm.cdc missing.\x1b[0m\n");
-    if (sLog)
-        printf("\nLogging to %s\n", LOG_PATH);
-    FlushScreen(GFX_BOTTOM);
+        StLine(0, "Corner : frame dump (bottom right)");
+    StLine(0, "Test   : %s (bottom left)", sDebugDraw == 0 ? "normal" : sDebugDraw == 1 ? "cache: main core" : "CPU drawing");
+    StLine(0, "HOME   : exit");
+    StLine(0, "");
+    StLine(0, "Speed  : %5.1f fps", (double)sFps);
+    StLine(0, "Drawn  : %5.1f fps", (double)sDrawnFps);
+    if (!sAudioOn) {
+        StLine(0, "");
+        StLine(3, "No sound: sdmc:/3ds/dspfirm.cdc missing.");
+    }
+    if (sLog) {
+        StLine(0, "");
+        StLine(0, "Logging to %s", LOG_PATH);
+    }
+    // (the rows below: blank)
+    for (int r = sStRow; r < ST_ROWS; r++) {
+        memset(sStWant[r], ' ', ST_COLS);
+        sStWantAttr[r] = 0;
+    }
+    sStDirty = 1;
 }
 
 // --- Input -------------------------------------------------------------------------
