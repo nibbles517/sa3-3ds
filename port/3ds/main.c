@@ -91,6 +91,13 @@ static u64 sPartTicks[T_COUNT];
 static u64 sFrameTicks[T_COUNT], sWorst[T_COUNT];
 static u64 sMarkTick;
 static u32 sMeterFrames, sMeterLate, sMeterDrawn, sMeterListed;
+// sa3-3ds: GPU frames whose list the worker hadn't finished by the frame's
+// end (its commands sent after the VBlank wait, not before: shown a VBlank
+// later), and how long after the frame's end the worker finished them
+static u32 sMeterHandoffLate;
+static u64 sHandoffLateTicks, sHandoffLateWorst;
+static u64 sHandoffMissTick;           // (when the frame's end found it unfinished)
+static volatile u64 sPresentDoneTick;  // (when the worker finished the job)
 static u64 sListDescribe, sListGpuWait, sListCmds, sListEnd; // (GPU Drawing: listed frames' describing (the draw part), waiting for the GPU)
 static u64 sMeterStart;
 static float sFps, sDrawnFps;
@@ -185,7 +192,8 @@ static void MeterEndFrame(void)
     if (sLog && Port_FrameCount() % 300 < 60) {
         // draw and present: per drawn frame; the rest per frame
         Backend_Log("frame %lu%s: %.1f fps (drawn %.1f), ms per frame: game %.2f sound %.2f (core %d, waited %.2f) vblank %.2f"
-                    " undrawn %.2f other %.2f wait %.2f; per drawn frame: draw %.2f present %.2f; late %lu",
+                    " undrawn %.2f other %.2f wait %.2f; per drawn frame: draw %.2f present %.2f; late %lu;"
+                    " handoff late %lu (finished %.2f ms after, worst %.2f)",
                     (unsigned long)Port_FrameCount(), LevelTimeText(), (double)sFps, (double)sDrawnFps,
                     (double)TicksToMs(sPartTicks[T_GAME], sMeterFrames), (double)TicksToMs(sWorkTicks, sMeterFrames),
                     sWorkerCore < 0 ? 0 : sWorkerCore, (double)TicksToMs(sPartTicks[T_SOUNDWAIT], sMeterFrames),
@@ -193,7 +201,9 @@ static void MeterEndFrame(void)
                     (double)TicksToMs(sPartTicks[T_UNDRAWN], sMeterFrames), (double)TicksToMs(sPartTicks[T_OTHER], sMeterFrames),
                     (double)TicksToMs(sPartTicks[T_WAIT], sMeterFrames),
                     (double)TicksToMs(sPartTicks[T_DRAW], sMeterDrawn), (double)TicksToMs(sPartTicks[T_PRESENT], sMeterDrawn),
-                    (unsigned long)sMeterLate);
+                    (unsigned long)sMeterLate, (unsigned long)sMeterHandoffLate,
+                    (double)TicksToMs(sHandoffLateTicks, sMeterHandoffLate ? sMeterHandoffLate : 1),
+                    (double)TicksToMs(sHandoffLateWorst, 1));
         { // (the worker's time: what of it is the sound, the list's sprites, lines drawn, waiting for this core)
             extern uint64_t gPortWorkTicks[5];
             if (sWorkerCore >= 0)
@@ -259,6 +269,8 @@ static void MeterEndFrame(void)
     { extern uint64_t gPortWorkTicks[5]; for (int k = 0; k < 5; k++) gPortWorkTicks[k] = 0; }
     sSpikesLogged = 0;
     sMeterFrames = sMeterLate = sMeterDrawn = sMeterListed = 0;
+    sMeterHandoffLate = 0;
+    sHandoffLateTicks = sHandoffLateWorst = 0;
     sMeterStart = now;
 }
 
@@ -309,6 +321,7 @@ static void PresentJobTake(void) // (the worker: the job, if this core hasn't ta
     int expect = 1;
     if (__atomic_compare_exchange_n(&sPresentJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         PresentJobRun();
+        sPresentDoneTick = svcGetSystemTick();
         __atomic_store_n(&sPresentJob, 3, __ATOMIC_RELEASE);
     }
 }
@@ -328,11 +341,19 @@ static void PresentJobFinish(int block)
     int expect = 1;
     if (__atomic_compare_exchange_n(&sPresentJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         PresentJobRun(); // (the worker never got to it: here)
+        sPresentDoneTick = svcGetSystemTick();
         __atomic_store_n(&sPresentJob, 3, __ATOMIC_RELEASE);
     }
     while (__atomic_load_n(&sPresentJob, __ATOMIC_ACQUIRE) == 2)
         svcSleepThread(50000); // (the worker's: done within a few milliseconds)
     __atomic_store_n(&sPresentJob, 0, __ATOMIC_RELAXED);
+    if (sHandoffMissTick) { // (missed the frame's end: how much later it was done)
+        u64 d = sPresentDoneTick > sHandoffMissTick ? sPresentDoneTick - sHandoffMissTick : 0;
+        sHandoffLateTicks += d;
+        if (d > sHandoffLateWorst)
+            sHandoffLateWorst = d;
+        sHandoffMissTick = 0;
+    }
     PresentJobEnd();
 }
 static void PresentJobWait(void) { PresentJobFinish(1); }
@@ -1247,6 +1268,10 @@ void Backend_EndFrame(void)
     // (the bottom screen's text is flushed where it's written: PrintStatus)
     Part(T_OTHER);
     PresentJobFinish(0); // (the list drawn on the worker: its frame ended as soon as it's done)
+    if (__atomic_load_n(&sPresentJob, __ATOMIC_ACQUIRE) != 0) { // (not done: sent after the wait)
+        sMeterHandoffLate++;
+        sHandoffMissTick = svcGetSystemTick();
+    }
     PacingFrameEnd();
     WaitForFrame();
     PresentJobFinish(0);
