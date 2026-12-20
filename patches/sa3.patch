@@ -7587,10 +7587,45 @@ index 01961e2c..3cdf1aca 100644
          };
      }
 diff --git a/src/task.c b/src/task.c
-index 4a3d8b9e..d6c15646 100644
+index 4a3d8b9e..4bb955bf 100644
 --- a/src/task.c
 +++ b/src/task.c
-@@ -254,7 +254,12 @@ void *IwramMalloc(u16 req)
+@@ -209,6 +209,10 @@ void TaskDestroy(struct Task *task)
+     }
+ }
+ 
++#if PORTABLE
++void Port_RunTask(void (*fn)(void)); // (sa3-3ds: port/core/platform.c)
++#endif
++
+ void TasksExec(void)
+ {
+     gCurTask = gTaskPtrs[0];
+@@ -217,7 +221,11 @@ void TasksExec(void)
+             gNextTask = (struct Task *)TASK_PTR(gCurTask->next);
+ 
+             if (!(gCurTask->flags & TASK_INACTIVE)) {
++#if PORTABLE
++                Port_RunTask(gCurTask->main); // (sa3-3ds: timed for the log)
++#else
+                 gCurTask->main();
++#endif
+             }
+ 
+             gCurTask = gNextTask;
+@@ -231,7 +239,11 @@ void TasksExec(void)
+             gNextTask = (struct Task *)TASK_PTR(gCurTask->next);
+ 
+             if ((gCurTask->flags & TASK_x0004) && !(gCurTask->flags & TASK_INACTIVE)) {
++#if PORTABLE
++                Port_RunTask(gCurTask->main);
++#else
+                 gCurTask->main();
++#endif
+             }
+ 
+             gCurTask = gNextTask;
+@@ -254,7 +266,12 @@ void *IwramMalloc(u16 req)
          return NULL;
      }
  
@@ -7603,7 +7638,7 @@ index 4a3d8b9e..d6c15646 100644
      assert(result != NULL);
      return result;
  #else
-@@ -309,7 +314,13 @@ void IwramFree(void *p)
+@@ -309,7 +326,13 @@ void IwramFree(void *p)
  #if ENABLE_TASK_LOGGING
          printf("IwramFree: %p\n", p);
  #endif
@@ -7617,7 +7652,7 @@ index 4a3d8b9e..d6c15646 100644
      }
  #else
      struct IwramNode *node = p, *fast;
-@@ -446,6 +457,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
+@@ -446,6 +469,12 @@ void TasksDestroyInPriorityRange(u16 lbound, u16 rbound)
  {
      struct Task *cur = gTaskPtrs[0];
      TaskPtr curOffset = (TaskPtr)(TaskPtr32)cur;

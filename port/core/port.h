@@ -85,6 +85,15 @@ enum {
 };
 void Port_TakeStats(uint32_t out[STAT_COUNT]);
 
+// sa3-3ds: the game's tasks, timed (task.c: TasksExec runs each through
+// Port_RunTask). gPortTaskTiming: on (the backend's: while logging).
+// Port_TakeTaskTimes: the costliest since the last call, most first (up to
+// max), and all tasks' time; then starts over.
+typedef struct { void (*fn)(void); uint64_t ticks; uint32_t calls, most; } PortTaskTime;
+extern int gPortTaskTiming;
+void Port_RunTask(void (*fn)(void));
+int Port_TakeTaskTimes(PortTaskTime *out, int max, uint64_t *total);
+
 // --- Frame dump ------------------------------------------------------------------
 // The next drawn frame's video state, for tools/test/render_dump on the
 // computer: Backend_SaveDump gets it when the frame is drawn. Layout (all

@@ -234,9 +234,27 @@ uint16_t Backend_PollKeys(void)
     return k;
 }
 
+// (SA3HOST_TASKS=n: the game's costliest tasks every n frames, as the 3DS
+// log's list; addresses for addr2line -f -e build/sa3host)
+static uint64_t HostNs(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000u + t.tv_nsec; }
+static int sTasksEvery;
+static void HostTasks(uint32_t f)
+{
+    if (!sTasksEvery || f % sTasksEvery)
+        return;
+    PortTaskTime tt[8];
+    uint64_t all;
+    int n = Port_TakeTaskTimes(tt, 8, &all);
+    fprintf(stderr, "tasks %u all %.3f", (unsigned)f, all / 1e6 / sTasksEvery);
+    for (int i = 0; i < n; i++)
+        fprintf(stderr, " %p %.3f x%.1f", (void *)tt[i].fn, tt[i].ticks / 1e6 / sTasksEvery, (double)tt[i].calls / sTasksEvery);
+    fprintf(stderr, "\n");
+}
+
 void Backend_EndFrame(void)
 {
     uint32_t f = Port_FrameCount(); // (just made)
+    HostTasks(f);
     for (int i = 0; i < sCmdCount; i++) {
         struct Cmd *c = &sCmds[i];
         if (c->frame != f)
@@ -413,6 +431,11 @@ int main(int argc, char **argv)
     }
     // (SA3HOST_SPLIT: the frames drawn as the 3DS does on two cores, both
     // renderer copies on this one in turn, to compare with line by line)
+    if (getenv("SA3HOST_TASKS")) {
+        sTasksEvery = atoi(getenv("SA3HOST_TASKS"));
+        gPortTaskTiming = 1;
+        Port_SetProfiling(HostNs);
+    }
     if (getenv("SA3HOST_SPLIT"))
         gPortSplitTest = atoi(getenv("SA3HOST_SPLIT"));
     // (the drawing list: 1, the frames it takes counted; 2, also drawn from

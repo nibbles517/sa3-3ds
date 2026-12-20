@@ -133,6 +133,7 @@ static const char *LevelTimeText(void)
 }
 
 static float TicksToMs(u64 ticks, u32 frames);
+static const char *CrashSym(u32 addr, u32 *off); // (the crash handler's function names: the log's task list)
 
 // End of a frame's timing: the window's slowest frame (not counting the
 // wait), and a line for a frame that took over SPIKE_MS (at most a few a
@@ -179,6 +180,7 @@ static void StatusTick(void);
 static void MeterEndFrame(void)
 {
     StatusTick(); // (sa3-3ds: the status's changed characters, a few a frame)
+    gPortTaskTiming = sLog; // (the game's tasks timed while logging)
     sMeterFrames++;
     sMeterLate += sLate;
     u64 now = svcGetSystemTick();
@@ -237,6 +239,26 @@ static void MeterEndFrame(void)
         Backend_Log("  background lines per frame: cached %.0f decoded %.0f mosaic %.0f rotated %.0f",
                     (double)(st[STAT_BG_CACHED] / frames), (double)(st[STAT_BG_DIRECT] / frames),
                     (double)(st[STAT_BG_MOSAIC] / frames), (double)(st[STAT_BG_AFFINE] / frames));
+        { // (sa3-3ds: the game's frame, by task: the costliest kinds)
+            PortTaskTime tt[6];
+            uint64_t all;
+            int n = Port_TakeTaskTimes(tt, 6, &all);
+            char line[400];
+            int m = snprintf(line, sizeof(line), "  game's tasks, ms per frame: all %.2f;", (double)TicksToMs(all, sMeterFrames));
+            for (int i = 0; i < n && m < (int)sizeof(line); i++) {
+                u32 off;
+                const char *name = CrashSym((u32)(uintptr_t)tt[i].fn, &off);
+                char addr[16];
+                if (!name) {
+                    snprintf(addr, sizeof(addr), "0x%08lx", (unsigned long)(uintptr_t)tt[i].fn);
+                    name = addr;
+                }
+                m += snprintf(line + m, sizeof(line) - m, " %s %.2f (x%.1f, worst %.2f)", name,
+                              (double)TicksToMs(tt[i].ticks, sMeterFrames), (double)tt[i].calls / (sMeterFrames ? sMeterFrames : 1),
+                              (double)TicksToMs(tt[i].most, 1));
+            }
+            Backend_Log("%s", line);
+        }
         if (sGpuDraw) {
             char why[300], parts[200];
             unsigned others;
@@ -254,6 +276,7 @@ static void MeterEndFrame(void)
         uint32_t st[STAT_COUNT];
         Port_TakeProfile(prof); // (only the logged second's)
         Port_TakeStats(st);
+        Port_TakeTaskTimes(NULL, 0, NULL);
         if (sGpuDraw) {
             char why[300];
             unsigned others;

@@ -185,6 +185,67 @@ static void WorkerFrame(void *arg)
     Ppu_SplitHelp();
 }
 
+// --- The game's tasks, timed (sa3-3ds) -----------------------------------------
+//
+// Where the game's own frame goes: each task's function (an enemy kind, the
+// player, an effect...) summed over the logged second, for the log's list of
+// the costliest. A task function's time includes what it calls.
+
+int gPortTaskTiming;
+#define TASK_TIMES 256 // (open addressing by the function: more kinds than that, the rest uncounted)
+static PortTaskTime sTaskTimes[TASK_TIMES];
+static uint64_t sTaskTotal;
+
+void Port_RunTask(void (*fn)(void))
+{
+    uint64_t (*ticks)(void) = gPpuTicks;
+    if (!gPortTaskTiming || !ticks) {
+        fn();
+        return;
+    }
+    uint64_t t = ticks();
+    fn();
+    t = ticks() - t;
+    sTaskTotal += t;
+    uint32_t h = ((uint32_t)(uintptr_t)fn >> 2) * 2654435761u;
+    for (int i = 0; i < 8; i++) {
+        PortTaskTime *e = &sTaskTimes[((h >> 24) + i) & (TASK_TIMES - 1)];
+        if (e->fn == fn || e->fn == NULL) {
+            e->fn = fn;
+            e->ticks += t;
+            e->calls++;
+            if (t > e->most)
+                e->most = (uint32_t)t;
+            return;
+        }
+    }
+}
+
+int Port_TakeTaskTimes(PortTaskTime *out, int max, uint64_t *total)
+{
+    int n = 0;
+    for (int i = 0; i < TASK_TIMES; i++) {
+        PortTaskTime e = sTaskTimes[i];
+        if (e.fn == NULL)
+            continue;
+        int k = n < max ? n++ : max; // (insert in order of time, the costliest first)
+        if (k == max && (max == 0 || e.ticks <= out[max - 1].ticks))
+            continue;
+        if (k == max)
+            k = max - 1;
+        while (k > 0 && out[k - 1].ticks < e.ticks) {
+            out[k] = out[k - 1];
+            k--;
+        }
+        out[k] = e;
+    }
+    if (total)
+        *total = sTaskTotal;
+    memset(sTaskTimes, 0, sizeof(sTaskTimes));
+    sTaskTotal = 0;
+    return n;
+}
+
 // --- Frame loop ---------------------------------------------------------------
 
 // The game waits here for the next frame: draw this one (running the
