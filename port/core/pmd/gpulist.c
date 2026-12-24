@@ -18,6 +18,8 @@ PortPalFade gPortPalFade[512];
 uint16_t gGpuStrip[GPU_STRIP_ROWS][GPU_STRIP_W];
 uint16_t gGpuObj[GPU_OBJ_H][GPU_OBJ_W];
 uint8_t gGpuListAlpha;
+uint8_t gGpuListPal;
+int gPortPalBands = 1;
 
 const char *const gGpuWhy[GPU_WHY_COUNT] = {
     "none", "blank", "mode", "window", "effect", "obj-change", "obj-affine", "obj-semi", "obj-mosaic", "full", "obj-window", "obj-full", "strip-full", "palette", "vram", "fade-semi", "fade-lines", "fade-obj",
@@ -114,6 +116,10 @@ void GpuList_Begin(int w, int h)
     l->noFadeN = 0;
     l->affN = 0;
     l->objAffN = 0;
+    l->palLine = h;
+    l->backdrop1 = 0;
+    l->palSrc[0] = l->palSrc[1] = NULL;
+    gGpuListPal = 0;
     for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
         sRecLine[b] = -2;
@@ -232,6 +238,10 @@ void GpuList_AffLine(int line, int i, uint16_t key, int flags, int xa, int xb, i
     GpuList *l = &gGpuList;
     if (xb <= xa)
         return;
+    if (gGpuListPal) { // (sa3-3ds: an affine plane's texture has the first palettes' colours only)
+        l->full = 3;
+        return;
+    }
     AffLineStart(i, line);
     for (int k = 0; k < sAffPrevN[i]; k++) {
         GpuQuad *q = &l->quads[sAffPrev[i][k]];
@@ -255,6 +265,7 @@ void GpuList_AffLine(int line, int i, uint16_t key, int flags, int xa, int xb, i
     GpuQuad *q = &l->quads[l->quadCount];
     q->alpha = gGpuListAlpha;
     q->tex = (uint8_t)(GTEX_AFF2 + i);
+    q->pal = 0;
     q->flags = (uint8_t)flags;
     q->key = key;
     q->dx = (int16_t)xa;
@@ -355,7 +366,7 @@ static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int 
     if (dx >= 0 && dx < 512 && sDxStamp[bg][dx] == (l->frame << 10 | (uint32_t)(line - 1))) {
         GpuQuad *q = &l->quads[sDxQuad[bg][dx]];
         if (q->sx == sx && q->w == w && q->tex == tex && q->key == key && q->flags == flags && q->dy + q->h == line
-            && q->sy + q->h == sy && q->alpha == gGpuListAlpha) {
+            && q->sy + q->h == sy && q->alpha == gGpuListAlpha && q->pal == gGpuListPal) {
             q->h++;
             sDxStamp[bg][dx] = l->frame << 10 | (uint32_t)line;
             Record(line, bg, sDxQuad[bg][dx]);
@@ -366,8 +377,13 @@ static void Add(int line, int bg, int tex, uint16_t key, int flags, int dx, int 
         l->full = 1;
         return;
     }
+    if (gGpuListPal && tex <= GTEX_BG3 && !gBgCache[tex].indexOk) {
+        l->full = 3; // (sa3-3ds: its pixels have the first palettes' colours, no colour numbers to colour again)
+        return;
+    }
     GpuQuad *q = &l->quads[l->quadCount];
     q->alpha = gGpuListAlpha;
+    q->pal = gGpuListPal;
     q->tex = (uint8_t)tex;
     q->flags = (uint8_t)flags;
     q->key = key;
@@ -412,6 +428,8 @@ static int CanRepeat(int line, int bg)
         return 1; // (nothing on the line before)
     if (sRecOver[bg] || sRecNonBg[bg])
         return 0;
+    if (sRecN[bg] && l->quads[sRec[bg][0]].pal != gGpuListPal)
+        return 0; // (sa3-3ds: the palettes changed: this line's rectangles are new)
     if (!((sRecPhase[bg] >> ((-line) & 7)) & 1))
         return 1; // (sa3-3ds: none starts a row of tiles on this line)
     for (int i = 0; i < sRecN[bg]; i++) {
@@ -673,6 +691,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
     GpuQuad *q = &l->quads[(*gGpuObjCount)++];
     q->tex = GTEX_OBJ;
     q->alpha = 0; // (sa3-3ds: the lines' later, Ppu_ListClipView)
+    q->pal = 0; // (... their palettes: GpuList_PalSplit)
     q->flags = (uint8_t)flags;
     q->key = key;
     q->dx = (int16_t)x;
@@ -686,7 +705,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
         return NULL;
     }
     s->built = l->frame;
-    s->gpuDirty = 1;
+    s->gpuDirty = 3; // (sa3-3ds: both the backend's textures: bit 1 the second palettes')
     sObjLastMade = slot;
     return &gGpuObj[s->y][s->x];
 }
@@ -729,6 +748,7 @@ uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, 
     GpuQuad *q = &l->quads[(*gGpuObjCount)++];
     q->tex = GTEX_OBJAFF;
     q->alpha = 0;
+    q->pal = 0;
     q->flags = (uint8_t)(flags & ~(GQ_HFLIP | GQ_VFLIP));
     q->key = key;
     q->dx = (int16_t)x;
@@ -742,7 +762,7 @@ uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, 
         return NULL;
     }
     s->built = l->frame;
-    s->gpuDirty = 1;
+    s->gpuDirty = 3; // (sa3-3ds: both the backend's textures: bit 1 the second palettes')
     sObjLastMade = slot;
     return &gGpuObj[s->y][s->x];
 }
@@ -847,10 +867,74 @@ static int OddShown(const GpuList *l, const uint8_t *odd, uint32_t oddBanks)
     return 0;
 }
 
+// sa3-3ds: the sprites (described for the whole frame) cut at palLine: the
+// part below it a rectangle of its own, coloured from the second palettes.
+// In one pass, each second part right after its first (a key's rectangles
+// are drawn in the order they're in: blended copies of a sprite overlap).
+int GpuList_PalSplit(void)
+{
+    GpuList *l = &gGpuList;
+    static GpuQuad out[GPU_MAX_QUADS];
+    int L = l->palLine, n = 0;
+    if (L >= l->h)
+        return 1;
+    for (int i = 0; i < l->quadCount; i++) {
+        GpuQuad q = l->quads[i];
+        if ((q.tex != GTEX_OBJ && q.tex != GTEX_OBJAFF) || q.h <= 0 || q.dy + q.h <= L) {
+            out[n++] = q;
+            continue;
+        }
+        if (q.dy >= L) {
+            q.pal = 1;
+            out[n++] = q;
+            continue;
+        }
+        if (n + 2 > GPU_MAX_QUADS)
+            return 0;
+        GpuQuad top = q, bottom = q;
+        int h1 = L - q.dy;
+        top.h = (int16_t)h1;
+        bottom.dy = (int16_t)L;
+        bottom.h = (int16_t)(q.h - h1);
+        bottom.pal = 1;
+        if (q.tex == GTEX_OBJ) { // (a rotated sprite's rows: from its record and dy)
+            if (q.flags & GQ_VFLIP)
+                top.sy = (int16_t)(q.sy + q.h - h1);
+            else
+                bottom.sy = (int16_t)(q.sy + h1);
+        }
+        out[n++] = top;
+        out[n++] = bottom;
+    }
+    memcpy(l->quads, out, (size_t)n * sizeof(GpuQuad));
+    l->quadCount = n;
+    return 1;
+}
+
 void GpuList_Palette(void)
 {
     GpuList *l = &gGpuList;
     const uint16_t *pal = (const uint16_t *)gPortPltt;
+    if (l->palLine < l->h && l->palSrc[0] && l->palSrc[1]) {
+        // sa3-3ds: two bands of palettes: each as it is (a fade of the
+        // first wouldn't be one of the second), the GBA's fade the GPU's
+        for (int i = 0; i < 512; i++) {
+            l->base[i] = l->palRaw[0][i] = l->palSrc[0][i] & 0x7FFF;
+            l->base1[i] = l->palRaw[1][i] = l->palSrc[1][i] & 0x7FFF;
+        }
+        l->fade = sNoFade;
+        l->fadeOn = 0;
+        if (l->hwFadeOn) {
+            l->fade = l->hwFade;
+            l->fadeOn = 1;
+        }
+        l->palette = GPU_PAL_OTHER;
+        l->usedBanks = 0xFFFFFFFFu;
+        return;
+    }
+    l->palLine = l->h;
+    for (int i = 0; i < 512; i++)
+        l->palRaw[0][i] = pal[i] & 0x7FFF;
     int changed = 0;
     for (int i = 0; i < 512; i++) {
         uint16_t v = pal[i] & 0x7FFF, base = v;
@@ -951,9 +1035,8 @@ static void GpuList_NoFadeMark(const GpuList *l, uint8_t *fadeMark, int all)
 }
 
 // A texel as drawn: the palettes' colours as they are (the renderer's)
-static inline uint16_t Texel(int tex, int x, int y)
+static inline uint16_t Texel(int tex, int x, int y, const uint16_t *pal)
 {
-    const uint16_t *pal = (const uint16_t *)gPortPltt;
     if (tex <= GTEX_BG3) { // (from its colour number, as the GPU's)
         const BgCache *c = &gBgCache[tex];
         uint16_t t = c->px[y * BGC_STRIDE + x];
@@ -980,7 +1063,7 @@ static uint16_t ObjAffTexel(const GpuList *l, const GpuQuad *q, int i, int j)
     int tx = X >> 8, ty = Y >> 8;
     if (tx < 0 || ty < 0 || tx >= a->w || ty >= a->h)
         return 0x8000;
-    return Texel(GTEX_OBJ, a->tu + tx, a->tv + ty);
+    return Texel(GTEX_OBJ, a->tu + tx, a->tv + ty, l->palRaw[q->pal]);
 }
 
 static uint16_t AffTexel(const GpuList *l, const GpuQuad *q, int i, int j)
@@ -993,7 +1076,7 @@ static uint16_t AffTexel(const GpuList *l, const GpuQuad *q, int i, int j)
     else if (x < 0 || y < 0 || x >= p->size || y >= p->size)
         return 0x8000;
     unsigned n = p->idx[y * p->size + x];
-    return n ? (((const uint16_t *)gPortPltt)[n] & 0x7FFF) : 0x8000;
+    return n ? l->palRaw[0][n] : 0x8000;
 }
 
 // sa3-3ds: the GBA's brightening or darkening of a colour (as ppu.c)
@@ -1032,9 +1115,9 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
     // (sa3-3ds: the GBA's fade after, where each pixel's mark says, as the GPU's stencil)
     static uint8_t fadeMark[SCREEN_W_MAX * SCREEN_H_MAX];
     memset(fadeMark, l->hwFadeOn && !l->bdNoFade, (size_t)l->w * l->h);
-    for (int y = 0; y < l->h; y++)
+    for (int y = 0; y < l->h; y++) // (sa3-3ds: below palLine, the second palettes' backdrop)
         for (int x = 0; x < l->w; x++)
-            dst[y * stride + x] = l->backdrop;
+            dst[y * stride + x] = y >= l->palLine ? l->backdrop1 : l->backdrop;
     memset(second, l->bdSecond, (size_t)l->w * l->h);
     for (int y = 0; y < l->h; y++) // (sa3-3ds: outside the backdrop's rectangle)
         for (int x = 0; x < l->w; x++)
@@ -1061,7 +1144,8 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                     continue;
                 uint16_t t = q->tex == GTEX_OBJAFF ? ObjAffTexel(l, q, i, j)
                            : q->tex >= GTEX_AFF2 ? AffTexel(l, q, i, j)
-                                                 : Texel(q->tex, q->sx + ((q->flags & GQ_STRETCH) ? 0 : (q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty);
+                                                 : Texel(q->tex, q->sx + ((q->flags & GQ_STRETCH) ? 0 : (q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty,
+                                                         l->palRaw[q->pal]);
                 if (t & 0x8000)
                     continue;
                 if ((q->flags & GQ_BLEND) && sec[x]) {

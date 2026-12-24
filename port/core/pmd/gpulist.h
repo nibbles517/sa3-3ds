@@ -71,6 +71,7 @@ typedef struct {
     int16_t w, h;
     int16_t sx, sy;    // the texture's texel at the rectangle's top left (before flips)
     uint8_t alpha;     // (sa3-3ds) its blending's amounts: the list's alphaEva/Evb[alpha]
+    uint8_t pal;       // (sa3-3ds) its palettes: 0 the frame's first, 1 those from the list's palLine down
 } GpuQuad;
 
 // sa3-3ds: how many texel columns a rectangle reads (from sx): its width,
@@ -172,6 +173,16 @@ typedef struct {
     GpuAffQuad aff[GPU_MAX_AFF];
     int objAffN; // (sa3-3ds: rotated sprites' rectangles, GTEX_OBJAFF)
     GpuObjAff objAff[GPU_MAX_OBJAFF];
+    // sa3-3ds: the palettes changed down the screen, once (the water's line:
+    // its interrupt writes the underwater palettes): from line palLine (h:
+    // none) the rectangles are coloured from the second palettes (GpuQuad.pal
+    // 1: base1, the backdrop backdrop1). Both as they are (no palette fade:
+    // GPU_PAL_OTHER). palRaw: each's colours, as the software drawing's.
+    int palLine;
+    uint16_t backdrop1;
+    uint16_t base1[512];
+    uint16_t palRaw[2][512];
+    const uint16_t *palSrc[2]; // (ppu_frame.c: the palettes as they were, for GpuList_Palette)
 } GpuList;
 
 enum {
@@ -187,6 +198,11 @@ enum { GPU_PAL_STEADY, GPU_PAL_FADE, GPU_PAL_OTHER }; // the palettes: as their 
 
 extern GpuList gGpuList;
 extern uint8_t gGpuListAlpha; // (sa3-3ds: the blending amounts' index for the rectangles the lines add now)
+extern uint8_t gGpuListPal;   // (sa3-3ds: ... their palettes, GpuQuad.pal)
+extern int gPortPalBands;     // (sa3-3ds: the backend can draw a second palettes' band (the 3DS: its textures))
+// sa3-3ds: the sprites' rectangles cut at the list's palLine, those below
+// it coloured from the second palettes; 0: no room
+int GpuList_PalSplit(void);
 extern uint16_t gGpuStrip[GPU_STRIP_ROWS][GPU_STRIP_W];
 extern uint16_t gGpuObj[GPU_OBJ_H][GPU_OBJ_W]; // OBJ colour numbers (0-255), 0x8000: transparent
 

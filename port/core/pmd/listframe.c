@@ -146,6 +146,16 @@ void Ppu_ListSetRect(int x0, int y0, int x1, int y1, uint16_t outside)
     l->outside = outside;
 }
 
+// sa3-3ds: the palettes as they were in each band (the frame's first; after
+// their change down the screen), for GpuList_Palette; the sprites cut at the
+// second band's line. 0: no room.
+int Ppu_ListPalBands(const void *pal0, const void *pal1)
+{
+    gGpuList.palSrc[0] = (const uint16_t *)pal0;
+    gGpuList.palSrc[1] = (const uint16_t *)pal1;
+    return GpuList_PalSplit();
+}
+
 // (ppu_frame.c: 100 the palettes, 101 tiles or sprites, changed down the screen)
 void Ppu_ListFail(int why)
 {

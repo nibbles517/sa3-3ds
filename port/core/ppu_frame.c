@@ -541,6 +541,7 @@ static int SplitPalCheck(int *ver)
 
 static int sListOk; // (the frame is being described for the drawing list: Ppu_DrawFramePmd, DrawSplit)
 void Ppu_ListFail(int why); // (pmd/listframe.c: the frame not listed, and why)
+int Ppu_ListPalBands(const void *pal0, const void *pal1); // (pmd/listframe.c: the palettes as they were)
 enum { LIST_WHY_PALETTE = 100, LIST_WHY_VRAM };
 
 static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, int oy, int bg2Lines, uint16_t *noObj)
@@ -614,11 +615,12 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         uint64_t tc = ticks ? ticks() : 0;
         tSnap += tc - tb;
         if (sListOk && !describeAfter) { // (the drawing list: the line described, from the live registers)
-            if (ver != 0) {
-                Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
+            if (ver > 1) {
+                Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen more than once)
                 sListOk = 0;
             }
             else {
+                Ppu_SetLinePalette(NULL, ver); // (sa3-3ds: the live palettes, and which: the second band's from 1)
                 if (gPortWideView)
                     SetWideMaps();
                 if (line == 0) { // (the sprites: on the other core, if it can, while the lines are described here)
@@ -633,6 +635,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
                     Ppu_ListAffine(j->affX, j->affY); // (sa3-3ds: its affine backgrounds' points, as TrackLine has them)
                     sListOk = Ppu_ListLine(line);
                 }
+                Ppu_SetLinePalette(NULL, 0);
             }
         }
         uint64_t td = ticks ? ticks() : 0;
@@ -667,12 +670,13 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         int s0 = framed ? 0 : oy, s1 = framed ? outH : oy + DISPLAY_HEIGHT;
         for (int s = s0; s < s1 && sListOk; s++) {
             struct LineJob *j = &sJobs[s];
-            if (j->palVer != 0) {
-                Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen)
+            if (j->palVer > 1) {
+                Ppu_ListFail(LIST_WHY_PALETTE); // (the palettes changed down the screen more than once)
                 sListOk = 0;
                 break;
             }
             Ppu_SetLineRegs(j->regs);
+            Ppu_SetLinePalette(sPalV[j->palVer], j->palVer); // (sa3-3ds: its palettes, as they were: the live ones are the frame's last)
             if (gPortWideView)
                 SetWideMapsFrom(j->regs);
             if (s == s0) { // (the sprites: on the other core, if it can, while the lines are described here)
@@ -689,6 +693,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             }
         }
         Ppu_SetLineRegs(NULL);
+        Ppu_SetLinePalette(NULL, 0);
         if (gPortWideView)
             SetWideMaps();
         tList += (ticks ? ticks() : 0) - tx;
@@ -700,6 +705,8 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         if (sListOk && !Ppu_ListClipObjects()) // (sa3-3ds: where the windows hide the sprites)
             sListOk = 0;
         if (sListOk && !Ppu_ListClipView()) // (sa3-3ds: where the framed and letterboxed views show them)
+            sListOk = 0;
+        if (sListOk && !Ppu_ListPalBands(sPalV[0], sPalV[1])) // (sa3-3ds: the palettes' bands: the sprites cut at the second's line)
             sListOk = 0;
         if (sListOk && (bars || (framed && Ppu_ListRectOn()))) {
             // (sa3-3ds: the backdrop only on the game's part; past it black,

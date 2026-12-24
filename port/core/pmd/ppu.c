@@ -2039,6 +2039,14 @@ int Ppu_ListLine(int line)
     if (dispcnt & 0x80) { l->fallback = GPU_WHY_BLANK; return 0; }
     int mode = dispcnt & 7;
     if (mode > 2) { l->fallback = GPU_WHY_MODE; return 0; }
+    // sa3-3ds: the palettes changed down the screen (the water's line): from
+    // this line on, the second band's (once; Ppu_SetLinePalette has them)
+    if (sPalVer != gGpuListPal) {
+        if (sPalVer != 1 || gGpuListPal != 0 || !gPortPalBands) { l->fallback = GPU_WHY_PALETTE; return 0; }
+        gGpuListPal = 1;
+        l->palLine = ol;
+        l->backdrop1 = Pal(0);
+    }
     // sa3-3ds: the framed view: whether nothing shows past the GBA screen
     // (all its modes PORT_FRAME_CLIP: black, as Ppu_RenderLine; its fill:
     // ppu_frame.c), the same on every line; each text background's game line
@@ -2286,7 +2294,7 @@ int Ppu_ListLine(int line)
             int objNeed = objHere && (runV[r] & 0x10) && (bldcnt & 0x10);
             if ((objNeed || !l->bdNoFade) && !GpuList_NoFadeLine(ol, ra, rb, objNeed)) {
                 if (objNeed) { l->fallback = GPU_WHY_FADE_OBJ; return 0; }
-                GpuList_BackdropLine(ol, l->backdrop, ra, rb);
+                GpuList_BackdropLine(ol, Pal(0), ra, rb); // (sa3-3ds: the line's palettes')
             }
         }
     // Sprites are whole rectangles: they must be shown (and their effect
@@ -2590,7 +2598,7 @@ int Ppu_ListLine(int line)
             }
         }
     }
-    if (l->full) { l->fallback = l->full == 2 ? GPU_WHY_STRIP_FULL : GPU_WHY_FULL; return 0; }
+    if (l->full) { l->fallback = l->full == 3 ? GPU_WHY_PALETTE : l->full == 2 ? GPU_WHY_STRIP_FULL : GPU_WHY_FULL; return 0; }
     return 1;
 }
 
