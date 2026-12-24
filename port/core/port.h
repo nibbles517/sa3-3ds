@@ -93,6 +93,10 @@ typedef struct { void (*fn)(void); uint64_t ticks; uint32_t calls, most; } PortT
 extern int gPortTaskTiming;
 void Port_RunTask(void (*fn)(void));
 int Port_TakeTaskTimes(PortTaskTime *out, int max, uint64_t *total);
+// The BIOS's copies (CpuSet, CpuFastSet), its decompression (LZ77, RL),
+// DMA run at once: their time while timing (gPortTaskTiming), wherever called
+enum { GT_COPY, GT_DECOMP, GT_DMA, GT_COUNT };
+void Port_TakeGameTicks(uint64_t out[GT_COUNT]);
 
 // --- Frame dump ------------------------------------------------------------------
 // The next drawn frame's video state, for tools/test/render_dump on the

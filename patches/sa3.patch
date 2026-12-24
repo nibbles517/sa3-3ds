@@ -7408,7 +7408,7 @@ index 192e07da..c0b5842f 100644
              mixer->dmaCounter = mixer->framesPerDmaCycle;
      }
 diff --git a/src/platform/shared/dma.c b/src/platform/shared/dma.c
-index 81776210..fe52b612 100644
+index 81776210..71a0ddb5 100644
 --- a/src/platform/shared/dma.c
 +++ b/src/platform/shared/dma.c
 @@ -4,7 +4,7 @@
@@ -7439,6 +7439,19 @@ index 81776210..fe52b612 100644
              for (int i = 0; i < dma->size; i++) {
                  if ((dma->control) & DMA_32BIT)
                      *dma->dst32 = *dma->src32;
+@@ -107,7 +119,12 @@ void DmaSet(int dmaNum, const void *src, void *dest, u32 control)
+ 
+     // printf("\nDMA%d: S:%p %p -> %p\n", dmaNum, src, dest, dest + dma->size);
+ 
++#if PORTABLE
++    extern void Port_DmaNow(void); // (sa3-3ds: port/core/platform.c, timed)
++    Port_DmaNow();
++#else
+     RunDMAs(DMA_NOW);
++#endif
+ }
+ 
+ void DmaStop(int dmaNum)
 diff --git a/src/platform/shared/stub.c b/src/platform/shared/stub.c
 index 58284367..cbcb7343 100644
 --- a/src/platform/shared/stub.c

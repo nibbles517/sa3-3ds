@@ -192,6 +192,16 @@ static void WorkerFrame(void *arg)
 // the costliest. A task function's time includes what it calls.
 
 int gPortTaskTiming;
+uint64_t gPortGameTicks[GT_COUNT]; // (the BIOS's copies and decompression, DMA now: wherever called)
+#define TIMED(k, call) do { uint64_t (*tk_)(void) = gPortTaskTiming ? gPpuTicks : NULL; uint64_t t0_ = tk_ ? tk_() : 0; call; if (tk_) gPortGameTicks[k] += tk_() - t0_; } while (0)
+void Port_DmaNow(void) { TIMED(GT_DMA, RunDMAs(DMA_NOW)); }
+void Port_TakeGameTicks(uint64_t out[GT_COUNT])
+{
+    for (int i = 0; i < GT_COUNT; i++) {
+        out[i] = gPortGameTicks[i];
+        gPortGameTicks[i] = 0;
+    }
+}
 #define TASK_TIMES 256 // (open addressing by the function: more kinds than that, the rest uncounted)
 static PortTaskTime sTaskTimes[TASK_TIMES];
 static uint64_t sTaskTotal;
@@ -348,7 +358,7 @@ static uint8_t CPUReadByte(const void *src) { return *(uint8_t *)src; }
 
 static void CPUWriteByte(void *dest, uint8_t val) { *(uint8_t *)dest = val; }
 
-void CpuSet(const void *src, void *dst, u32 cnt)
+static void CpuSetImpl(const void *src, void *dst, u32 cnt)
 {
     if (dst == NULL) {
         Backend_Log("CpuSet to NULL");
@@ -411,7 +421,7 @@ void CpuSet(const void *src, void *dst, u32 cnt)
     }
 }
 
-void CpuFastSet(const void *src, void *dst, u32 cnt)
+static void CpuFastSetImpl(const void *src, void *dst, u32 cnt)
 {
     if (dst == NULL) {
         Backend_Log("CpuFastSet to NULL");
@@ -452,7 +462,7 @@ void CpuFastSet(const void *src, void *dst, u32 cnt)
     }
 }
 
-void LZ77UnCompVram(const void *src_, void *dest_)
+static void LZ77UnCompVramImpl(const void *src_, void *dest_)
 {
     const u8 *src = (const u8 *)src_;
     u8 *dest = dest_;
@@ -503,7 +513,7 @@ fail:
     Backend_Log("LZ77UnCompVram: bad data");
 }
 
-void LZ77UnCompWram(const void *src, void *dst)
+static void LZ77UnCompWramImpl(const void *src, void *dst)
 {
     const uint8_t *source = src;
     uint8_t *dest = dst;
@@ -549,7 +559,7 @@ void LZ77UnCompWram(const void *src, void *dst)
     }
 }
 
-void RLUnCompWram(const void *src, void *dest)
+static void RLUnCompWramImpl(const void *src, void *dest)
 {
     int remaining = CPUReadMemory(src) >> 8;
     int blockHeader;
@@ -583,7 +593,7 @@ void RLUnCompWram(const void *src, void *dest)
     }
 }
 
-void RLUnCompVram(const void *src, void *dest)
+static void RLUnCompVramImpl(const void *src, void *dest)
 {
     int remaining = CPUReadMemory(src) >> 8;
     int padding = (4 - remaining) & 0x3;
@@ -822,3 +832,11 @@ u16 Sqrt(u32 num)
 }
 
 int MultiBoot(struct MultiBootParam *mp) { return 0; }
+
+// sa3-3ds: the BIOS calls timed (Port_TakeGameTicks), while logging
+void CpuSet(const void *src, void *dst, u32 cnt) { TIMED(GT_COPY, CpuSetImpl(src, dst, cnt)); }
+void CpuFastSet(const void *src, void *dst, u32 cnt) { TIMED(GT_COPY, CpuFastSetImpl(src, dst, cnt)); }
+void LZ77UnCompVram(const void *src_, void *dest_) { TIMED(GT_DECOMP, LZ77UnCompVramImpl(src_, dest_)); }
+void LZ77UnCompWram(const void *src, void *dst) { TIMED(GT_DECOMP, LZ77UnCompWramImpl(src, dst)); }
+void RLUnCompWram(const void *src, void *dest) { TIMED(GT_DECOMP, RLUnCompWramImpl(src, dest)); }
+void RLUnCompVram(const void *src, void *dest) { TIMED(GT_DECOMP, RLUnCompVramImpl(src, dest)); }

@@ -85,8 +85,10 @@ static int sLate;
 // code; drawing and presenting (drawn frames); a frame not drawn's lines; the
 // VBlank interrupt; the rest (save check and file, OS); waiting for the screen.
 // And the parts of the window's slowest frame (sWorst).
-enum { T_GAME, T_DRAW, T_PRESENT, T_UNDRAWN, T_SOUNDWAIT, T_VBLANK, T_OTHER, T_WAIT, T_COUNT };
-static const char *const sPartNames[T_COUNT] = { "game", "draw", "present", "undrawn", "soundwait", "vblank", "other", "wait" };
+// sa3-3ds: jobwait, the main core waiting for the worker's GPU job of the
+// last frame before this one is drawn (it was counted as the game's)
+enum { T_GAME, T_DRAW, T_PRESENT, T_UNDRAWN, T_SOUNDWAIT, T_VBLANK, T_OTHER, T_WAIT, T_JOBWAIT, T_COUNT };
+static const char *const sPartNames[T_COUNT] = { "game", "draw", "present", "undrawn", "soundwait", "vblank", "other", "wait", "jobwait" };
 static u64 sPartTicks[T_COUNT];
 static u64 sFrameTicks[T_COUNT], sWorst[T_COUNT];
 static u64 sMarkTick;
@@ -191,17 +193,20 @@ static void MeterEndFrame(void)
     sFps = (float)sMeterFrames * (float)SYSCLOCK_ARM11 / (float)(now - sMeterStart);
     sDrawnFps = (float)sMeterDrawn * (float)SYSCLOCK_ARM11 / (float)(now - sMeterStart);
     PrintStatus();
-    if (sLog && Port_FrameCount() % 300 < 60) {
+    // (logged: a second in five, and every second the game's frame averaged
+    // over 3 ms)
+    bool heavy = TicksToMs(sPartTicks[T_GAME], sMeterFrames) > 3.0f;
+    if (sLog && (Port_FrameCount() % 300 < 60 || heavy)) {
         // draw and present: per drawn frame; the rest per frame
         Backend_Log("frame %lu%s: %.1f fps (drawn %.1f), ms per frame: game %.2f sound %.2f (core %d, waited %.2f) vblank %.2f"
-                    " undrawn %.2f other %.2f wait %.2f; per drawn frame: draw %.2f present %.2f; late %lu;"
+                    " undrawn %.2f other %.2f wait %.2f jobwait %.2f; per drawn frame: draw %.2f present %.2f; late %lu;"
                     " handoff late %lu (finished %.2f ms after, worst %.2f)",
                     (unsigned long)Port_FrameCount(), LevelTimeText(), (double)sFps, (double)sDrawnFps,
                     (double)TicksToMs(sPartTicks[T_GAME], sMeterFrames), (double)TicksToMs(sWorkTicks, sMeterFrames),
                     sWorkerCore < 0 ? 0 : sWorkerCore, (double)TicksToMs(sPartTicks[T_SOUNDWAIT], sMeterFrames),
                     (double)TicksToMs(sPartTicks[T_VBLANK], sMeterFrames),
                     (double)TicksToMs(sPartTicks[T_UNDRAWN], sMeterFrames), (double)TicksToMs(sPartTicks[T_OTHER], sMeterFrames),
-                    (double)TicksToMs(sPartTicks[T_WAIT], sMeterFrames),
+                    (double)TicksToMs(sPartTicks[T_WAIT], sMeterFrames), (double)TicksToMs(sPartTicks[T_JOBWAIT], sMeterFrames),
                     (double)TicksToMs(sPartTicks[T_DRAW], sMeterDrawn), (double)TicksToMs(sPartTicks[T_PRESENT], sMeterDrawn),
                     (unsigned long)sMeterLate, (unsigned long)sMeterHandoffLate,
                     (double)TicksToMs(sHandoffLateTicks, sMeterHandoffLate ? sMeterHandoffLate : 1),
@@ -258,6 +263,13 @@ static void MeterEndFrame(void)
                               (double)TicksToMs(tt[i].most, 1));
             }
             Backend_Log("%s", line);
+            uint64_t gt[GT_COUNT];
+            Port_TakeGameTicks(gt);
+            float game = TicksToMs(sPartTicks[T_GAME], sMeterFrames), tasks = TicksToMs(all, sMeterFrames);
+            Backend_Log("  game's frame, ms per frame: tasks %.2f, the rest %.2f; anywhere in the game's code: copies %.2f"
+                        " decompression %.2f dma %.2f", (double)tasks, (double)(game > tasks ? game - tasks : 0),
+                        (double)TicksToMs(gt[GT_COPY], sMeterFrames), (double)TicksToMs(gt[GT_DECOMP], sMeterFrames),
+                        (double)TicksToMs(gt[GT_DMA], sMeterFrames));
         }
         if (sGpuDraw) {
             char why[300], parts[200];
@@ -277,6 +289,7 @@ static void MeterEndFrame(void)
         Port_TakeProfile(prof); // (only the logged second's)
         Port_TakeStats(st);
         Port_TakeTaskTimes(NULL, 0, NULL);
+        { uint64_t gt[GT_COUNT]; Port_TakeGameTicks(gt); }
         if (sGpuDraw) {
             char why[300];
             unsigned others;
@@ -477,7 +490,9 @@ static int sThisDrawn;
 
 bool Backend_ShouldDraw(void)
 {
+    Part(T_GAME);
     PresentJobWait(); // (the last list's frame ended before the next: shown in turn)
+    Part(T_JOBWAIT);
     u64 now = svcGetSystemTick();
     bool behind = sDeadline != 0 && now + sDrawCost > sDeadline + FRAME_TICKS;
     bool skip;
@@ -767,8 +782,9 @@ static void ClearTop(void)
 
 void Backend_DrawStart(void)
 {
-    PresentJobWait(); // (the last frame's list drawn: its textures and the caches free)
     Part(T_GAME);
+    PresentJobWait(); // (the last frame's list drawn: its textures and the caches free)
+    Part(T_JOBWAIT);
     sDrawStartTick = sMarkTick;
 }
 
