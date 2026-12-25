@@ -192,6 +192,7 @@ static void WorkerFrame(void *arg)
 // the costliest. A task function's time includes what it calls.
 
 int gPortTaskTiming;
+int gPortCheats; // (sa3-3ds: the backend's testing cheats, pressed this frame: player.c, Port_StageCheats)
 uint64_t gPortGameTicks[GT_COUNT]; // (the BIOS's copies and decompression, DMA now: wherever called)
 #define TIMED(k, call) do { uint64_t (*tk_)(void) = gPortTaskTiming ? gPpuTicks : NULL; uint64_t t0_ = tk_ ? tk_() : 0; call; if (tk_) gPortGameTicks[k] += tk_() - t0_; } while (0)
 void Port_DmaNow(void) { TIMED(GT_DMA, RunDMAs(DMA_NOW)); }

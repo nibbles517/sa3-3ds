@@ -6219,7 +6219,7 @@ index b47e73d7..48500df3 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..62a530ce 100644
+index 314b5e5f..923ad519 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -6287,7 +6287,54 @@ index 314b5e5f..62a530ce 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -14011,6 +14040,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -13439,9 +13468,46 @@ void Player_8014550(Player *p)
+     }
+ }
+ 
++#if PORTABLE
++// sa3-3ds: testing cheats, from the 3DS's buttons (port/3ds/main.c:
++// gPortCheats, set for the frame they're pressed): 1 L+X the magnetic
++// shield (as its item box: its sound when it shows), 2 L+Y invincibility
++// on or off (held, as an item box's, without its music: music_manager.c),
++// 4 L+R 5 lives and 50 rings. For the controlled player only.
++extern int gPortCheats;
++int gPortCheatInvincible;
++static void Port_StageCheats(Player *p)
++{
++    if (p != &gPlayers[gStageData.playerIndex])
++        return;
++    int c = gPortCheats;
++    gPortCheats = 0;
++    if (c & 1) {
++        p->unk13C &= ~0x10;
++        p->unk13C |= 0x20;
++    }
++    if (c & 2) {
++        gPortCheatInvincible = !gPortCheatInvincible;
++        if (!gPortCheatInvincible && p->framesInvincible > 1)
++            p->framesInvincible = 1; // (ends below, as an item box's does)
++    }
++    if (c & 4) {
++        gStageData.lives = 5;
++        gStageData.rings = 50;
++    }
++    if (gPortCheatInvincible) {
++        p->framesInvincible = 0x4B0;
++        p->unk13C |= 0x40;
++    }
++}
++#endif
++
+ void sub_8014670(Player *p)
+ {
+     if (gStageData.unk4 == 3) {
++#if PORTABLE
++        Port_StageCheats(p);
++#endif
+         if (p->charFlags.anim0 != 0x66) {
+             if (p->framesInvulnerable > 0) {
+                 p->framesInvulnerable--;
+@@ -14011,6 +14077,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -6345,7 +6392,7 @@ index 314b5e5f..62a530ce 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14100,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14137,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -6354,7 +6401,7 @@ index 314b5e5f..62a530ce 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22493,22 @@ void Task_801FCD8()
+@@ -22411,12 +22530,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -6379,7 +6426,7 @@ index 314b5e5f..62a530ce 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22589,22 @@ void Task_801FED0()
+@@ -22497,12 +22626,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -6404,7 +6451,7 @@ index 314b5e5f..62a530ce 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22671,22 @@ void Task_8020038(void)
+@@ -22569,12 +22708,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
@@ -6646,6 +6693,28 @@ index e48ea24a..6fbbe45b 100644
  #else
                              oamAllocated->split.x = ((rx - gCamera.x) - dimensions->offsetX);
                              oamAllocated->split.y = ((ry - gCamera.y) - dimensions->offsetY);
+diff --git a/src/game/shared/stage/music_manager.c b/src/game/shared/stage/music_manager.c
+index 2037d8dd..2613199b 100644
+--- a/src/game/shared/stage/music_manager.c
++++ b/src/game/shared/stage/music_manager.c
+@@ -1,4 +1,7 @@
+ #include "global.h"
++#if PORTABLE
++extern int gPortCheatInvincible; // (sa3-3ds: player.c)
++#endif
+ #include "core.h"
+ 
+ //#include "game/globals.h"
+@@ -170,6 +173,9 @@ NONMATCH("asm/non_matching/game/shared/stage/smm__Task_StageMusicManager.inc", v
+                            && !(GET_SP_PLAYER_V0(PLAYER_1)->itemEffect & PLAYER_ITEM_EFFECT__INVINCIBILITY)
+ #elif (GAME == GAME_SA3)
+                        && !(GET_SP_PLAYER_V0(PLAYER_1)->framesInvincible <= 0)
++#endif
++#if PORTABLE && (GAME == GAME_SA3)
++                           && !gPortCheatInvincible // (sa3-3ds: the cheat's invincibility: no music, player.c)
+ #endif
+                            && (gMusicManagerState.unk2 == 0)) {
+                     gMusicManagerState.unk2 = 0;
 diff --git a/src/game/shared/stage/water_effects.c b/src/game/shared/stage/water_effects.c
 index a7179b05..46c5347a 100644
 --- a/src/game/shared/stage/water_effects.c

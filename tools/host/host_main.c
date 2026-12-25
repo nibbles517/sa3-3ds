@@ -37,7 +37,7 @@
 
 const int Backend_Version8_UpdateRepoIfMissing = 1;
 
-enum { CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME,
+enum { CMD_CHEAT, CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME,
     CMD_INTRO, CMD_WARP };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
@@ -112,6 +112,9 @@ static void LoadScript(const char *path)
             c->type = CMD_PRESS;
             c->keys = ParseKeys(arg);
             c->frames = got >= 4 ? n : 6;
+        } else if (strcmp(what, "cheat") == 0) { // (the 3DS's testing cheats: 1 magnet, 2 invincibility, 4 lives and rings)
+            c->type = CMD_CHEAT;
+            c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "shot") == 0) {
             c->type = CMD_SHOT;
             snprintf(c->name, sizeof(c->name), "%s", arg);
@@ -279,6 +282,10 @@ void Backend_EndFrame(void)
         case CMD_OAM:
             HostDebug_PrintOam();
             break;
+        case CMD_CHEAT: {
+            extern int gPortCheats;
+            gPortCheats = (int)c->frames;
+        } break;
         case CMD_WIDE:
             if (Port_WideViewWanted() != (c->frames != 0))
                 Port_ToggleWideView();

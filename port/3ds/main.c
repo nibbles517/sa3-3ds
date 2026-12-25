@@ -1061,6 +1061,20 @@ uint16_t Backend_PollKeys(void)
 {
     hidScanInput();
     u32 down = hidKeysDown();
+    { // sa3-3ds: testing cheats (player.c: Port_StageCheats): L+X the magnetic
+      // shield, L+Y invincibility on/off, L+R 5 lives and 50 rings. With L
+      // held, X and Y are only these.
+        extern int gPortCheats;
+        u32 held = hidKeysHeld();
+        int cheat = 0;
+        if (held & KEY_L) {
+            if (down & KEY_X) cheat |= 1;
+            if (down & KEY_Y) cheat |= 2;
+            if ((held & KEY_R) && (down & (KEY_L | KEY_R))) cheat |= 4;
+            down &= ~(u32)(KEY_X | KEY_Y);
+        }
+        gPortCheats = cheat;
+    }
     if (down & KEY_Y) {
         sScaled = !sScaled;
         ClearTop();
