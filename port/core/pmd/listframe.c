@@ -48,9 +48,17 @@ int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async)
     return 1;
 }
 
-static void ObjJobRun(void)
+// sa3-3ds: the backend's, on the other core after its sprites are made
+// (the 3DS: GpuDraw_StageObjs, their texture colours made there, in its
+// idle time while this core describes the lines); before the job is done,
+// so no slot changes under it
+void (*gPortObjStage)(void);
+
+static void ObjJobRun(int helper)
 {
     sObjJobOk = Ppu_ListObjectsRegs(sObjJobLines, sObjJobRegs);
+    if (helper && sObjJobOk && gPortObjStage)
+        gPortObjStage();
     __atomic_store_n(&sObjJob, 3, __ATOMIC_RELEASE);
 }
 
@@ -59,7 +67,13 @@ void Ppu_ListObjectsWork(void)
 {
     int expect = 1;
     if (__atomic_compare_exchange_n(&sObjJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-        ObjJobRun();
+        ObjJobRun(0);
+}
+void Ppu_ListObjectsHelp(void) // (sa3-3ds: the other core's: Ppu_SplitHelp)
+{
+    int expect = 1;
+    if (__atomic_compare_exchange_n(&sObjJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        ObjJobRun(1);
 }
 
 // After the lines: the sprites done (here, if the other core hadn't begun

@@ -23,6 +23,7 @@ void Ppu_ListAffine(const int32_t x[2], const int32_t y[2]);
 int Ppu_ListObjects(int lines);
 int Ppu_ListObjectsStart(int lines, const uint8_t *regs, int helper, int *async); // (pmd/listframe.c)
 void Ppu_ListObjectsWork(void);
+void Ppu_ListObjectsHelp(void);
 int Ppu_ListObjectsJoin(void);
 int Ppu_ListClipObjects(void);
 void Ppu_ListView(int oy, int gameH, int bars); // (pmd/ppu.c: sa3-3ds, the framed and letterboxed views)
@@ -493,7 +494,7 @@ void Ppu_SplitHelp(void)
             Backend_HelperWait();
         WORK_SPENT(3);
         if (r == 3) { // (the drawing list's sprites, while the lines are described: then what comes next)
-            Ppu_ListObjectsWork();
+            Ppu_ListObjectsHelp();
             WORK_SPENT(1);
             while (__atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE) == 3)
                 Backend_HelperWait();
