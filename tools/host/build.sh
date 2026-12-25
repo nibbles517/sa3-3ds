@@ -31,5 +31,9 @@ gcc -O2 -g -fno-pie -no-pie -fsigned-char -fno-strict-aliasing -fwrapv -iquote "
   -D EUROPE -D PLATFORM_GBA=0 -D PLATFORM_SDL=0 -D PLATFORM_WIN32=0 -D PLATFORM_3DS=1 -D SA3_3DS_WIDE=0 \
   -D CPU_ARCH_X86=0 -D CPU_ARCH_ARM=0 -D DEBUG=0 -D PORTABLE=1 -D TAS_TESTING=0 -D ENABLE_DECOMP_CREDITS=1 \
   -c -o "$DST/host_debug.o" "$ROOT/tools/host/host_debug.c"
-gcc -O2 -g -fno-pie -no-pie -o "$ROOT/build/sa3host" "$ROOT/tools/host/host_main.c" "$DST/host_debug.o" "$DST/sa3-game.o" -lm
+# (the 3DS's GPU drawing, its texture writing timed here: SA3HOST_GPUSIM)
+gcc -O2 -g -fno-pie -no-pie -w -DGL_SIM_CHECK -I"$ROOT/tools/host/fake3ds" -I"$ROOT/port/core" -I"$ROOT/port/core/pmd" \
+  -c -o "$DST/gpudraw.o" "$ROOT/port/3ds/gpudraw.c"
+gcc -O2 -g -fno-pie -no-pie -I"$ROOT/tools/host/fake3ds" -c -o "$DST/gpusim.o" "$ROOT/tools/host/gpusim.c"
+gcc -O2 -g -fno-pie -no-pie -o "$ROOT/build/sa3host" "$ROOT/tools/host/host_main.c" "$DST/host_debug.o" "$DST/gpusim.o" "$DST/gpudraw.o" "$DST/sa3-game.o" -lm
 echo "built $ROOT/build/sa3host"

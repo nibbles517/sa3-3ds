@@ -141,7 +141,7 @@ typedef struct {
     int fadeOn;        // (the fade isn't none)
     int palette;       // GPU_PAL_* (the meter)
     uint16_t objBanks; // the OBJ palette banks the sprites use (bit n: bank n)
-    uint32_t usedBanks;// the palette banks the frame shows (bits 0-15 BG, 16-31 OBJ: GpuList_Palette)
+    uint32_t usedBanks;// the palette banks the frame shows (bits 0-15 BG, 16-31 OBJ: GpuList_Palette; sa3-3ds: all, unless a palette fade asked)
     int quadCount;
     GpuQuad quads[GPU_MAX_QUADS];
     int stripRows;
@@ -326,6 +326,10 @@ typedef struct {
     uint8_t gpuDirty;  // made since the GPU's texture last had it
 } GpuObjSlot;
 extern GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
+// sa3-3ds: the slots this frame's list shows, each once (gGpuObjUsedN of
+// them): the backend's look at them without going through them all
+extern uint16_t gGpuObjUsed[GPU_OBJ_SLOTS];
+extern int gGpuObjUsedN;
 // sa3-3ds: for the next GpuList_Obj / GpuList_ObjAff: a content look's
 // second hash (its slot found only if it has the same), 0 otherwise
 extern uint32_t gGpuObjCheck;

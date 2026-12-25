@@ -115,6 +115,7 @@ void GpuList_Begin(int w, int h)
     l->quadCount = 0;
     l->stripRows = 0;
     l->frame++;
+    gGpuObjUsedN = 0;
     l->full = 0;
     l->fallback = 0;
     l->fadeOn = 0;
@@ -545,6 +546,8 @@ void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t
 // 512 x 256, 16s at (0,256) 256 x 256, 8s at (256,256) 256 x 256, 128s at
 // (512,256) 512 x 256; its slots in rows of the part's width / size.
 GpuObjSlot gGpuObjSlots[GPU_OBJ_SLOTS];
+uint16_t gGpuObjUsed[GPU_OBJ_SLOTS];
+int gGpuObjUsedN;
 uint32_t gGpuObjCheck;
 static const int sClassFirst[5] = { 0, 32, 160, 416, 1440 }, sClassCount[5] = { 32, 128, 256, 1024, 8 };
 static const int sClassSize[5] = { 64, 32, 16, 8, 128 }, sClassX[5] = { 0, 512, 0, 256, 512 }, sClassY[5] = { 0, 0, 256, 256, 256 };
@@ -591,16 +594,20 @@ static int ObjFind(uint32_t look)
 uint32_t gGpuObjTileChanged[1024];
 static uint32_t sObjVram[1024][8]; // (the copy)
 
+int SameBlocks(const uint32_t *a, const uint32_t *b, int n); // (bgcache.c: the 3DS's with ldm)
+
 void GpuList_ObjTiles(const uint8_t *objVram)
 {
+    // (sa3-3ds: the runs of tiles the same skipped as the background
+    // cache's VRAM is, 8 words a step: most frames few tiles change)
     const uint32_t *v = (const uint32_t *)objVram;
-    for (int t = 0; t < 1024; t++, v += 8) {
-        uint32_t *c = sObjVram[t];
-        if (c[0] != v[0] || c[1] != v[1] || c[2] != v[2] || c[3] != v[3]
-            || c[4] != v[4] || c[5] != v[5] || c[6] != v[6] || c[7] != v[7]) {
-            memcpy(c, v, 32);
-            gGpuObjTileChanged[t] = gGpuList.frame;
-        }
+    for (int t = 0; t < 1024;) {
+        t += SameBlocks(sObjVram[t], v + t * 8, 1024 - t);
+        if (t >= 1024)
+            break;
+        memcpy(sObjVram[t], v + t * 8, 32);
+        gGpuObjTileChanged[t] = gGpuList.frame;
+        t++;
     }
 }
 
@@ -698,6 +705,8 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
         return NULL;
     }
     GpuObjSlot *s = &gGpuObjSlots[slot];
+    if (s->used != l->frame)
+        gGpuObjUsed[gGpuObjUsedN++] = (uint16_t)slot;
     s->used = l->frame;
     s->w = (uint16_t)w;
     s->h = (uint16_t)h;
@@ -743,6 +752,8 @@ uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, 
         return NULL;
     }
     GpuObjSlot *s = &gGpuObjSlots[slot];
+    if (s->used != l->frame)
+        gGpuObjUsed[gGpuObjUsedN++] = (uint16_t)slot;
     s->used = l->frame;
     { // (sa3-3ds: only the picture and its border sent: GpuObjAffPart)
         int x0, y0, x1, y1;
@@ -1007,14 +1018,17 @@ void GpuList_Palette(void)
         l->fadeOn = 1;
     }
     l->palette = GPU_PAL_STEADY;
-    uint32_t used = BgBanksUsed(l) | ((uint32_t)l->objBanks << 16);
-    l->usedBanks = used;
     if (!changed) {
         // (sa3-3ds: wholly under water: its backgrounds from the colours
         // the game made the water's from, tinted)
         TintFrom(l, 0, l->base, gPortWaterSrc);
+        l->usedBanks = 0xFFFFFFFFu;
         return;
     }
+    // (sa3-3ds: the banks shown, only for the fade below: going through
+    // every background rectangle's tiles was 6% of describing a frame)
+    uint32_t used = BgBanksUsed(l) | ((uint32_t)l->objBanks << 16);
+    l->usedBanks = used;
 
     // The fade: the one most of the shown entries have
     PortPalFade cand[8];

@@ -349,7 +349,8 @@ void GpuDraw_StageObjs(void)
         return;
     const GlSet *s = &sGlSet[si];
     uint32_t frame = gGpuList.frame;
-    for (int i = 0; i < GPU_OBJ_SLOTS; i++) {
+    for (int n = 0; n < gGpuObjUsedN; n++) { // (sa3-3ds: the slots shown: those made this frame among them)
+        int i = gGpuObjUsed[n];
         const GpuObjSlot *o = &gGpuObjSlots[i];
         if (!o->look || o->built != frame || !((o->gpuDirty >> si) & 1))
             continue;
@@ -650,12 +651,21 @@ static void GlSetObj(GlSet *s, int si, const GpuList *l, unsigned changedObj, co
     uint8_t bit = (uint8_t)(1u << si);
     sGlLo = GL_TEX;
     sGlHi = 0;
-    for (int i = 0; i < GPU_OBJ_SLOTS; i++) {
+    // (sa3-3ds: every slot only to mark those of a bank whose colours
+    // changed; then only those shown (gGpuObjUsed): going through all
+    // 1448, more than once a frame with the water's line, cost 0.3 ms each
+    // on an Old 3DS)
+    if (changedObj)
+        for (int i = 0; i < GPU_OBJ_SLOTS; i++) {
+            GpuObjSlot *o = &gGpuObjSlots[i];
+            if (o->look && (o->bank == 0xFFFF || ((changedObj >> o->bank) & 1)))
+                o->gpuDirty |= bit;
+        }
+    for (int n = 0; n < gGpuObjUsedN; n++) {
+        int i = gGpuObjUsed[n];
         GpuObjSlot *o = &gGpuObjSlots[i];
         if (!o->look)
             continue;
-        if (changedObj && (o->bank == 0xFFFF || ((changedObj >> o->bank) & 1)))
-            o->gpuDirty |= bit;
         if (!(o->gpuDirty & bit) || o->used != l->frame || (shows && !((shows[i] >> k) & 1)))
             continue;
         o->gpuDirty &= (uint8_t)~bit;
@@ -814,9 +824,10 @@ static void GpuListUpload(const GpuList *l)
     static uint8_t shows[GPU_OBJ_SLOTS];
     if (band) {
         static int16_t cellSlot[GL_TEX / 8][GL_OBJ_W / 8];
-        memset(shows, 0, sizeof(shows));
-        for (int i = 0; i < GPU_OBJ_SLOTS; i++) {
+        for (int n = 0; n < gGpuObjUsedN; n++) { // (sa3-3ds: only the slots shown)
+            int i = gGpuObjUsed[n];
             const GpuObjSlot *o = &gGpuObjSlots[i];
+            shows[i] = 0;
             if (!o->look || o->used != l->frame)
                 continue;
             int ox = o->x + o->ux, oy = o->y + o->uy;
@@ -849,6 +860,34 @@ static void GpuListUpload(const GpuList *l)
     if (band)
         GlSetObj(&sGlSet[sGlMap[1]], sGlMap[1], l, changedObj[1], shows, 1);
     sGlStageSet = sGlMap[0]; // (next frame's new sprites: made ready for this one)
+#ifdef GL_SIM_CHECK
+    { // (tools/host/gpusim.c: every sprite rectangle's tiles in its band's set as they should be)
+        extern long gGlSimChecked, gGlSimBad;
+        for (int i = 0; i < l->quadCount; i++) {
+            const GpuQuad *q = &l->quads[i];
+            if (q->tex != GTEX_OBJ)
+                continue;
+            GlSet *st = &sGlSet[sGlMap[q->pal & 1]];
+            for (int ty = q->sy >> 3; ty < (q->sy + q->h + 7) >> 3; ty++)
+                for (int tx = q->sx >> 3; tx < (q->sx + q->w + 7) >> 3; tx++) {
+                    uint32_t buf32[32];
+                    for (int r = 0; r < 8; r++) {
+                        const uint16_t *src = &gGpuObj[ty * 8 + r][tx * 8];
+                        const uint8_t *m = sGlPair[sGlFlip ? 7 - r : r];
+                        for (int k = 0; k < 4; k++) {
+                            unsigned a = src[2 * k], b = src[2 * k + 1];
+                            uint32_t ta = (a & 0x8000) ? 0 : st->lut[256 + (a & 0xFF)];
+                            uint32_t tb = (b & 0x8000) ? 0 : st->lut[256 + (b & 0xFF)];
+                            buf32[m[k]] = ta | (tb << 16);
+                        }
+                    }
+                    gGlSimChecked++;
+                    if (memcmp(GlObjTile((uint16_t *)st->obj->data, tx, ty), buf32, sizeof(buf32)))
+                        gGlSimBad++;
+                }
+        }
+    }
+#endif
     u64 t3 = svcGetSystemTick();
     sGlFrameObj = t3 - t2;
     sGlUploadTicks += t3 - start;
@@ -1097,6 +1136,30 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     }
     for (int i = 0; i < quadCount; i++)
         order[start[1023 - (quads[i].key & 1023)]++] = (uint16_t)i;
+    // sa3-3ds: with the water's line, the first band's rectangles, then the
+    // second's (each in its order): what's drawn above the line can't meet
+    // what's below it, so only the order of those that can meet is kept;
+    // in their order, the sprites changed texture set at each band's piece
+    // (41 batches a frame, not 5). Only if every rectangle is in its band.
+    if (l->palLine > 0 && l->palLine < l->h) {
+        bool apart = true;
+        for (int i = 0; i < quadCount && apart; i++) {
+            const GpuQuad *q = &quads[i];
+            apart = q->pal ? q->dy >= l->palLine : q->dy + q->h <= l->palLine;
+        }
+        if (apart) {
+            static uint16_t second[GPU_MAX_QUADS];
+            int n0 = 0, n1 = 0;
+            for (int n = 0; n < quadCount; n++) {
+                uint16_t i = order[n];
+                if (quads[i].pal)
+                    second[n1++] = i;
+                else
+                    order[n0++] = i;
+            }
+            memcpy(&order[n0], second, (size_t)n1 * sizeof(second[0]));
+        }
+    }
 
     // Batches: the rectangles in a row with the same texture and state go in
     // one draw (as triangles); a first target's (two passes) only with its
