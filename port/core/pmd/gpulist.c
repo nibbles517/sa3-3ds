@@ -22,7 +22,7 @@ uint8_t gGpuListPal;
 int gPortPalBands = 1;
 
 const char *const gGpuWhy[GPU_WHY_COUNT] = {
-    "none", "blank", "mode", "window", "effect", "obj-change", "obj-affine", "obj-semi", "obj-mosaic", "full", "obj-window", "obj-full", "strip-full", "palette", "vram", "fade-semi", "fade-lines", "fade-obj",
+    "none", "blank", "mode", "window", "effect", "obj-change", "obj-affine", "obj-semi", "obj-mosaic", "full", "obj-window", "obj-full", "strip-full", "palette", "vram", "fade-semi", "fade-lines", "fade-obj", "zoom",
 };
 
 // Each layer's strip row for its line (the line: sStripLine)
@@ -119,6 +119,8 @@ void GpuList_Begin(int w, int h)
     l->palLine = h;
     l->backdrop1 = 0;
     l->palSrc[0] = l->palSrc[1] = NULL;
+    l->zoom = 0;
+    l->decorOn = 0;
     gGpuListPal = 0;
     for (int b = 0; b < 5; b++) {
         sStripLine[b] = -1;
@@ -1130,17 +1132,28 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
 
     for (int n = 0; n < count; n++) {
         const GpuQuad *q = &quads[order[n]];
+        // (sa3-3ds: a zoomed rectangle (gpulist.h: zoom): its pixels in the
+        // zoom's part, each zoom x zoom as big, from zoomDst, as the GPU's;
+        // the sprites, unless zoomObj, at their own size and place, over
+        // them in their order, blended with what is there: the zoomed
+        // picture. (The renderer's DrawZoom keeps the pixels a sprite changed
+        // in the frame as drawn: blended with what was under it there, and
+        // not where it changed nothing, a black edge over black: that can't
+        // be drawn this way, and looks no better.)
+        const int zm = GpuQuadZoomed(l, q) ? l->zoom : 1;
         for (int j = 0; j < q->h; j++) {
             int y = q->dy + j;
             if (y < 0 || y >= l->h)
                 continue;
+            if (zm > 1 && (y < l->zoomSrc[1] || y >= l->zoomSrc[3]))
+                continue;
             int ty = q->sy + ((q->flags & GQ_VFLIP) ? q->h - 1 - j : j);
-            uint16_t *d = dst + y * stride;
-            uint8_t *sec = second + y * l->w;
             uint8_t mark = (q->flags & GQ_SECOND) ? 1 : 0;
             for (int i = 0; i < q->w; i++) {
                 int x = q->dx + i;
                 if (x < 0 || x >= l->w)
+                    continue;
+                if (zm > 1 && (x < l->zoomSrc[0] || x >= l->zoomSrc[2]))
                     continue;
                 uint16_t t = q->tex == GTEX_OBJAFF ? ObjAffTexel(l, q, i, j)
                            : q->tex >= GTEX_AFF2 ? AffTexel(l, q, i, j)
@@ -1148,14 +1161,31 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
                                                          l->palRaw[q->pal]);
                 if (t & 0x8000)
                     continue;
-                if ((q->flags & GQ_BLEND) && sec[x]) {
-                    d[x] = Blend(t, d[x], l->alphaEva[q->alpha], l->alphaEvb[q->alpha]);
-                    fadeMark[y * l->w + x] = 0; // (sa3-3ds: blended: not faded, as the GBA)
-                } else {
-                    d[x] = t;
-                    fadeMark[y * l->w + x] = l->hwFadeOn && !(q->flags & GQ_PREFADED);
+                int X0 = x, Y0 = y;
+                if (zm > 1) {
+                    X0 = l->zoomDst[0] + (x - l->zoomSrc[0]) * zm;
+                    Y0 = l->zoomDst[1] + (y - l->zoomSrc[1]) * zm;
                 }
-                sec[x] = mark;
+                for (int b = 0; b < zm; b++) {
+                    int Y = Y0 + b;
+                    if (Y < 0 || Y >= l->h)
+                        continue;
+                    uint16_t *d = dst + Y * stride;
+                    uint8_t *sec = second + Y * l->w;
+                    for (int a = 0; a < zm; a++) {
+                        int X = X0 + a;
+                        if (X < 0 || X >= l->w)
+                            continue;
+                        if ((q->flags & GQ_BLEND) && sec[X]) {
+                            d[X] = Blend(t, d[X], l->alphaEva[q->alpha], l->alphaEvb[q->alpha]);
+                            fadeMark[Y * l->w + X] = 0; // (sa3-3ds: blended: not faded, as the GBA)
+                        } else {
+                            d[X] = t;
+                            fadeMark[Y * l->w + X] = l->hwFadeOn && !(q->flags & GQ_PREFADED);
+                        }
+                        sec[X] = mark;
+                    }
+                }
             }
         }
     }
@@ -1164,5 +1194,20 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
         for (int x = 0; x < l->w; x++)
             if (fadeMark[y * l->w + x])
                 dst[y * stride + x] = HwFade(l, dst[y * stride + x]);
+    for (int i = 0; l->decorOn && i < 5; i++) { // (sa3-3ds: the picture frame, last: ppu_frame.c's DrawDecor)
+        int x0 = l->decor[0] - 5 + i, x1 = l->decor[2] + 4 - i, y0 = l->decor[1] - 5 + i, y1 = l->decor[3] + 4 - i;
+        for (int x = x0; x <= x1; x++) {
+            if (x < 0 || x >= l->w)
+                continue;
+            if (y0 >= 0 && y0 < l->h) dst[y0 * stride + x] = l->decorC[i];
+            if (y1 >= 0 && y1 < l->h) dst[y1 * stride + x] = l->decorC[i];
+        }
+        for (int y = y0; y <= y1; y++) {
+            if (y < 0 || y >= l->h)
+                continue;
+            if (x0 >= 0 && x0 < l->w) dst[y * stride + x0] = l->decorC[i];
+            if (x1 >= 0 && x1 < l->w) dst[y * stride + x1] = l->decorC[i];
+        }
+    }
 }
 

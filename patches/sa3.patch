@@ -4969,7 +4969,7 @@ index be31742c..eca8aa0e 100644
  
  void Task_80B7314(void)
 diff --git a/src/game/sa3/stage/camera.c b/src/game/sa3/stage/camera.c
-index ebcd6e16..b768657a 100644
+index ebcd6e16..112bb7a6 100644
 --- a/src/game/sa3/stage/camera.c
 +++ b/src/game/sa3/stage/camera.c
 @@ -32,6 +32,15 @@
@@ -4998,7 +4998,7 @@ index ebcd6e16..b768657a 100644
  
  void sub_80510F8(void);
  void Task_8051668(void);
-@@ -492,6 +504,246 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
+@@ -492,6 +504,281 @@ const s8 gUnknown_080D096C[] = { 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x02, 0x02,
  const s8 gUnknown_080D098C[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03,
                                   0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 };
  
@@ -5012,6 +5012,7 @@ index ebcd6e16..b768657a 100644
 +// screen (30 columns): past it the GBA map shows its unseen columns (a strip
 +// of another colour, or a seam where a pattern doesn't repeat every 32).
 +#define PORT_BG_WIDE_SB 60
++#include <string.h>
 +
 +static u16 Port_BgGbaEntry(const u16 *map, bool32 tall, s32 row, s32 col)
 +{
@@ -5028,29 +5029,63 @@ index ebcd6e16..b768657a 100644
 +// past the screen's right edge for these unscrolled backgrounds.
 +static void Port_BgWideMirror(u16 gbaCnt, s32 first, s32 w, s32 sb)
 +{
++    // (sa3-3ds: made again only when the GBA map, the way it's carried on or
++    // the wide map changed: it took 1.5 ms a frame on an Old 3DS, 3 for the
++    // ice zone's two, and these maps hardly ever change)
++    static struct {
++        u16 cnt, sb;
++        s32 first, w;
++        bool32 ok;
++        u16 src[0x800];
++        u16 dst[64 * 64];
++    } sCache[2];
 +    const u16 *src = (const u16 *)BG_SCREEN_ADDR((gbaCnt >> 8) & 0x1F);
 +    u16 *dst = (u16 *)BG_SCREEN_ADDR(sb);
 +    bool32 tall = (gbaCnt >> 15) & 1; // (256x512)
-+    s32 row, col;
++    s32 srcN = tall ? 0x800 : 0x400;
++    s32 row, col, c;
++
++    c = (sCache[0].ok && sCache[0].sb == sb) ? 0 : (sCache[1].ok && sCache[1].sb == sb) ? 1 : -1;
++    if (c >= 0 && sCache[c].cnt == gbaCnt && sCache[c].first == first && sCache[c].w == w
++        && memcmp(sCache[c].src, src, srcN * sizeof(u16)) == 0 && memcmp(sCache[c].dst, dst, sizeof(sCache[c].dst)) == 0) {
++        return;
++    }
++    if (c < 0) {
++        c = !sCache[0].ok ? 0 : !sCache[1].ok ? 1 : (sb == sCache[1].sb ? 1 : 0);
++    }
 +
 +    for (row = 0; row < 64; row++) {
 +        bool32 repeats = (Port_BgGbaEntry(src, tall, row, first + w) == Port_BgGbaEntry(src, tall, row, first))
 +            && (Port_BgGbaEntry(src, tall, row, first - 1) == Port_BgGbaEntry(src, tall, row, first + w - 1));
 +        s32 period = repeats ? w : (2 * w);
++        // (j: the column's place in the period, carried along: (col - first)
++        // mod period for columns 0-55, (col - 64 - first) mod it past them)
++        s32 j = ((-first % period) + period) % period;
 +
 +        for (col = 0; col < 64; col++) {
-+            s32 k = ((col < 56) ? col : (col - 64)) - first;
-+            s32 j = ((k % period) + period) % period;
 +            u16 e;
 +
++            if (col == 56) {
++                j = (((56 - 64 - first) % period) + period) % period;
++            }
 +            if (j < w) {
 +                e = Port_BgGbaEntry(src, tall, row, first + j);
 +            } else {
 +                e = Port_BgGbaEntry(src, tall, row, first + (2 * w - 1 - j)) ^ 0x400;
 +            }
 +            dst[row * 64 + col] = e;
++            if (++j == period) {
++                j = 0;
++            }
 +        }
 +    }
++    sCache[c].ok = TRUE;
++    sCache[c].sb = sb;
++    sCache[c].cnt = gbaCnt;
++    sCache[c].first = first;
++    sCache[c].w = w;
++    memcpy(sCache[c].src, src, srcN * sizeof(u16));
++    memcpy(sCache[c].dst, dst, sizeof(sCache[c].dst));
 +}
 +
 +// The background drawn from the wide map in the wide view, from its GBA map
@@ -5245,7 +5280,7 @@ index ebcd6e16..b768657a 100644
  void InitCamera(s32 level, u8 UNUSED entryIndex)
  {
      s16 layer;
-@@ -499,6 +751,12 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -499,6 +786,12 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
  
      struct Camera *cam = &gCamera;
      StageData *sd = &gStageData;
@@ -5258,7 +5293,7 @@ index ebcd6e16..b768657a 100644
  
      gDispCnt = DISPCNT_OBJ_1D_MAP | DISPCNT_MODE_0;
      sd->unk10 = 0x1600;
-@@ -628,14 +886,86 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -628,14 +921,86 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
                  gStageBackgroundsRam[0].flags = 0x10;
                  gStageBackgroundsRam[1].flags = 0x61;
                  gStageBackgroundsRam[2].flags = 0x16;
@@ -5347,7 +5382,7 @@ index ebcd6e16..b768657a 100644
              } break;
  
              case ZONE_5: {
-@@ -783,6 +1113,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -783,6 +1148,22 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->maxY = ((DISPLAY_CENTER_Y + 4) << 4);
          cam->maxX = (DISPLAY_CENTER_X << 4);
      }
@@ -5370,7 +5405,7 @@ index ebcd6e16..b768657a 100644
      cam->SA2_LABEL(qUnk8) = Q(16);
      cam->SA2_LABEL(unkC) = 0xC;
      cam->SA2_LABEL(unk10) = cam->x;
-@@ -810,6 +1156,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
+@@ -810,6 +1191,21 @@ void InitCamera(s32 level, u8 UNUSED entryIndex)
          cam->task48 = TaskCreate(Task_8051688, 0U, 0x1000U, 0U, NULL);
          cam->task4C = TaskCreate(Task_80516D8, 0U, 0x1001U, 0U, NULL);
      }
@@ -5392,7 +5427,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void UpdateCamera(s16 arg0)
-@@ -851,8 +1212,8 @@ void UpdateCamera(s16 arg0)
+@@ -851,8 +1247,8 @@ void UpdateCamera(s16 arg0)
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -5403,7 +5438,7 @@ index ebcd6e16..b768657a 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -901,7 +1262,7 @@ void UpdateCamera(s16 arg0)
+@@ -901,7 +1297,7 @@ void UpdateCamera(s16 arg0)
              }
              newX += var_r0_3;
          }
@@ -5412,7 +5447,7 @@ index ebcd6e16..b768657a 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -932,14 +1293,29 @@ void UpdateCamera(s16 arg0)
+@@ -932,14 +1328,29 @@ void UpdateCamera(s16 arg0)
  
          // NOTE: HUH!?
          if (arg0 == 0) {
@@ -5446,7 +5481,7 @@ index ebcd6e16..b768657a 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -981,8 +1357,8 @@ void UpdateCameraMultiplayer()
+@@ -981,8 +1392,8 @@ void UpdateCameraMultiplayer()
      cam->shiftX = (p->qCamOffsetX >> 4);
      cam->shiftY = (p->qCamOffsetY >> 4);
  
@@ -5457,7 +5492,7 @@ index ebcd6e16..b768657a 100644
  
      if (cam->SA2_LABEL(unk40) != 0) {
          cam->SA2_LABEL(unk40)--;
-@@ -1034,7 +1410,7 @@ void UpdateCameraMultiplayer()
+@@ -1034,7 +1445,7 @@ void UpdateCameraMultiplayer()
              }
              newX += var_r0_3;
          }
@@ -5466,7 +5501,7 @@ index ebcd6e16..b768657a 100644
  
          if (cam->SA2_LABEL(qUnk8) < Q(16)) {
              cam->SA2_LABEL(qUnk8) += Q(0.125);
-@@ -1063,11 +1439,11 @@ void UpdateCameraMultiplayer()
+@@ -1063,11 +1474,11 @@ void UpdateCameraMultiplayer()
              newY += var_r0_7;
          }
  
@@ -5481,7 +5516,7 @@ index ebcd6e16..b768657a 100644
  
      newX += cam->shakeOffsetX;
      newY += cam->shakeOffsetY;
-@@ -1114,10 +1490,51 @@ void sub_8050440(void)
+@@ -1114,10 +1525,51 @@ void sub_8050440(void)
      gStageBackgroundsRam[0].tilemapId = TM_UNKNOWN_441 + gStageData.language;
      gBgCntRegs[0] = BGCNT_SCREENBASE(28) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
      DrawBackground(&gStageBackgroundsRam[0]);
@@ -5533,7 +5568,7 @@ index ebcd6e16..b768657a 100644
  void sub_80504C0(void)
  {
      gStageBackgroundsRam[0].graphics.dest = BG_CHAR_ADDR(2);
-@@ -1131,6 +1548,7 @@ void sub_80504C0(void)
+@@ -1131,6 +1583,7 @@ void sub_80504C0(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = BGCNT_SCREENBASE(18) | BGCNT_CHARBASE(3) | BGCNT_TXT512x512 | BGCNT_PRIORITY(3);
@@ -5541,7 +5576,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_8050518(void)
-@@ -1146,6 +1564,7 @@ void sub_8050518(void)
+@@ -1146,6 +1599,7 @@ void sub_8050518(void)
      gStageBackgroundsRam[3].targetTilesX = 256 / TILE_WIDTH;
      gStageBackgroundsRam[3].targetTilesY = 256 / TILE_WIDTH;
      gBgCntRegs[3] = 0xD20E;
@@ -5549,7 +5584,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_8050570(void)
-@@ -1226,6 +1645,15 @@ void sub_80506E8(void)
+@@ -1226,6 +1680,15 @@ void sub_80506E8(void)
      if (gBgScrollRegs[0][1] > 0x160) {
          gBgScrollRegs[0][1] = 0x160;
      }
@@ -5565,7 +5600,7 @@ index ebcd6e16..b768657a 100644
  
      sub_8050748();
  }
-@@ -1368,6 +1796,15 @@ void sub_8050A0C(void)
+@@ -1368,6 +1831,15 @@ void sub_8050A0C(void)
      temp_r1->x = (temp_r1->x + 1) & 0xFF;
      temp_r1->y = (temp_r1->y + 1) & 0xFF;
      gBgScrollRegs[0][1] = (gBgScrollRegs[0][1] + 1) & 0xFF;
@@ -5581,7 +5616,7 @@ index ebcd6e16..b768657a 100644
      sub_8050A78();
  }
  
-@@ -1429,6 +1866,23 @@ void sub_8050B84(void)
+@@ -1429,6 +1901,23 @@ void sub_8050B84(void)
      if (gBgScrollRegs[3][1] > 288) {
          gBgScrollRegs[3][1] = 288;
      }
@@ -5605,7 +5640,7 @@ index ebcd6e16..b768657a 100644
  
      if (GAME_MODE_IS_SINGLE_PLAYER(CURRENT_GAME_MODE)) {
          sub_8050C08();
-@@ -1608,6 +2062,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
+@@ -1608,6 +2097,11 @@ NONMATCH("asm/non_matching/game/stage/cam__sub_8050EE4.inc", void sub_8050EE4(vo
  
          var_r3++;
      }
@@ -5617,7 +5652,7 @@ index ebcd6e16..b768657a 100644
  }
  END_NONMATCH
  
-@@ -1749,6 +2208,36 @@ void sub_805129C(void)
+@@ -1749,6 +2243,36 @@ void sub_805129C(void)
  {
      gBgScrollRegs[3][0] = 0;
      gBgScrollRegs[3][1] = 0;
@@ -5654,7 +5689,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_80512AC(void)
-@@ -1770,11 +2259,93 @@ void sub_80512D8(void)
+@@ -1770,11 +2294,105 @@ void sub_80512D8(void)
  
  void sub_80512F4(void)
  {
@@ -5709,11 +5744,20 @@ index ebcd6e16..b768657a 100644
 +    u16 fill = 0;
 +    s32 row, col, i, j;
 +
++    // (sa3-3ds: only when the map changed since it was filled: it took 1 ms
++    // a frame on an Old 3DS)
++    static u16 sFilled[32 * 32];
++    static u16 sFilledCnt;
++    static bool32 sFilledOk;
++
 +    if (!gPortWideView) {
 +        return;
 +    }
 +    map = (u16 *)BG_SCREEN_ADDR((gBgCntRegs[3] >> 8) & 0x1F);
 +    chars = (const u8 *)BG_CHAR_ADDR((gBgCntRegs[3] >> 2) & 3);
++    if (sFilledOk && sFilledCnt == gBgCntRegs[3] && memcmp(sFilled, map, sizeof(sFilled)) == 0) {
++        return;
++    }
 +
 +    for (row = 0; row < 32; row++) {
 +        u16 *r = &map[row * 32];
@@ -5741,6 +5785,9 @@ index ebcd6e16..b768657a 100644
 +            }
 +        }
 +    }
++    memcpy(sFilled, map, sizeof(sFilled));
++    sFilledCnt = gBgCntRegs[3];
++    sFilledOk = TRUE;
  }
 +#define PORT_HUB_SKY() Port_HubSkyFillBlocks()
 +#else
@@ -5749,7 +5796,7 @@ index ebcd6e16..b768657a 100644
  
  void sub_805130C(void)
  {
-@@ -1788,6 +2359,7 @@ void sub_805130C(void)
+@@ -1788,6 +2406,7 @@ void sub_805130C(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -5757,7 +5804,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_8051344(void)
-@@ -1802,6 +2374,10 @@ void sub_8051344(void)
+@@ -1802,6 +2421,10 @@ void sub_8051344(void)
      if (gBgScrollRegs[3][1] > 0x1F) {
          gBgScrollRegs[3][1] = 0x20;
      }
@@ -5768,7 +5815,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_805137C(void)
-@@ -1814,6 +2390,10 @@ void sub_805137C(void)
+@@ -1814,6 +2437,10 @@ void sub_805137C(void)
      if (gBgScrollRegs[3][1] > 0x2F) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -5779,7 +5826,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_80513B4(void)
-@@ -1828,24 +2408,31 @@ void sub_80513B4(void)
+@@ -1828,24 +2455,31 @@ void sub_80513B4(void)
      if (gBgScrollRegs[3][1] >= 0x30) {
          gBgScrollRegs[3][1] = 0x30;
      }
@@ -5811,7 +5858,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_8051434(void)
-@@ -1880,6 +2467,31 @@ void sub_80514C0(void)
+@@ -1880,6 +2514,31 @@ void sub_80514C0(void)
      gBgScrollRegs[3][1] = 0;
      gBgScrollRegs[0][0] = (gCamera.x >> 3) & 0xFF;
      gBgScrollRegs[0][1] = 0;
@@ -5843,7 +5890,7 @@ index ebcd6e16..b768657a 100644
  }
  
  void sub_80514E0(void)
-@@ -1983,9 +2595,43 @@ void sub_8051634(void)
+@@ -1983,9 +2642,43 @@ void sub_8051634(void)
      gBgCntRegs[3] = 0x9D0A;
  }
  
@@ -5888,7 +5935,7 @@ index ebcd6e16..b768657a 100644
  
  void Task_8051668(void)
  {
-@@ -2033,7 +2679,23 @@ void Task_8051748(void)
+@@ -2033,7 +2726,23 @@ void Task_8051748(void)
      gCurTask->main = sub_8051778;
  }
  
@@ -6716,7 +6763,7 @@ index 2037d8dd..2613199b 100644
                             && (gMusicManagerState.unk2 == 0)) {
                      gMusicManagerState.unk2 = 0;
 diff --git a/src/game/shared/stage/water_effects.c b/src/game/shared/stage/water_effects.c
-index a7179b05..46c5347a 100644
+index a7179b05..cf8751d9 100644
 --- a/src/game/shared/stage/water_effects.c
 +++ b/src/game/shared/stage/water_effects.c
 @@ -154,7 +154,14 @@ void Task_StageWaterTask(void)
@@ -6772,6 +6819,21 @@ index a7179b05..46c5347a 100644
      Water *water = TASK_DATA(gCamera.task54);
      water->SA2_LABEL(unk1) = water->SA2_LABEL(unk2);
      water->flags &= ~1;
+@@ -360,6 +384,14 @@ void sub_8052C54(void)
+ // TODO: Find out why it's not the whole thing!
+ void VCountCB_WaterEffectCopyPalettes(void)
+ {
++#if PLATFORM_3DS
++    // sa3-3ds: the frame's function as it began (port/core/ppu_frame.c):
++    // the water task may be gone since
++    if (gCamera.task54 == NULL) {
++        REG_IF = INTR_FLAG_VCOUNT;
++        return;
++    }
++#endif
+     Water *water = TASK_DATA(gCamera.task54);
+     ColorRaw *paletteOBJ = &water->wd.pal[0][0];
+ 
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
 index db161254..2716af7a 100644
 --- a/src/lib/m4a/m4a.c

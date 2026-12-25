@@ -1074,12 +1074,19 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 
     for (int n = 0; n < quadCount; n++) {
         const GpuQuad *q = &quads[order[n]];
-        // Cut to the list's area (sprites can reach past it)
+        // Cut to the list's area (sprites can reach past it); sa3-3ds: a
+        // zoomed one (gpulist.h: zoom) to the zoom's part, drawn zoom times
+        // as big from zoomDst (its texels the cut's: each zoom x zoom pixels)
+        const int zm = GpuQuadZoomed(l, q) ? l->zoom : 1;
+        const int ax0 = zm > 1 ? l->zoomSrc[0] : 0, ay0 = zm > 1 ? l->zoomSrc[1] : 0;
+        const int ax1 = zm > 1 ? l->zoomSrc[2] : l->w, ay1 = zm > 1 ? l->zoomSrc[3] : l->h;
         int dx0 = q->dx, dy0 = q->dy, dx1 = q->dx + q->w, dy1 = q->dy + q->h;
-        int cx0 = dx0 < 0 ? 0 : dx0, cy0 = dy0 < 0 ? 0 : dy0;
-        int cx1 = dx1 > l->w ? l->w : dx1, cy1 = dy1 > l->h ? l->h : dy1;
+        int cx0 = dx0 < ax0 ? ax0 : dx0, cy0 = dy0 < ay0 ? ay0 : dy0;
+        int cx1 = dx1 > ax1 ? ax1 : dx1, cy1 = dy1 > ay1 ? ay1 : dy1;
         if (cx0 >= cx1 || cy0 >= cy1)
             continue;
+#define GL_ZX(c) (zm > 1 ? l->zoomDst[0] + ((c) - ax0) * zm : (c))
+#define GL_ZY(c) (zm > 1 ? l->zoomDst[1] + ((c) - ay0) * zm : (c))
         if (q->tex == GTEX_OBJAFF) {
             // sa3-3ds: a rotated sprite: the part of its cut rectangle whose
             // pixels read its picture (half a texel more all round: clear
@@ -1167,7 +1174,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         bFlags = flags;
         bKey = q->key;
         GlRect *r = &batch[bn++];
-        r->x0 = px + cx0 * sx; r->y0 = py + cy0 * sy; r->x1 = px + cx1 * sx; r->y1 = py + cy1 * sy;
+        r->x0 = px + GL_ZX(cx0) * sx; r->y0 = py + GL_ZY(cy0) * sy; r->x1 = px + GL_ZX(cx1) * sx; r->y1 = py + GL_ZY(cy1) * sy;
         if (q->tex >= GTEX_AFF2) {
             // (sa3-3ds: the plane's point at the cut rectangle's corners (its
             // pixels sampled at their centres, as the GBA at their corners:
@@ -1200,6 +1207,8 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     GL_FLUSH_BATCH();
 #undef GL_FLUSH_BATCH
 #undef GL_BIND
+#undef GL_ZX
+#undef GL_ZY
 
     // sa3-3ds: the GBA's fade, where the stencil's bit 1 says: each channel
     // times mul / 256 (the blending's constant colour), plus add (the
@@ -1233,6 +1242,43 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmDrawEnd();
+    }
+    // sa3-3ds: the framed view's picture frame (gpulist.h: decor), last,
+    // its colours as they are (the screen change fade's grey on them)
+    if (l->decorOn) {
+        env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+        C3D_TexEnvInit(C3D_GetTexEnv(1));
+        C3D_TexEnvInit(C3D_GetTexEnv(2));
+        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+        sGlState = -1;
+        for (int i = 0; i < 5; i++) {
+            unsigned c[3];
+            for (int k = 0; k < 3; k++)
+                c[k] = ((l->decorC[i] >> (5 * k)) & 31) * 255 / 31 * level / 255;
+            C3D_TexEnvColor(env, 0xFF000000 | (c[2] << 16) | (c[1] << 8) | c[0]);
+            C3D_DirtyTexEnv(env);
+            // (the ring's pixels: columns l..r, rows t..b, one wide)
+            int L = l->decor[0] - 5 + i, R = l->decor[2] + 4 - i, T = l->decor[1] - 5 + i, B = l->decor[3] + 4 - i;
+            const int side[4][4] = { { L, T, R + 1, T + 1 }, { L, B, R + 1, B + 1 }, { L, T, L + 1, B + 1 }, { R, T, R + 1, B + 1 } };
+            for (int e = 0; e < 4; e++) {
+                int x0 = side[e][0] < 0 ? 0 : side[e][0], y0 = side[e][1] < 0 ? 0 : side[e][1];
+                int x1 = side[e][2] > l->w ? l->w : side[e][2], y1 = side[e][3] > l->h ? l->h : side[e][3];
+                if (x0 >= x1 || y0 >= y1)
+                    continue;
+                float fx0 = px + x0 * sx, fy0 = py + y0 * sy, fx1 = px + x1 * sx, fy1 = py + y1 * sy;
+                C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+                C3D_ImmSendAttrib(fx0, fy0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+                C3D_ImmSendAttrib(fx1, fy0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+                C3D_ImmSendAttrib(fx0, fy1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+                C3D_ImmSendAttrib(fx1, fy1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
+                C3D_ImmDrawEnd();
+            }
+        }
     }
     if (sGlVboUsed)
         GlFlushRange(vbo, sGlVboUsed * 5 * sizeof(float));

@@ -310,6 +310,10 @@ void VBlankIntrWait(void)
     if (REG_DISPSTAT & DISPSTAT_VBLANK_INTR)
         gIntrTable[INTR_INDEX_VBLANK]();
     REG_DISPSTAT &= ~INTR_FLAG_VBLANK;
+    {
+        extern IntrFunc gPortVCountFn; // (ppu_frame.c: the next frame's, as it begins)
+        gPortVCountFn = gIntrTable[INTR_INDEX_VCOUNT];
+    }
     Backend_Mark(MARK_VBLANK);
 
     sFrameCount++;

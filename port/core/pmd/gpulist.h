@@ -133,7 +133,7 @@ typedef struct {
     uint8_t eva, evb;  // alpha blending's amounts (0-16)
     // sa3-3ds: ... each rectangle's (GpuQuad.alpha: BLDALPHA changing down
     // the screen, the Options screen's rows); [0] eva, evb's
-#define GPU_MAX_ALPHA 16
+#define GPU_MAX_ALPHA 256 // (sa3-3ds: one a line at most; the credits' names fade in and out line by line: 16 not enough)
     int alphaN;
     uint8_t alphaEva[GPU_MAX_ALPHA], alphaEvb[GPU_MAX_ALPHA];
     uint16_t base[512];// the base palette (BGR555): what the textures are coloured from
@@ -183,13 +183,35 @@ typedef struct {
     uint16_t base1[512];
     uint16_t palRaw[2][512];
     const uint16_t *palSrc[2]; // (ppu_frame.c: the palettes as they were, for GpuList_Palette)
+    // sa3-3ds: the framed view's zoom (view.c: gPortFramedZoom, the
+    // credits' pictures): the rectangles in zoomSrc (x0, y0, x1, y1) drawn
+    // zoom times as big, zoomSrc's top left at zoomDst (x, y); the
+    // backgrounds', and the sprites' too where zoomObj (else at their own
+    // size and place, over them). 0: none.
+    int zoom;
+    int16_t zoomSrc[4], zoomDst[2];
+    uint8_t zoomObj;
+    // sa3-3ds: the framed view's picture frame (gPortFramedDecor) around
+    // the picture decor (x0, y0, x1, y1), drawn last, as it is (its colours
+    // decorC, from the outside in, already faded as the screen); decorOn 0: none
+    uint8_t decorOn;
+    int16_t decor[4];
+    uint16_t decorC[5];
 } GpuList;
+
+// sa3-3ds: whether a rectangle is zoomed (the list's zoom)
+static inline int GpuQuadZoomed(const GpuList *l, const GpuQuad *q)
+{
+    return l->zoom > 1 && (l->zoomObj || (q->tex != GTEX_OBJ && q->tex != GTEX_OBJAFF));
+}
+
 
 enum {
     GPU_WHY_NONE, GPU_WHY_BLANK, GPU_WHY_MODE, GPU_WHY_WINDOW, GPU_WHY_EFFECT, GPU_WHY_OBJ_CHANGE,
     GPU_WHY_OBJ_AFFINE, GPU_WHY_OBJ_SEMI, GPU_WHY_OBJ_MOSAIC, GPU_WHY_FULL, GPU_WHY_OBJ_WINDOW, GPU_WHY_OBJ_FULL, GPU_WHY_STRIP_FULL,
     GPU_WHY_PALETTE, GPU_WHY_VRAM, // (sa3-3ds: the palettes, or tiles or sprites, changed down the screen)
     GPU_WHY_FADE_SEMI, GPU_WHY_FADE_LINES, GPU_WHY_FADE_OBJ, // (sa3-3ds: a fade with semi-transparent sprites; changing down the screen; sprites partly in it)
+    GPU_WHY_ZOOM, // (sa3-3ds: the framed view's zoom with what it can't take)
     GPU_WHY_COUNT
 };
 extern const char *const gGpuWhy[GPU_WHY_COUNT];

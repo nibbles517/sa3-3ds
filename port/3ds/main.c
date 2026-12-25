@@ -496,6 +496,17 @@ bool Backend_ShouldDraw(void)
     u64 now = svcGetSystemTick();
     bool behind = sDeadline != 0 && now + sDrawCost > sDeadline + FRAME_TICKS;
     bool skip;
+    { // (sa3-3ds: a new scene (a level starting or ending, its timer back):
+      // the back-off from 20 again; the credits' flips had it at 90, and
+      // the demos after them stayed at 30 a second)
+        static int sLastLevelT = -1;
+        int t = Port_LevelTime();
+        if ((t < 0) != (sLastLevelT < 0) || t < sLastLevelT) {
+            sHalfNeed = 20;
+            sHalfExitTick = 0;
+        }
+        sLastLevelT = t;
+    }
     if (sSkipOn && sHalf) {
         int turn = sHalfParity; // (1: this frame's turn to be drawn)
         sHalfParity ^= 1;

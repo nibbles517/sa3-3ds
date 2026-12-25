@@ -77,13 +77,21 @@ static int sDrawing; // (the frame drawn: Ppu_DrawFramePmd; 2: its interrupts ru
 static int sIntrRan; // (an interrupt ran since the palettes were last looked at: DrawSplit)
 extern u8 gNumHBlankIntrs; // (core.c: the HBlank interrupt's functions)
 
+// sa3-3ds: the VCount interrupt's function as it was when the frame began
+// (platform.c: after the VBlank interrupt). On the GBA the frame is shown
+// while the game's tasks run; a task changing the function (the water's,
+// when the screen goes wholly under water) does so after the top lines are
+// shown. Here the frame is drawn after them: with the new function, the
+// frame the water's line left the top was drawn above water, a flash.
+IntrFunc gPortVCountFn;
+
 static inline void LineStart(int line)
 {
     REG_VCOUNT = line;
     if (((REG_DISPSTAT >> 8) & 0xFF) == REG_VCOUNT) {
         REG_DISPSTAT |= INTR_FLAG_VCOUNT;
         if (REG_DISPSTAT & DISPSTAT_VCOUNT_INTR) {
-            gIntrTable[INTR_INDEX_VCOUNT]();
+            (gPortVCountFn ? gPortVCountFn : gIntrTable[INTR_INDEX_VCOUNT])();
             // (sa3-3ds: palettes changed there, e.g. the water's: the lines
             // below drawn with them, not the background cache's colours)
             if (sDrawing == 1)
@@ -237,11 +245,21 @@ static uint16_t DecorColor(int r, int g, int b)
     return (uint16_t)(r | (g << 5) | (b << 10));
 }
 
+// (from the outside in: dark edge, light gold, gold, gold, dark edge)
+static void DecorColors(uint16_t *c)
+{
+    c[0] = DecorColor(7, 5, 2);
+    c[1] = DecorColor(30, 26, 14);
+    c[2] = DecorColor(25, 19, 8);
+    c[3] = DecorColor(21, 15, 6);
+    c[4] = DecorColor(6, 4, 2);
+}
+
 static void DrawDecor(uint16_t *out, int outW, int outH, int ox, int oy)
 {
     // (from the outside in: dark edge, light gold, gold, gold, dark edge)
-    uint16_t c[5] = { DecorColor(7, 5, 2), DecorColor(30, 26, 14), DecorColor(25, 19, 8),
-                      DecorColor(21, 15, 6), DecorColor(6, 4, 2) };
+    uint16_t c[5];
+    DecorColors(c);
     int x0 = ox + gPortFramedDecorRect[0], y0 = oy + gPortFramedDecorRect[1];
     int x1 = x0 + gPortFramedDecorRect[2], y1 = y0 + gPortFramedDecorRect[3]; // (the picture: [x0, x1) x [y0, y1))
     for (int i = 0; i < 5; i++) {
@@ -383,6 +401,7 @@ static int32_t sTrX[2], sTrY[2];
 static uint32_t sTrLX[2], sTrLY[2];
 static inline uint32_t Rg32(const uint8_t *r, unsigned o) { uint32_t v; memcpy(&v, &r[o], 4); return v; }
 static inline int16_t Rg16s(const uint8_t *r, unsigned o) { int16_t v; memcpy(&v, &r[o], 2); return v; }
+static inline uint16_t Rg16(const uint8_t *r, unsigned o) { uint16_t v; memcpy(&v, &r[o], 2); return v; }
 static inline int32_t Sx28(uint32_t v) { return (int32_t)(v << 4) >> 4; }
 
 static void TrackStart(const uint8_t *r, int oy)
@@ -543,6 +562,8 @@ static int SplitPalCheck(int *ver)
 static int sListOk; // (the frame is being described for the drawing list: Ppu_DrawFramePmd, DrawSplit)
 void Ppu_ListFail(int why); // (pmd/listframe.c: the frame not listed, and why)
 int Ppu_ListPalBands(const void *pal0, const void *pal1); // (pmd/listframe.c: the palettes as they were)
+int Ppu_ListZoom(int n, int x, int y, int w, int h, int zoomObj); // (pmd/listframe.c: the framed view's zoom)
+void Ppu_ListDecor(int x0, int y0, int x1, int y1, const uint16_t *c); // (... its picture frame)
 enum { LIST_WHY_PALETTE = 100, LIST_WHY_VRAM };
 
 static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, int oy, int bg2Lines, uint16_t *noObj)
@@ -720,6 +741,23 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
             }
             Ppu_ListSetRect(ox, oy, ox + DISPLAY_WIDTH, oy + DISPLAY_HEIGHT, outside);
         }
+        // (sa3-3ds: the framed view's picture frame, as drawn below, from
+        // the last line's registers; then its zoom: the GPU draws them too)
+        if (sListOk && framed && gPortFramedDecor && (Rg16(sPostRegs, 0) & 0x100) && Rg16(sPostRegs, 0x08) == gPortFramedDecorCnt) {
+            uint8_t live[SPLIT_REGS];
+            memcpy(live, REG_BASE, SPLIT_REGS);
+            memcpy(REG_BASE, sPostRegs, SPLIT_REGS);
+            uint16_t c[5];
+            DecorColors(c);
+            memcpy(REG_BASE, live, SPLIT_REGS);
+            int ox = (outW - DISPLAY_WIDTH) / 2;
+            Ppu_ListDecor(ox + gPortFramedDecorRect[0], oy + gPortFramedDecorRect[1],
+                          ox + gPortFramedDecorRect[0] + gPortFramedDecorRect[2], oy + gPortFramedDecorRect[1] + gPortFramedDecorRect[3], c);
+        }
+        if (sListOk && sSplitZoom
+            && !Ppu_ListZoom(gPortFramedZoom, (outW - DISPLAY_WIDTH) / 2 + gPortFramedZoomRect[0], oy + gPortFramedZoomRect[1],
+                             gPortFramedZoomRect[2], gPortFramedZoomRect[3], noObj == NULL))
+            sListOk = 0;
         if (ticks)
             tList += ticks() - tj;
     }
@@ -804,8 +842,7 @@ static int ListableView(void)
 {
     if (!gPortFramedView || gPortWideView)
         return 1;
-    int zoom = gPortFramedZoom > 1 && *(u16 *)&REG_BASE[0x08] == gPortFramedZoomCnt;
-    return !zoom && !gPortFramedDecor;
+    return 1; // (sa3-3ds: the zoom and the picture frame too, now: gpulist.h)
 }
 
 // sa3-3ds: before the other core starts its frame (platform.c), a frame to
@@ -898,11 +935,11 @@ void Ppu_DrawFramePmd(uint16_t *out)
     int listMode = dump ? 0 : gPortListMode;
     if (!dump && (gPortSplitHelper || gPortSplitTest || listMode) && sSplitSeqFrames == 0) {
         sSplitZoom = zoom;
-        sListOk = listMode && !zoom && !(framed && gPortFramedDecor) && gPortBlackFrames <= 0;
+        sListOk = listMode && gPortBlackFrames <= 0; // (sa3-3ds: the zoom and picture frame too: DrawSplit)
         if (listMode)
             Ppu_ListBegin(outW, outH);
         DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines, zoomNoObj ? sNoObj : NULL);
-        if (zoom)
+        if (zoom && !(sListOk && listMode == 3)) // (sa3-3ds: listed: the GPU's, nothing drawn here)
             DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy, zoomNoObj ? sNoObj : NULL);
         if (listMode)
             Ppu_ListDone(sListOk, out, outW, outH);

@@ -603,5 +603,8 @@ void BgCache_PaletteVersion(int ver, const uint16_t *pal)
         c->catchStart = 0;
         memset(c->recolor, 0xFF, sizeof(c->recolor));
     }
-    memcpy(sPalCopy, pal, sizeof(sPalCopy)); // (next frame: what changed from these)
+    // (sa3-3ds: sPalCopy kept: the colours the caches were made with, the
+    // frame's first palettes. Set to these, a frame starting with them (the
+    // screen gone wholly under water, its line at the top the frame before)
+    // looked unchanged: two frames drawn with the colours above the water.)
 }

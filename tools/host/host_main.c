@@ -34,6 +34,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "../../port/core/port.h"
+#include "../../port/core/pmd/gpulist.h"
 
 const int Backend_Version8_UpdateRepoIfMissing = 1;
 
@@ -204,6 +205,7 @@ void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1) { (voi
 // GPU Drawing (SA3HOST_LIST): 1 and 2 the core's counting and checking;
 // 3 as the 3DS, the listed frames given here, drawn from their list in software
 static int sListMode;
+static int sMeanFrom;
 int Backend_GpuListMode(void) { return sListMode; }
 void HostGpuSim(int width, int height) __attribute__((weak)); // (an extra object: the 3DS's texture writing, simulated)
 void Backend_PresentList(int width, int height)
@@ -258,6 +260,16 @@ void Backend_EndFrame(void)
 {
     uint32_t f = Port_FrameCount(); // (just made)
     HostTasks(f);
+    if (sMeanFrom && f >= (unsigned)sMeanFrom) { // (SA3HOST_MEAN=n: each frame's mean colour from frame n, for one-frame jumps)
+        extern GpuList gGpuList;
+        unsigned long r = 0, g = 0, b = 0;
+        for (int i = 0; i < sW * sH; i++) {
+            uint16_t c = sFrame[i];
+            r += c & 31, g += (c >> 5) & 31, b += (c >> 10) & 31;
+        }
+        printf("mean %u %.3f %.3f %.3f pal %d fall %d\n", f, (double)r / (sW * sH), (double)g / (sW * sH), (double)b / (sW * sH),
+               gGpuList.palLine, gGpuList.fallback);
+    }
     for (int i = 0; i < sCmdCount; i++) {
         struct Cmd *c = &sCmds[i];
         if (c->frame != f)
@@ -459,6 +471,8 @@ int main(int argc, char **argv)
         extern int gPortListObjAsync;
         gPortListObjAsync = atoi(getenv("SA3HOST_OBJJOB"));
     }
+    if (getenv("SA3HOST_MEAN"))
+        sMeanFrom = atoi(getenv("SA3HOST_MEAN"));
     LoadScript(argv[1]);
     if (argc > 2)
         sOutDir = argv[2];

@@ -29,6 +29,7 @@
 #endif
 
 extern IntrFunc gIntrTable[16];
+extern IntrFunc gPortVCountFn;
 
 struct scanlineData {
     uint16_t layers[4][DISPLAY_WIDTH_MAX];
@@ -878,7 +879,7 @@ void Ppu_DrawFrameSdl(uint16_t *pixels)
         if (((REG_DISPSTAT >> 8) & 0xFF) == REG_VCOUNT) {
             REG_DISPSTAT |= INTR_FLAG_VCOUNT;
             if (REG_DISPSTAT & DISPSTAT_VCOUNT_INTR)
-                gIntrTable[INTR_INDEX_VCOUNT]();
+                (gPortVCountFn ? gPortVCountFn : gIntrTable[INTR_INDEX_VCOUNT])(); // (sa3-3ds: as the frame began: ppu_frame.c)
         }
 
         // Render the backdrop color before the each individual scanline.

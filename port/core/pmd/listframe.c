@@ -149,6 +149,52 @@ int Ppu_ListClipObjects(void)
     return 1;
 }
 
+// sa3-3ds: the framed view's zoom (gpulist.h: zoom): the list's part
+// (x, y, w, h) drawn n times as big in the middle of the picture, black
+// around it. 0: not with what the list has (left to the renderer).
+int Ppu_ListZoom(int n, int x, int y, int w, int h, int zoomObj)
+{
+    GpuList *l = &gGpuList;
+    if (l->noFadeN || l->palLine < l->h || l->decorOn) {
+        l->fallback = GPU_WHY_ZOOM;
+        return 0;
+    }
+    l->zoom = n;
+    l->zoomObj = (uint8_t)zoomObj;
+    l->zoomSrc[0] = (int16_t)x;
+    l->zoomSrc[1] = (int16_t)y;
+    l->zoomSrc[2] = (int16_t)(x + w);
+    l->zoomSrc[3] = (int16_t)(y + h);
+    l->zoomDst[0] = (int16_t)((l->w - w * n) / 2);
+    l->zoomDst[1] = (int16_t)((l->h - h * n) / 2);
+    for (int i = 0; i < l->quadCount; i++) { // (an affine plane's or rotated sprite's texels made bigger: not as the renderer's)
+        const GpuQuad *q = &l->quads[i];
+        if ((q->tex == GTEX_AFF2 || q->tex == GTEX_AFF3 || q->tex == GTEX_OBJAFF) && GpuQuadZoomed(l, q)) {
+            l->zoom = 0;
+            l->fallback = GPU_WHY_ZOOM;
+            return 0;
+        }
+    }
+    l->rect[0] = l->zoomDst[0];
+    l->rect[1] = l->zoomDst[1];
+    l->rect[2] = (int16_t)(l->zoomDst[0] + w * n);
+    l->rect[3] = (int16_t)(l->zoomDst[1] + h * n);
+    l->outside = 0;
+    return 1;
+}
+
+// sa3-3ds: the framed view's picture frame around (x0, y0, x1, y1), its colours c
+void Ppu_ListDecor(int x0, int y0, int x1, int y1, const uint16_t *c)
+{
+    GpuList *l = &gGpuList;
+    l->decorOn = 1;
+    l->decor[0] = (int16_t)x0;
+    l->decor[1] = (int16_t)y0;
+    l->decor[2] = (int16_t)x1;
+    l->decor[3] = (int16_t)y1;
+    memcpy(l->decorC, c, sizeof(l->decorC));
+}
+
 // sa3-3ds: the backdrop only in this rectangle, `outside` past it (gpulist.h)
 void Ppu_ListSetRect(int x0, int y0, int x1, int y1, uint16_t outside)
 {
