@@ -189,4 +189,9 @@ bool Port_WideViewOn(void);
 
 extern const int Backend_Version8_UpdateRepoIfMissing;
 
+// sa3-3ds: the water's colours (pmd/gpulist.c; water_effects.c)
+extern uint16_t gPortWaterNext[256], gPortWaterSrc[256];
+extern int gPortWaterSrcOk;
+extern uint16_t gPortWaterMask;
+
 #endif

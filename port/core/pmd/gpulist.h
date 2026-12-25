@@ -183,6 +183,15 @@ typedef struct {
     uint16_t base1[512];
     uint16_t palRaw[2][512];
     const uint16_t *palSrc[2]; // (ppu_frame.c: the palettes as they were, for GpuList_Palette)
+    // sa3-3ds: the water's underwater colours made by the GPU (GpuList_Palette):
+    // tint[k], band k's backgrounds (GTEX_BG0-3) drawn from the colours
+    // bgBase, each tinted towards tintColor as the game's underwater ones
+    // (about 3/4 its colour, 1/4 the water's: within a shade of them), so
+    // the backgrounds need only one set of textures. Their own colours
+    // otherwise (and in the software drawing, always).
+    uint8_t tint[2];
+    uint16_t tintColor;
+    uint16_t bgBase[256];
     // sa3-3ds: the framed view's zoom (view.c: gPortFramedZoom, the
     // credits' pictures): the rectangles in zoomSrc (x0, y0, x1, y1) drawn
     // zoom times as big, zoomSrc's top left at zoomDst (x, y); the

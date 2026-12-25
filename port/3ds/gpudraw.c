@@ -61,6 +61,11 @@ typedef struct {
 } GlSet;
 static GlSet sGlSet[2];
 static int sGlMap[2];         // (the frame's band k: drawn from set sGlMap[k])
+// sa3-3ds: (gpulist.h: tint) band k's backgrounds drawn from set sGlMapBg[k],
+// tinted where sGlTint[k] (the water's: all the backgrounds from one set,
+// the frame's colours above it; its sprites from sGlMap's)
+static int sGlMapBg[2];
+static uint8_t sGlTint[2];
 static uint16_t *sGlObjStage;          // (GL_OBJ_W x GL_TEX; NULL: none)
 static C3D_Tex sGlAff[2]; // (sa3-3ds: the affine backgrounds' planes, gGpuAff: made at their size when shown)
 static int sGlAffSize[2];
@@ -83,6 +88,7 @@ static uint8_t sGlPair[8][4];     // (y, x / 2) -> the place of texels x, x + 1 
 static u64 sGlUploadTicks;        // the meter: writing the textures
 static u64 sSumBg, sSumStrip, sSumObj, sSumFlush; // ... its parts, and the tiles written
 static uint32_t sSumTiles, sSumObjTiles;
+static uint32_t sSumBands, sSumTinted; // (sa3-3ds: frames with the water's line; ... and with the water's backgrounds tinted)
 static u64 sGlFrameFlush;
 
 // The CPU's writes to linear memory, out of its cache for the GPU (through
@@ -462,9 +468,20 @@ static int GlSetDiff(const GlSet *s, const uint16_t *p)
     return n;
 }
 
+// sa3-3ds: ... of its colours lo .. hi - 1 from p's (p: those colours)
+static int GlSetDiffPart(const GlSet *s, const uint16_t *p, int lo, int hi)
+{
+    if (!s->lastOk)
+        return 513;
+    int n = 0;
+    for (int i = lo; i < hi; i++)
+        n += s->lastBase[i] != p[i - lo];
+    return n;
+}
+
 // A set's colours from palettes base (the list's class: l->palette), its
 // tiles using a changed colour marked. Returns the sprite banks changed.
-static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base)
+static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, int cls)
 {
     // The base palette's colours; the BG and OBJ banks whose colours changed
     // (and which BG colours: a palette animation changes a few of a bank's)
@@ -525,9 +542,9 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base)
         s->framesSincePal = 0;
     else if (s->framesSincePal < (1 << 20))
         s->framesSincePal++;
-    bool spread = l->palette != GPU_PAL_OTHER && s->lastClass >= 0 && s->lastClass != GPU_PAL_OTHER
+    bool spread = cls != GPU_PAL_OTHER && s->lastClass >= 0 && s->lastClass != GPU_PAL_OTHER
                   && changedCount <= 48 && !recent;
-    s->lastClass = (l->quadCount == 0 || sGlNoBudget) ? -1 : l->palette;
+    s->lastClass = (l->quadCount == 0 || sGlNoBudget) ? -1 : cls;
     for (int b = 0; !spread && b < 4; b++) // (tiles still waiting from a palette animation: now, whole)
         if (s->palAny[b]) {
             for (int ty = 0; ty < 64; ty++)
@@ -579,7 +596,7 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
         uint16_t *tex = (uint16_t *)s->bg[b]->data;
         for (int i = 0; i < l->quadCount; i++) {
             const GpuQuad *q = &l->quads[i];
-            if (q->tex != b || q->pal != k)
+            if (q->tex != b || (k >= 0 && q->pal != k)) // (sa3-3ds: k -1: every band's)
                 continue;
             int tx0 = q->sx >> 3, tx1 = (q->sx + GpuQuadTexW(q) - 1) >> 3;
             for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3 && ty < 64; ty++)
@@ -679,6 +696,55 @@ static void GpuListUpload(const GpuList *l)
                 c->gpuDirty[ty][w] = 0;
             }
     }
+    // sa3-3ds: the water's (gpulist.h: tint): the backgrounds from one set,
+    // coloured as above the water (bgBase), the GPU tinting them below it;
+    // the sprites as each band's. (Else each band from a set of its own.)
+    const bool tint = band ? l->tint[1] : l->tint[0];
+    sGlTint[0] = sGlTint[1] = 0;
+    unsigned changedObj[2] = { 0, 0 };
+    if (tint) {
+        const uint16_t *obj0 = &l->base[256], *obj1 = band ? &l->base1[256] : obj0;
+        if (!sGlBands) {
+            sGlMap[0] = sGlMap[1] = 0;
+        } else if (!band) {
+            int d0 = GlSetDiffPart(&sGlSet[0], obj0, 256, 512), d1 = GlSetDiffPart(&sGlSet[1], obj0, 256, 512);
+            sGlMap[0] = d1 < d0 ? 1 : d0 < d1 ? 0 : sGlMap[0];
+            sGlMap[1] = 1 - sGlMap[0];
+        } else {
+            int a = GlSetDiffPart(&sGlSet[0], obj0, 256, 512) + GlSetDiffPart(&sGlSet[1], obj1, 256, 512);
+            int b = GlSetDiffPart(&sGlSet[1], obj0, 256, 512) + GlSetDiffPart(&sGlSet[0], obj1, 256, 512);
+            sGlMap[0] = b < a ? 1 : 0;
+            sGlMap[1] = 1 - sGlMap[0];
+        }
+        int bgSet = 0;
+        if (sGlBands) {
+            int d0 = GlSetDiffPart(&sGlSet[0], l->bgBase, 0, 256), d1 = GlSetDiffPart(&sGlSet[1], l->bgBase, 0, 256);
+            bgSet = d1 < d0 ? 1 : d0 < d1 ? 0 : sGlMapBg[0];
+        }
+        sGlMapBg[0] = sGlMapBg[1] = bgSet;
+        sGlTint[0] = l->tint[0];
+        sGlTint[1] = l->tint[1];
+        // (each set's colours: the backgrounds' bgBase in the background
+        // set, each band's sprites' in its; the rest as they were)
+        for (int si = 0; si < (sGlBands ? 2 : 1); si++) {
+            bool isBg = si == bgSet, isObj0 = si == sGlMap[0], isObj1 = band && si == sGlMap[1];
+            if (!isBg && !isObj0 && !isObj1)
+                continue;
+            GlSet *st = &sGlSet[si];
+            static uint16_t comp[512];
+            for (int i = 0; i < 256; i++)
+                comp[i] = isBg || !st->lastOk ? l->bgBase[i] : st->lastBase[i];
+            for (int i = 0; i < 256; i++)
+                comp[256 + i] = isObj0 ? obj0[i] : isObj1 ? obj1[i] : st->lastOk ? st->lastBase[256 + i] : obj0[i];
+            unsigned ch = GlSetPalette(st, l, comp, GPU_PAL_STEADY); // (the palettes as they are, as a frame's without bands)
+            if (isObj0)
+                changedObj[0] = ch;
+            if (isObj1)
+                changedObj[1] = ch;
+        }
+        GlSetBg(&sGlSet[bgSet], l, -1);
+        GlAffUpload(l, sGlSet[bgSet].tab256);
+    } else {
     // Which set each band draws from: the nearest colours (a set that had
     // the palettes: none written again)
     if (!sGlBands) {
@@ -693,14 +759,16 @@ static void GpuListUpload(const GpuList *l)
         sGlMap[0] = b < a ? 1 : 0;
         sGlMap[1] = 1 - sGlMap[0];
     }
-    unsigned changedObj[2] = { 0, 0 };
-    changedObj[0] = GlSetPalette(&sGlSet[sGlMap[0]], l, l->base);
+    changedObj[0] = GlSetPalette(&sGlSet[sGlMap[0]], l, l->base, l->palette);
     if (band)
-        changedObj[1] = GlSetPalette(&sGlSet[sGlMap[1]], l, l->base1);
+        changedObj[1] = GlSetPalette(&sGlSet[sGlMap[1]], l, l->base1, l->palette);
     GlSetBg(&sGlSet[sGlMap[0]], l, 0);
     if (band)
         GlSetBg(&sGlSet[sGlMap[1]], l, 1);
     GlAffUpload(l, sGlSet[sGlMap[0]].tab256);
+    sGlMapBg[0] = sGlMap[0];
+    sGlMapBg[1] = sGlMap[1];
+    }
     u64 t1 = svcGetSystemTick();
     sGlFrameBg = t1 - start;
     // The strips (pixels): the tiles their rectangles read, each once and
@@ -789,6 +857,8 @@ static void GpuListUpload(const GpuList *l)
     sSumObj += sGlFrameObj;
     sSumFlush += sGlFrameFlush;
     sSumTiles += (uint32_t)sGlFrameTiles;
+    sSumBands += band;
+    sSumTinted += tint;
 }
 
 // A texture coordinate: v at the top edge of image row y (v = 0: the top row,
@@ -994,6 +1064,23 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     unsigned mul = l->fade.mul >= 256 ? 255 : l->fade.mul;
     const u32 fadeMul = 0xFF000000 | (mul << 16) | (mul << 8) | mul;
     const u32 fadeAdd = 0xFF000000 | ((u32)l->fade.add[2] << 16) | ((u32)l->fade.add[1] << 8) | l->fade.add[0];
+    // sa3-3ds: the water's tint (gpulist.h: tint): texel * 3/4 + the water's
+    // colour / 4 (less a shade: the game's sum drops the low bits), then the
+    // list's fade over it: one multiply and add, in the same two stages
+    unsigned tintK[3];
+    for (int k = 0; k < 3; k++) {
+        int m8 = ((l->tintColor >> (5 * k)) & 31) * 255 / 31;
+        int v = (m8 - 33) / 4; // (m / 4 - 255 / 31)
+        tintK[k] = v < 0 ? 0 : (unsigned)v;
+    }
+    const unsigned tintMul = 191; // (3/4)
+    u32 tintMulFade = 0xFF000000 | (mul * tintMul / 255) * 0x010101u, tintAddFade = 0xFF000000;
+    for (int k = 0; k < 3; k++) {
+        unsigned v = l->fade.add[k] + tintK[k] * mul / 255;
+        tintAddFade |= (v > 255 ? 255 : v) << (8 * k);
+    }
+    const u32 tintMulOnly = 0xFF000000 | tintMul * 0x010101u;
+    const u32 tintAddOnly = 0xFF000000 | (tintK[2] << 16) | (tintK[1] << 8) | tintK[0];
     int prefadedNow = -1;
     C3D_AlphaTest(true, GPU_GREATER, 0);
     sGlState = -1;
@@ -1017,7 +1104,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     // them all), as overlapping ones must be drawn in their order
     typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1, u2, v2; } GlRect; // (u2, v2: the bottom left's, u1, v1 the top right's: an affine plane's; else u0, v1 / u1, v0)
     static GlRect batch[128];
-    int bn = 0, bTex = -1, bFlags = 0, bKey = -1, bAlpha = 0, boundTex = -1, bSet = 0; // (bSet: the band's textures)
+    int bn = 0, bTex = -1, bFlags = 0, bKey = -1, bAlpha = 0, boundTex = -1, bSet = 0, bTint = 0; // (bSet: the band's textures; bTint: the water's tint)
 #define GL_BIND() do { int ti_ = bTex + (bSet ? 16 : 0); \
         if (ti_ != boundTex) { C3D_TexBind(0, bSet ? texsB[bTex] : texs[bTex]); boundTex = ti_; } } while (0)
 #define GL_DRAW_PASSES(firstV, countV) do { \
@@ -1025,12 +1112,17 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             for (int pass = 0; pass < passes; pass++) { \
                 int prefaded = (hw || (bFlags & GQ_PREFADED)) ? 1 : 0; \
                 int fadeBit = (hw && !(bFlags & GQ_PREFADED)) ? 2 : 0; \
-                if (prefaded != prefadedNow) { \
-                    C3D_TexEnvColor(env, prefaded ? 0xFFFFFFFF : fadeMul); \
-                    C3D_TexEnvColor(env1, prefaded ? 0xFF000000 : fadeAdd); \
+                if ((prefaded | bTint << 1) != prefadedNow) { \
+                    if (bTint) { \
+                        C3D_TexEnvColor(env, prefaded ? tintMulOnly : tintMulFade); \
+                        C3D_TexEnvColor(env1, prefaded ? tintAddOnly : tintAddFade); \
+                    } else { \
+                        C3D_TexEnvColor(env, prefaded ? 0xFFFFFFFF : fadeMul); \
+                        C3D_TexEnvColor(env1, prefaded ? 0xFF000000 : fadeAdd); \
+                    } \
                     C3D_DirtyTexEnv(env); \
                     C3D_DirtyTexEnv(env1); \
-                    prefadedNow = prefaded; \
+                    prefadedNow = prefaded | bTint << 1; \
                 } \
                 if (passes == 1) /* covers; the flag: whether it is a second target (and to be faded) */ \
                     GlSetBlend(false, ((bFlags & GQ_SECOND) ? 1 : 0) | fadeBit, GPU_ALWAYS, GPU_STENCIL_REPLACE); \
@@ -1133,6 +1225,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                 continue;
             bTex = GTEX_OBJAFF;
             bSet = sGlMap[q->pal & 1];
+            bTint = 0;
             bFlags = q->flags & (GQ_BLEND | GQ_SECOND | GQ_PREFADED);
             bKey = q->key;
             bAlpha = q->alpha;
@@ -1164,12 +1257,15 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         if (q->flags & GQ_VFLIP) { t0 = q->sy + (dy1 - cy0); t1 = q->sy + (dy1 - cy1); }
         else                     { t0 = q->sy + (cy0 - dy0); t1 = q->sy + (cy1 - dy0); }
         int flags = q->flags & (GQ_BLEND | GQ_SECOND | GQ_PREFADED);
-        int set = (q->tex <= GTEX_BG3 || q->tex == GTEX_OBJ) ? sGlMap[q->pal & 1] : 0; // (sa3-3ds: its band's texture set)
-        if (bn && (q->tex != bTex || set != bSet || flags != bFlags || ((flags & GQ_BLEND) && (q->key != bKey || q->alpha != bAlpha))
+        // (sa3-3ds: its band's texture set; the backgrounds' the water's, tinted: sGlMapBg)
+        int set = q->tex <= GTEX_BG3 ? sGlMapBg[q->pal & 1] : q->tex == GTEX_OBJ ? sGlMap[q->pal & 1] : 0;
+        int tinted = q->tex <= GTEX_BG3 && sGlTint[q->pal & 1];
+        if (bn && (q->tex != bTex || set != bSet || tinted != bTint || flags != bFlags || ((flags & GQ_BLEND) && (q->key != bKey || q->alpha != bAlpha))
                    || bn == (int)(sizeof(batch) / sizeof(batch[0]))))
             GL_FLUSH_BATCH();
         bTex = q->tex;
         bSet = set;
+        bTint = tinted;
         bAlpha = q->alpha;
         bFlags = flags;
         bKey = q->key;
@@ -1343,10 +1439,13 @@ float GpuDraw_TakeUploadMs(uint32_t lists, char *parts, int size)
 {
     float k = lists ? 1000.0f / SYSCLOCK_ARM11 / lists : 0.0f;
     float ms = (float)sGlUploadTicks * k;
-    snprintf(parts, size, "backgrounds %.2f (%lu tiles) strips %.2f sprites %.2f (%lu tiles), of which flushing %.2f",
-             (double)(sSumBg * k), (unsigned long)(lists ? sSumTiles / lists : 0), (double)(sSumStrip * k),
-             (double)(sSumObj * k), (unsigned long)(lists ? sSumObjTiles / lists : 0), (double)(sSumFlush * k));
+    int n = snprintf(parts, size, "backgrounds %.2f (%lu tiles) strips %.2f sprites %.2f (%lu tiles), of which flushing %.2f",
+                     (double)(sSumBg * k), (unsigned long)(lists ? sSumTiles / lists : 0), (double)(sSumStrip * k),
+                     (double)(sSumObj * k), (unsigned long)(lists ? sSumObjTiles / lists : 0), (double)(sSumFlush * k));
+    if ((sSumBands || sSumTinted) && n > 0 && n < size) // (sa3-3ds: the water's)
+        snprintf(parts + n, size - n, "; water: line in %lu frames, tinted %lu", (unsigned long)sSumBands, (unsigned long)sSumTinted);
     sGlUploadTicks = sSumBg = sSumStrip = sSumObj = sSumFlush = 0;
     sSumTiles = sSumObjTiles = 0;
+    sSumBands = sSumTinted = 0;
     return ms;
 }

@@ -267,8 +267,8 @@ void Backend_EndFrame(void)
             uint16_t c = sFrame[i];
             r += c & 31, g += (c >> 5) & 31, b += (c >> 10) & 31;
         }
-        printf("mean %u %.3f %.3f %.3f pal %d fall %d\n", f, (double)r / (sW * sH), (double)g / (sW * sH), (double)b / (sW * sH),
-               gGpuList.palLine, gGpuList.fallback);
+        printf("mean %u %.3f %.3f %.3f pal %d tint %d%d fall %d\n", f, (double)r / (sW * sH), (double)g / (sW * sH), (double)b / (sW * sH),
+               gGpuList.palLine, gGpuList.tint[0], gGpuList.tint[1], gGpuList.fallback);
     }
     for (int i = 0; i < sCmdCount; i++) {
         struct Cmd *c = &sCmds[i];
@@ -470,6 +470,10 @@ int main(int argc, char **argv)
     if (getenv("SA3HOST_OBJJOB")) {
         extern int gPortListObjAsync;
         gPortListObjAsync = atoi(getenv("SA3HOST_OBJJOB"));
+    }
+    if (getenv("SA3HOST_LISTSKIP")) { // (ppu_frame.c: every nth frame to be listed drawn by the renderer)
+        extern int gPortListSkipEvery;
+        gPortListSkipEvery = atoi(getenv("SA3HOST_LISTSKIP"));
     }
     if (getenv("SA3HOST_MEAN"))
         sMeanFrom = atoi(getenv("SA3HOST_MEAN"));

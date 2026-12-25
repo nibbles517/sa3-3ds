@@ -543,6 +543,16 @@ void Ppu_SplitNone(void)
 }
 
 int SameBlocks(const uint32_t *a, const uint32_t *b, int n); // (pmd/bgcache.c: 32 bytes a step, ldm on the 3DS)
+// sa3-3ds: the palettes' changes down the screen whose colours the caches
+// haven't made yet (BgCache_PaletteVersion: their colour tables, every row
+// coloured again on the other core after): a frame the GPU draws doesn't
+// use them. Made when it's drawn here after all (DrawSplit). (gpulist.c,
+// where it is: a strip row (pixels the renderer makes) under the change:
+// not listed.)
+extern int gPortPalVerDeferred;
+int gPortListSkipEvery; // (sa3-3ds: the host's test, SA3HOST_LISTSKIP: every nth frame to be listed drawn here instead)
+static unsigned sListSkipN;
+
 static int SplitPalCheck(int *ver)
 {
     // (after each line whose interrupts ran: every line, where a background
@@ -554,6 +564,10 @@ static int SplitPalCheck(int *ver)
         return 0; // (more changes than kept apart: the last kept for the rest)
     (*ver)++;
     memcpy(sPalV[*ver], PLTT, PLTT_SIZE);
+    if (gBgCacheDeferPal) { // (sa3-3ds: a frame to be listed: the caches' colours for them only if it's drawn here after all, DrawSplit)
+        gPortPalVerDeferred = *ver;
+        return 1;
+    }
     PrepareJobFinish(); // (sa3-3ds: the caches prepared first, if the other core's on it)
     BgCache_PaletteVersion(*ver, (const uint16_t *)sPalV[*ver]);
     return 1;
@@ -587,6 +601,7 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         Ppu_ListView(oy, DISPLAY_HEIGHT, bars);
 
     int ver = 0, ok = 1;
+    gPortPalVerDeferred = 0;
     memcpy(sPalV[0], PLTT, PLTT_SIZE);
     gPortDmaVideo = 0;
     sIntrRan = 0;
@@ -779,8 +794,18 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
                         (gPortDmaVideo & 2) ? "VRAM/OAM written" : "palettes changed too often", sFallbacks);
     }
 
-    if (!sListOk && gBgCacheDeferPal) // (drawn here after all: the palette animations' marks)
+    if (sListOk && gPortListSkipEvery > 0 && ++sListSkipN % gPortListSkipEvery == 0) { // (the host's test: drawn here after all)
+        Ppu_ListFail(LIST_WHY_PALETTE);
+        sListOk = 0;
+    }
+    if (!sListOk && gBgCacheDeferPal) { // (drawn here after all: the palette animations' marks; the changes' colours)
         BgCache_ApplyPending();
+        if (gPortPalVerDeferred)
+            PrepareJobFinish();
+        for (int v = 1; v <= gPortPalVerDeferred; v++)
+            BgCache_PaletteVersion(v, (const uint16_t *)sPalV[v]);
+    }
+    gPortPalVerDeferred = 0;
     gBgCacheDeferPal = 0;
 
     // GPU Drawing: a frame described is drawn by the backend, not here

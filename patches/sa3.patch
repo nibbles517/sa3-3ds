@@ -6763,10 +6763,22 @@ index 2037d8dd..2613199b 100644
                             && (gMusicManagerState.unk2 == 0)) {
                      gMusicManagerState.unk2 = 0;
 diff --git a/src/game/shared/stage/water_effects.c b/src/game/shared/stage/water_effects.c
-index a7179b05..cf8751d9 100644
+index a7179b05..0e99887d 100644
 --- a/src/game/shared/stage/water_effects.c
 +++ b/src/game/shared/stage/water_effects.c
-@@ -154,7 +154,14 @@ void Task_StageWaterTask(void)
+@@ -1,4 +1,11 @@
+ #include "global.h"
++#if PLATFORM_3DS
++#include <string.h>
++// (sa3-3ds: port/core/pmd/gpulist.c)
++extern u16 gPortWaterNext[256], gPortWaterSrc[256];
++extern int gPortWaterSrcOk;
++extern u16 gPortWaterMask;
++#endif
+ #include "core.h"
+ #include "flags.h"
+ #include "trig.h"
+@@ -154,7 +161,14 @@ void Task_StageWaterTask(void)
  {
      u16 sp00[6];
      u16 sp0C[16];
@@ -6781,7 +6793,20 @@ index a7179b05..cf8751d9 100644
      struct Camera *sp68;
      Sprite *s;
      Water *water;
-@@ -274,6 +281,15 @@ void Task_StageWaterTask(void)
+@@ -242,6 +256,12 @@ void Task_StageWaterTask(void)
+     DmaWait(3);
+ 
+     MaskPaletteWithUnderwaterColor((u32 *)&water->wd.pal[16][0], (u32 *)gBgPalette, water->blendColors, 0x100);
++#if PLATFORM_3DS
++    // sa3-3ds: the colours those were made from, and how (the GPU draws the
++    // backgrounds under the water from them, tinted: port/core/pmd/gpulist.c)
++    memcpy(gPortWaterNext, gBgPalette, sizeof(gPortWaterNext));
++    gPortWaterMask = (u16)water->blendColors;
++#endif
+ 
+     gVBlankCallbacks[gNumVBlankCallbacks++] = sub_8052C54;
+     gFlags |= FLAGS_EXECUTE_VBLANK_CALLBACKS;
+@@ -274,6 +294,15 @@ void Task_StageWaterTask(void)
              var_r4 = &surfaceSpritePositions[0];
              DisplaySprite(s);
  
@@ -6797,7 +6822,7 @@ index a7179b05..cf8751d9 100644
              for (sprIdx = ARRAY_COUNT(surfaceSpritePositions); sprIdx > 0; sprIdx--, var_r4++) {
                  baseX += 16;
                  var_r4->x = baseX;
-@@ -281,6 +297,7 @@ void Task_StageWaterTask(void)
+@@ -281,6 +310,7 @@ void Task_StageWaterTask(void)
              }
  
              DisplaySprites(s, surfaceSpritePositions, ARRAY_COUNT(surfaceSpritePositions));
@@ -6805,7 +6830,14 @@ index a7179b05..cf8751d9 100644
          }
      }
  
-@@ -345,6 +362,13 @@ void TaskDestructor_8052C18(Task *t)
+@@ -341,15 +371,29 @@ void TaskDestructor_8052C18(Task *t)
+     gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
+     REG_IME = 1;
+     gCamera.task54 = NULL;
++#if PLATFORM_3DS
++    gPortWaterSrcOk = 0; // (sa3-3ds: no water)
++#endif
+ }
  
  void sub_8052C54(void)
  {
@@ -6819,7 +6851,16 @@ index a7179b05..cf8751d9 100644
      Water *water = TASK_DATA(gCamera.task54);
      water->SA2_LABEL(unk1) = water->SA2_LABEL(unk2);
      water->flags &= ~1;
-@@ -360,6 +384,14 @@ void sub_8052C54(void)
+ 
+     if (water->SA2_LABEL(unk2) == 0) {
++#if PLATFORM_3DS
++        memcpy(gPortWaterSrc, gPortWaterNext, sizeof(gPortWaterSrc)); // (sa3-3ds: what these were made from)
++        gPortWaterSrcOk = 1;
++#endif
+         DmaCopy32(3, &water->wd.pal[16][0], BG_PLTT, BG_COPY_SIZE);
+         DmaCopy32(3, &water->wd.pal[0][0], OBJ_PLTT, OBJ_COPY_SIZE);
+         gFlags |= (FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES);
+@@ -360,9 +404,21 @@ void sub_8052C54(void)
  // TODO: Find out why it's not the whole thing!
  void VCountCB_WaterEffectCopyPalettes(void)
  {
@@ -6834,6 +6875,13 @@ index a7179b05..cf8751d9 100644
      Water *water = TASK_DATA(gCamera.task54);
      ColorRaw *paletteOBJ = &water->wd.pal[0][0];
  
++#if PLATFORM_3DS
++    memcpy(gPortWaterSrc, gPortWaterNext, sizeof(gPortWaterSrc)); // (sa3-3ds: what these were made from)
++    gPortWaterSrcOk = 1;
++#endif
+     DmaCopy32(3, &water->wd.pal[16][0], BG_PLTT, BG_COPY_SIZE);
+     DmaCopy32(3, paletteOBJ, OBJ_PLTT, OBJ_COPY_SIZE);
+     gFlags |= (FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES);
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
 index db161254..2716af7a 100644
 --- a/src/lib/m4a/m4a.c

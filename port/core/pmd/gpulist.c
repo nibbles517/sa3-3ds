@@ -5,6 +5,15 @@
 #include <stdio.h>
 #include "gpulist.h"
 #include "bgcache.h"
+// sa3-3ds: the water's colours (water_effects.c): the background colours its
+// underwater ones were made from, as the game made them (Next) and as they
+// are on the screen now (Src: Ok, written there), and its colour
+uint16_t gPortWaterNext[256], gPortWaterSrc[256];
+int gPortWaterSrcOk;
+uint16_t gPortWaterMask;
+// sa3-3ds: (ppu_frame.c) the palettes' changes down the screen whose
+// colours the renderer's caches haven't made yet
+int gPortPalVerDeferred;
 
 // (port/core/port.h's; weak: the renderer's test has none)
 void Backend_Log(const char *fmt, ...) __attribute__((weak, format(printf, 1, 2)));
@@ -512,6 +521,10 @@ void GpuList_StripLine(int line, int bg, uint16_t key, int flags, const uint16_t
     GpuList *l = &gGpuList;
     if (xb <= xa)
         return;
+    if (gGpuListPal && gPortPalVerDeferred) { // (sa3-3ds: the renderer's colours for the second palettes not made: drawn there)
+        l->full = 3;
+        return;
+    }
     // One strip row per layer and line (each of its pieces at its own x)
     int row = sStripLine[bg] == line ? sStripRow[bg] : -1;
     if (row < 0) {
@@ -913,10 +926,41 @@ int GpuList_PalSplit(void)
     return 1;
 }
 
+// sa3-3ds: the game's underwater colour of c (water_effects.c's
+// WATER_MASK_PALETTE_CHUNK, a colour at a time)
+static inline uint16_t WaterColor(uint16_t c, uint16_t m)
+{
+    uint32_t t = (uint32_t)c;
+    return (uint16_t)((((t & 0x7BDE) + (((t & 0x739C) + (m & 0x739C)) >> 1)) >> 1) & 0x7FFF);
+}
+
+// sa3-3ds: whether background colours p (1-255) are the water's of src
+static int IsWaterOf(const uint16_t *p, const uint16_t *src, uint16_t m)
+{
+    for (int i = 1; i < 256; i++)
+        if ((p[i] & 0x7FFF) != WaterColor(src[i] & 0x7FFF, m))
+            return 0;
+    return 1;
+}
+
+// sa3-3ds: (gpulist.h: tint) band k's backgrounds from colours src, tinted,
+// if theirs are the water's of them (not with affine planes: theirs are
+// coloured as they are)
+static void TintFrom(GpuList *l, int k, const uint16_t *p, const uint16_t *src)
+{
+    if (!gPortWaterSrcOk || l->affN || !IsWaterOf(p, src, gPortWaterMask))
+        return;
+    l->tint[k] = 1;
+    l->tintColor = gPortWaterMask & 0x7FFF;
+    for (int i = 0; i < 256; i++)
+        l->bgBase[i] = src[i] & 0x7FFF;
+}
+
 void GpuList_Palette(void)
 {
     GpuList *l = &gGpuList;
     const uint16_t *pal = (const uint16_t *)gPortPltt;
+    l->tint[0] = l->tint[1] = 0;
     if (l->palLine < l->h && l->palSrc[0] && l->palSrc[1]) {
         // sa3-3ds: two bands of palettes: each as it is (a fade of the
         // first wouldn't be one of the second), the GBA's fade the GPU's
@@ -932,6 +976,17 @@ void GpuList_Palette(void)
         }
         l->palette = GPU_PAL_OTHER;
         l->usedBanks = 0xFFFFFFFFu;
+        // (sa3-3ds: the water's line: below it, the first band's colours
+        // tinted, if the second's are the water's of them, or of those the
+        // game made them from (a palette animation a frame on, below: shown
+        // as above the line then))
+        if (gPortWaterSrcOk && !l->affN
+            && (IsWaterOf(l->palSrc[1], l->palSrc[0], gPortWaterMask) || IsWaterOf(l->palSrc[1], gPortWaterSrc, gPortWaterMask))) {
+            l->tint[1] = 1;
+            l->tintColor = gPortWaterMask & 0x7FFF;
+            for (int i = 0; i < 256; i++)
+                l->bgBase[i] = l->base[i];
+        }
         return;
     }
     l->palLine = l->h;
@@ -954,8 +1009,12 @@ void GpuList_Palette(void)
     l->palette = GPU_PAL_STEADY;
     uint32_t used = BgBanksUsed(l) | ((uint32_t)l->objBanks << 16);
     l->usedBanks = used;
-    if (!changed)
+    if (!changed) {
+        // (sa3-3ds: wholly under water: its backgrounds from the colours
+        // the game made the water's from, tinted)
+        TintFrom(l, 0, l->base, gPortWaterSrc);
         return;
+    }
 
     // The fade: the one most of the shown entries have
     PortPalFade cand[8];
