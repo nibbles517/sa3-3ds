@@ -927,7 +927,7 @@ static void GlSetBlend(bool blend, int stencilRef, GPU_TESTFUNC test, GPU_STENCI
 // none of the drawing's own)
 static void GlNoFade(const GpuList *l, int all, float px, float py, float sx, float sy)
 {
-    int any = 0;
+    int any = 0, n = 0; // (n: the rectangles in the vertex buffer)
     for (int i = 0; i < l->noFadeN; i++) {
         if (l->noFade[i].all != all)
             continue;
@@ -947,12 +947,30 @@ static void GlNoFade(const GpuList *l, int all, float px, float py, float sx, fl
         }
         float x0 = px + l->noFade[i].x0 * sx, y0 = py + l->noFade[i].y0 * sy;
         float x1 = px + l->noFade[i].x1 * sx, y1 = py + l->noFade[i].y1 * sy;
+        // (sa3-3ds: into the vertex buffer, all drawn at once below: one
+        // drawn at a time, a line's each (Nonaggression's beams, a window a
+        // line), cost up to 9 ms a frame on an Old 3DS)
+        if (sGlVboUsed + 6 <= GL_VBO_VERTS) {
+            float *v = sGlVbo[sGlVboCur] + (sGlVboUsed + n * 6) * 5;
+            if (sGlVboUsed + (n + 1) * 6 <= GL_VBO_VERTS) {
+                const float c[6][2] = { { x0, y0 }, { x1, y0 }, { x0, y1 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
+                for (int k = 0; k < 6; k++, v += 5) {
+                    v[0] = c[k][0]; v[1] = c[k][1]; v[2] = 0.5f; v[3] = 0.0f; v[4] = 0.0f;
+                }
+                n++;
+                continue;
+            }
+        }
         C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
         C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(0.0f, 0.0f, 0.0f, 0.0f);
         C3D_ImmDrawEnd();
+    }
+    if (n) {
+        C3D_DrawArrays(GPU_TRIANGLES, sGlVboUsed, n * 6);
+        sGlVboUsed += n * 6;
     }
 }
 
@@ -1136,6 +1154,56 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     }
     for (int i = 0; i < quadCount; i++)
         order[start[1023 - (quads[i].key & 1023)]++] = (uint16_t)i;
+    // sa3-3ds: a layer's (a key's) rectangles grouped by how they're drawn,
+    // in the order each kind first comes: a layer's never overlap, nor a
+    // sprite's pieces if none meet (checked). Cut by a window shaped line
+    // by line (Nonaggression's beams: brightened in it, not out of it),
+    // each line's pieces changed between the kinds: a batch each.
+    for (int a = 0; a < quadCount;) {
+        int b = a + 1;
+        uint16_t key = quads[order[a]].key;
+        while (b < quadCount && quads[order[b]].key == key)
+            b++;
+        int n = b - a, ok = n > 2;
+        if (ok && !(key & 0x80)) { // (a sprite's: only if no two pieces meet)
+            ok = n <= 64;
+            for (int i = a; i < b && ok; i++)
+                for (int j = i + 1; j < b && ok; j++) {
+                    const GpuQuad *p = &quads[order[i]], *q = &quads[order[j]];
+                    ok = p->dx + p->w <= q->dx || q->dx + q->w <= p->dx || p->dy + p->h <= q->dy || q->dy + q->h <= p->dy;
+                }
+        }
+        if (ok) {
+            uint32_t kinds[8];
+            int kn = 0;
+            static uint16_t tmp[GPU_MAX_QUADS];
+            static uint8_t kindOf[GPU_MAX_QUADS];
+            for (int i = a; i < b && ok; i++) {
+                const GpuQuad *q = &quads[order[i]];
+                uint32_t k = (uint32_t)(q->flags & (GQ_BLEND | GQ_SECOND | GQ_PREFADED)) | ((uint32_t)q->alpha << 8)
+                             | ((uint32_t)q->tex << 16) | ((uint32_t)(q->pal & 1) << 24);
+                int m = 0;
+                while (m < kn && kinds[m] != k)
+                    m++;
+                if (m == kn) {
+                    if (kn == 8)
+                        ok = 0;
+                    else
+                        kinds[kn++] = k;
+                }
+                kindOf[i - a] = (uint8_t)m;
+            }
+            if (ok && kn > 1) {
+                int t = 0;
+                for (int m = 0; m < kn; m++)
+                    for (int i = a; i < b; i++)
+                        if (kindOf[i - a] == m)
+                            tmp[t++] = order[i];
+                memcpy(&order[a], tmp, (size_t)n * sizeof(tmp[0]));
+            }
+        }
+        a = b;
+    }
     // sa3-3ds: with the water's line, the first band's rectangles, then the
     // second's (each in its order): what's drawn above the line can't meet
     // what's below it, so only the order of those that can meet is kept;

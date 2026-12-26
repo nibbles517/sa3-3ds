@@ -11,7 +11,8 @@
 extern void (*gPortObjStage)(void);
 void GpuDraw_StageObjs(void);
 
-long gGlSimChecked, gGlSimBad; // (gpudraw.c, GL_SIM_CHECK: the sprites' tiles checked, and wrong)
+long gGlSimChecked, gGlSimBad;
+long gFakeImm, gFakeAttr, gFakeDraws, gFakeVerts, gFakeStencil; // (fake3ds/citro3d.h: the drawing calls) // (gpudraw.c, GL_SIM_CHECK: the sprites' tiles checked, and wrong)
 
 void HostGpuSim(int width, int height)
 {
@@ -30,7 +31,10 @@ void HostGpuSim(int width, int height)
     }
     if (every <= 0)
         return;
+    long i0 = gFakeImm, a0 = gFakeAttr, d0 = gFakeDraws, v0 = gFakeVerts, s0 = gFakeStencil;
     GpuDraw_List(&target, &proj, 0, 0, width, height);
+    if (getenv("SA3HOST_GPUCALLS")) // (each frame's drawing calls)
+        printf("gpucalls %d imm %ld attribs %ld draws %ld verts %ld stencil %ld\n", n, gFakeImm - i0, gFakeAttr - a0, gFakeDraws - d0, gFakeVerts - v0, gFakeStencil - s0);
     if (++n % every == 0) {
         char parts[300];
         float ms = GpuDraw_TakeUploadMs((uint32_t)every, parts, sizeof(parts));

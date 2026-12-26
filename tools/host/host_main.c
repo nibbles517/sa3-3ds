@@ -267,8 +267,8 @@ void Backend_EndFrame(void)
             uint16_t c = sFrame[i];
             r += c & 31, g += (c >> 5) & 31, b += (c >> 10) & 31;
         }
-        printf("mean %u %.3f %.3f %.3f pal %d tint %d%d fall %d\n", f, (double)r / (sW * sH), (double)g / (sW * sH), (double)b / (sW * sH),
-               gGpuList.palLine, gGpuList.tint[0], gGpuList.tint[1], gGpuList.fallback);
+        printf("mean %u %.3f %.3f %.3f pal %d tint %d%d fall %d quads %d\n", f, (double)r / (sW * sH), (double)g / (sW * sH), (double)b / (sW * sH),
+               gGpuList.palLine, gGpuList.tint[0], gGpuList.tint[1], gGpuList.fallback, gGpuList.quadCount);
     }
     for (int i = 0; i < sCmdCount; i++) {
         struct Cmd *c = &sCmds[i];

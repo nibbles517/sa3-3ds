@@ -6266,7 +6266,7 @@ index b47e73d7..48500df3 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..923ad519 100644
+index 314b5e5f..fcbdb49f 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -6334,7 +6334,7 @@ index 314b5e5f..923ad519 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -13439,9 +13468,46 @@ void Player_8014550(Player *p)
+@@ -13439,9 +13468,53 @@ void Player_8014550(Player *p)
      }
  }
  
@@ -6346,6 +6346,7 @@ index 314b5e5f..923ad519 100644
 +// 4 L+R 5 lives and 50 rings. For the controlled player only.
 +extern int gPortCheats;
 +int gPortCheatInvincible;
++static int gPortCheatBoost;
 +static void Port_StageCheats(Player *p)
 +{
 +    if (p != &gPlayers[gStageData.playerIndex])
@@ -6365,6 +6366,12 @@ index 314b5e5f..923ad519 100644
 +        gStageData.lives = 5;
 +        gStageData.rings = 50;
 +    }
++    if (c & 8) // (the host's test only (tools/host: cheat 8): boost on, with its afterimages, from then on)
++        gPortCheatBoost = 1;
++    if (gPortCheatBoost && !p->charFlags.boostIsActive) {
++        p->charFlags.boostIsActive = 1;
++        Player_InitializeAfterImagesTask(p);
++    }
 +    if (gPortCheatInvincible) {
 +        p->framesInvincible = 0x4B0;
 +        p->unk13C |= 0x40;
@@ -6381,7 +6388,7 @@ index 314b5e5f..923ad519 100644
          if (p->charFlags.anim0 != 0x66) {
              if (p->framesInvulnerable > 0) {
                  p->framesInvulnerable--;
-@@ -14011,6 +14077,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14084,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -6439,7 +6446,7 @@ index 314b5e5f..923ad519 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14137,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14144,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -6448,7 +6455,7 @@ index 314b5e5f..923ad519 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22530,22 @@ void Task_801FCD8()
+@@ -22411,12 +22537,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -6473,7 +6480,7 @@ index 314b5e5f..923ad519 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22626,22 @@ void Task_801FED0()
+@@ -22497,12 +22633,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -6498,7 +6505,7 @@ index 314b5e5f..923ad519 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22708,22 @@ void Task_8020038(void)
+@@ -22569,12 +22715,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
