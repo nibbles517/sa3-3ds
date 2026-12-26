@@ -56,7 +56,8 @@ unsigned short gPortFramedZoomCnt;
 int gPortSceneOffsetX, gPortSceneOffsetY;
 short gPortSprMarginX; // (DisplaySprite: sprites kept past the screen's sides, gba/defines.h)
 int gPortHoldFrames; // (frames not drawn: the last one shown again; ppu_frame.c)
-void Port_HoldFrame(void) { gPortHoldFrames = 3; } // (the next scene's first frames: often still setting up)
+unsigned int gPortSceneCuts; // (sa3-3ds: scenes cut, TasksDestroyAll: camera.c, Port_BgWideMirror)
+void Port_HoldFrame(void) { gPortHoldFrames = 3; gPortSceneCuts++; } // (the next scene's first frames: often still setting up)
 int gPortBlackFrames; // (frames drawn wholly black: a scene's first frame, drawn before its registers are latched; ppu_frame.c)
 // The framed view: the area past the GBA screen filled with its backdrop's
 // colour, with the colour effect (a fade of a screen with nothing in it yet

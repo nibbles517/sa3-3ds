@@ -334,31 +334,71 @@ void BgCache_Prepare(const uint8_t *regs, int wide)
 // sa3-3ds: as BgCache_Prepare, from copies of the palettes and wide maps
 // (ppu_frame.c: on the other core, while this one runs the frame's
 // interrupts; VRAM read as it is: a write there then is seen next frame)
-void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg)
+//
+// In parts both cores can take (BgCache_PrepareWork): the comparing is
+// mostly memory read (VRAM's 64 KB and its copy, each map and its decoded
+// entries: about 190 KB a frame, the ice zone's four wide maps the most),
+// and the core that draws the frame used to wait for it after its
+// interrupts. First VRAM's tile data compared, in PREP_CHUNKS parts; the
+// last to finish one does what needs them all (the palettes, each
+// background's settings: PrepMerge); then each background's map marked, in
+// PREP_PARTS parts of its tile rows (the rows are separate: todo, recolor).
+#define PREP_CHUNKS 8
+#define PREP_PARTS 2
+#define PREP_UNITS (PREP_CHUNKS + 4 * PREP_PARTS)
+#define PREP_BLOCKS (0x10000 / 32)
+static struct {
+    const uint8_t *regs;
+    int wide;
+} sPrep;
+static int sChunkFirst[PREP_CHUNKS], sChunkLast[PREP_CHUNKS];
+static int sPrepOldFirst, sPrepOldLast; // (the last time's marks, cleared by the parts)
+static unsigned sPrepPalChanged;
+static struct {
+    int on; // (valid and not made again this frame: its map compared)
+    int palette, fade, byBank, palSlow, slow;
+    unsigned tileLo, tileSpan;
+} sPrepBg[4];
+static int sUnitNext, sChunksDone, sMerged, sUnitsDone, sPartsDone[4]; // (atomics)
+
+static void PrepChunk(int k)
 {
-    sPrepPal = pal;
-    sPrepWide = wbg;
+    const uint32_t *v = (const uint32_t *)gPortVram;
+    uint32_t *copy = sCharCopy;
+    int lo = k * (PREP_BLOCKS / PREP_CHUNKS), hi = lo + PREP_BLOCKS / PREP_CHUNKS;
+    // (only the marks of the last time need clearing)
+    int a = sPrepOldFirst > lo ? sPrepOldFirst : lo, z = sPrepOldLast < hi - 1 ? sPrepOldLast : hi - 1;
+    if (a <= z)
+        memset(&sCharChanged[a], 0, (size_t)(z - a + 1));
+    int first = PREP_BLOCKS, last = -1;
+    for (int b = lo; b < hi; b++) {
+        b += SameBlocks(v + b * 8, copy + b * 8, hi - b);
+        if (b >= hi)
+            break;
+        memcpy(copy + b * 8, v + b * 8, 32);
+        sCharChanged[b] = 1;
+        if (first > b) first = b;
+        last = b;
+    }
+    sChunkFirst[k] = first;
+    sChunkLast[k] = last;
+}
+
+// (all of VRAM compared: the palettes, and each background's settings)
+static void PrepMerge(void)
+{
+    const uint8_t *regs = sPrep.regs;
+    int wide = sPrep.wide;
+    sCharFirst = PREP_BLOCKS;
+    sCharLast = -1;
+    for (int k = 0; k < PREP_CHUNKS; k++) {
+        if (sCharFirst > sChunkFirst[k]) sCharFirst = sChunkFirst[k];
+        if (sCharLast < sChunkLast[k]) sCharLast = sChunkLast[k];
+    }
     if (!gBgCacheDeferPal)
         BgCache_ApplyPending();
     if (!sNibPairReady)
         MakeNibPair();
-    // What changed in VRAM's tile data and the palettes since the last time
-    const uint32_t *v = (const uint32_t *)gPortVram;
-    uint32_t *copy = sCharCopy;
-    // (only the marks of the last time need clearing)
-    if (sCharFirst <= sCharLast)
-        memset(&sCharChanged[sCharFirst], 0, (size_t)(sCharLast - sCharFirst + 1));
-    sCharFirst = 0x10000 / 32;
-    sCharLast = -1;
-    for (int b = 0; b < 0x10000 / 32; b++) {
-        b += SameBlocks(v + b * 8, copy + b * 8, 0x10000 / 32 - b);
-        if (b >= 0x10000 / 32)
-            break;
-        memcpy(copy + b * 8, v + b * 8, 32);
-        sCharChanged[b] = 1;
-        if (sCharFirst > b) sCharFirst = b;
-        sCharLast = b;
-    }
     unsigned palChanged = 0;
     for (int bank = 0; bank < 16; bank++) {
         if (memcmp(&sPalCopy[bank * 16], &sPrepPal[bank * 16], 32) != 0) {
@@ -366,11 +406,13 @@ void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, con
             palChanged |= 1u << bank;
         }
     }
+    sPrepPalChanged = palChanged;
 
     uint16_t dispcnt = (uint16_t)(regs[0] | (regs[1] << 8));
     int mode = dispcnt & 7;
     for (int bg = 0; bg < 4; bg++) {
         BgCache *c = &gBgCache[bg];
+        sPrepBg[bg].on = 0;
         uint16_t cnt = (uint16_t)(regs[0x08 + bg * 2] | (regs[0x09 + bg * 2] << 8));
         int text = (mode == 0 || (mode == 1 && (bg < 2 || (bg == 3 && gPortMode1Bg3)))) && (dispcnt & (0x100 << bg)) && !(cnt & 0x40);
         if (text) {
@@ -460,93 +502,182 @@ void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, con
             tileLo = (unsigned)(lo >> shift);
             tileSpan = (unsigned)(hi >> shift) - tileLo;
         }
-        for (int ty = 0; ty < c->tilesH; ty++) {
-            uint32_t *todo = c->todo[ty], *recolor = c->recolor[ty];
-            const uint16_t *entry = &c->entry[ty * 64];
-            for (int tx = 0; tx < c->tilesW; tx += 2) {
-                // 32 entries at a time first: when they are the same, only
-                // the tiles whose data changed (if any) need marking
-                if (!(tx & 31) && !byBank && !palSlow) {
-                    if (todo[tx >> 5] == 0xFFFFFFFFu) { // (all to be decoded already)
-                        tx += 30;
-                        continue;
-                    }
-                    const uint16_t *src;
-                    if (c->wideMap)
-                        src = &c->wideMap[ty * 64 + tx];
-                    else {
-                        unsigned block = ((ty >= 32) ? ((c->tilesW == 64) ? 2 : 1) : 0) + ((tx >= 32) ? 1 : 0);
-                        unsigned off = c->screenBase + block * 0x800 + (ty & 31) * 64;
-                        src = off + 64 <= 0x10000 ? (const uint16_t *)&gPortVram[off] : NULL;
-                    }
-                    if (src && Same64((const uint32_t *)src, (const uint32_t *)&entry[tx])) {
-                        if (slow) {
-                            for (int k = 0; k < 32; k++) {
-                                unsigned e = src[k];
-                                unsigned tile = (c->edge && e == EDGE_TILE) ? 0 : (e & 0x3FF);
-                                if (tile - tileLo <= tileSpan && EntryChanged(c, e, palChanged))
-                                    todo[(tx + k) >> 5] |= 1u << ((tx + k) & 31);
-                            }
-                        }
-                        tx += 30;
-                        continue;
-                    }
+        sPrepBg[bg].on = 1;
+        sPrepBg[bg].palette = palette;
+        sPrepBg[bg].fade = fade;
+        sPrepBg[bg].byBank = byBank;
+        sPrepBg[bg].palSlow = palSlow;
+        sPrepBg[bg].slow = slow;
+        sPrepBg[bg].tileLo = tileLo;
+        sPrepBg[bg].tileSpan = tileSpan;
+    }
+}
+
+// Background bg's tile rows y0 to y1 - 1 marked
+static void PrepRows(int bg, int y0, int y1)
+{
+    BgCache *c = &gBgCache[bg];
+    unsigned palChanged = sPrepPalChanged;
+    int byBank = sPrepBg[bg].byBank, palSlow = sPrepBg[bg].palSlow, slow = sPrepBg[bg].slow;
+    unsigned tileLo = sPrepBg[bg].tileLo, tileSpan = sPrepBg[bg].tileSpan;
+    for (int ty = y0; ty < y1; ty++) {
+        uint32_t *todo = c->todo[ty], *recolor = c->recolor[ty];
+        const uint16_t *entry = &c->entry[ty * 64];
+        for (int tx = 0; tx < c->tilesW; tx += 2) {
+            // 32 entries at a time first: when they are the same, only
+            // the tiles whose data changed (if any) need marking
+            if (!(tx & 31) && !byBank && !palSlow) {
+                if (todo[tx >> 5] == 0xFFFFFFFFu) { // (all to be decoded already)
+                    tx += 30;
+                    continue;
                 }
-                int e0, e1;
-                if (c->wideMap) {
-                    e0 = c->wideMap[ty * 64 + tx];
-                    e1 = c->wideMap[ty * 64 + tx + 1];
-                }
+                const uint16_t *src;
+                if (c->wideMap)
+                    src = &c->wideMap[ty * 64 + tx];
                 else {
                     unsigned block = ((ty >= 32) ? ((c->tilesW == 64) ? 2 : 1) : 0) + ((tx >= 32) ? 1 : 0);
-                    unsigned off = c->screenBase + block * 0x800 + (ty & 31) * 64 + (tx & 31) * 2;
-                    if (off >= 0x10000)
-                        continue; // (outside VRAM: stays clear)
-                    uint32_t two = *(const uint32_t *)&gPortVram[off];
-                    if (!slow && !byBank && two == *(const uint32_t *)&entry[tx])
-                        continue;
-                    e0 = two & 0xFFFF;
-                    e1 = two >> 16;
+                    unsigned off = c->screenBase + block * 0x800 + (ty & 31) * 64;
+                    src = off + 64 <= 0x10000 ? (const uint16_t *)&gPortVram[off] : NULL;
                 }
-                if (!slow && !byBank && e0 == entry[tx] && e1 == entry[tx + 1])
-                    continue;
-                uint32_t bit = 1u << (tx & 31);
-                uint32_t *w = &todo[tx >> 5];
-                if (!(*w & bit) && (e0 != entry[tx] || (slow && EntryChanged(c, (unsigned)e0, palChanged))))
-                    *w |= bit;
-                if (!(*w & (bit << 1)) && (e1 != entry[tx + 1] || (slow && EntryChanged(c, (unsigned)e1, palChanged))))
-                    *w |= bit << 1;
-                if (byBank) {
-                    if (!(*w & bit) && ((palChanged >> (entry[tx] >> 12)) & 1))
-                        recolor[tx >> 5] |= bit;
-                    if (!(*w & (bit << 1)) && ((palChanged >> (entry[tx + 1] >> 12)) & 1))
-                        recolor[tx >> 5] |= bit << 1;
-                }
-            }
-        }
-        // After a fade: the colours made again a few tile rows a frame (not
-        // all on the first frame after it); the lines look them up until then.
-        if (c->byIndex && !fade) {
-            int budget = 128; // tiles a frame (no more than a fade frame costs)
-            while (budget > 0 && c->catchUp < c->tilesH) {
-                int ty = (c->catchStart + c->catchUp++) & (c->tilesH - 1);
-                for (int w = 0; w < 2; w++) {
-                    uint32_t stale = w * 32 < c->tilesW ? c->recolor[ty][w] & ~c->todo[ty][w] : 0;
-                    while (stale) {
-                        int b = __builtin_ctz(stale);
-                        stale &= stale - 1;
-                        BgCache_Recolor(c, w * 32 + b, ty);
-                        budget--;
+                if (src && Same64((const uint32_t *)src, (const uint32_t *)&entry[tx])) {
+                    if (slow) {
+                        for (int k = 0; k < 32; k++) {
+                            unsigned e = src[k];
+                            unsigned tile = (c->edge && e == EDGE_TILE) ? 0 : (e & 0x3FF);
+                            if (tile - tileLo <= tileSpan && EntryChanged(c, e, palChanged))
+                                todo[(tx + k) >> 5] |= 1u << ((tx + k) & 31);
+                        }
                     }
-                    c->recolor[ty][w] = 0; // (tiles still to decode get their colours then)
+                    tx += 30;
+                    continue;
                 }
             }
-            if (c->catchUp >= c->tilesH)
-                c->byIndex = 0;
+            int e0, e1;
+            if (c->wideMap) {
+                e0 = c->wideMap[ty * 64 + tx];
+                e1 = c->wideMap[ty * 64 + tx + 1];
+            }
+            else {
+                unsigned block = ((ty >= 32) ? ((c->tilesW == 64) ? 2 : 1) : 0) + ((tx >= 32) ? 1 : 0);
+                unsigned off = c->screenBase + block * 0x800 + (ty & 31) * 64 + (tx & 31) * 2;
+                if (off >= 0x10000)
+                    continue; // (outside VRAM: stays clear)
+                uint32_t two = *(const uint32_t *)&gPortVram[off];
+                if (!slow && !byBank && two == *(const uint32_t *)&entry[tx])
+                    continue;
+                e0 = two & 0xFFFF;
+                e1 = two >> 16;
+            }
+            if (!slow && !byBank && e0 == entry[tx] && e1 == entry[tx + 1])
+                continue;
+            uint32_t bit = 1u << (tx & 31);
+            uint32_t *w = &todo[tx >> 5];
+            if (!(*w & bit) && (e0 != entry[tx] || (slow && EntryChanged(c, (unsigned)e0, palChanged))))
+                *w |= bit;
+            if (!(*w & (bit << 1)) && (e1 != entry[tx + 1] || (slow && EntryChanged(c, (unsigned)e1, palChanged))))
+                *w |= bit << 1;
+            if (byBank) {
+                if (!(*w & bit) && ((palChanged >> (entry[tx] >> 12)) & 1))
+                    recolor[tx >> 5] |= bit;
+                if (!(*w & (bit << 1)) && ((palChanged >> (entry[tx + 1] >> 12)) & 1))
+                    recolor[tx >> 5] |= bit << 1;
+            }
         }
     }
+}
+
+// (all of background bg's rows marked)
+static void PrepCatchUp(int bg)
+{
+    BgCache *c = &gBgCache[bg];
+    // After a fade: the colours made again a few tile rows a frame (not
+    // all on the first frame after it); the lines look them up until then.
+    if (c->byIndex && !sPrepBg[bg].fade) {
+        int budget = 128; // tiles a frame (no more than a fade frame costs)
+        while (budget > 0 && c->catchUp < c->tilesH) {
+            int ty = (c->catchStart + c->catchUp++) & (c->tilesH - 1);
+            for (int w = 0; w < 2; w++) {
+                uint32_t stale = w * 32 < c->tilesW ? c->recolor[ty][w] & ~c->todo[ty][w] : 0;
+                while (stale) {
+                    int b = __builtin_ctz(stale);
+                    stale &= stale - 1;
+                    BgCache_Recolor(c, w * 32 + b, ty);
+                    budget--;
+                }
+                c->recolor[ty][w] = 0; // (tiles still to decode get their colours then)
+            }
+        }
+        if (c->catchUp >= c->tilesH)
+            c->byIndex = 0;
+    }
+}
+
+static void PrepUnit(int u)
+{
+    if (u < PREP_CHUNKS) {
+        PrepChunk(u);
+        if (__atomic_add_fetch(&sChunksDone, 1, __ATOMIC_ACQ_REL) == PREP_CHUNKS) {
+            PrepMerge();
+            __atomic_store_n(&sMerged, 1, __ATOMIC_RELEASE);
+        }
+    }
+    else {
+        while (!__atomic_load_n(&sMerged, __ATOMIC_ACQUIRE))
+            ; // (the other core's last part of VRAM: a few tens of microseconds)
+        int bg = (u - PREP_CHUNKS) / PREP_PARTS, part = (u - PREP_CHUNKS) % PREP_PARTS;
+        if (sPrepBg[bg].on) {
+            int h = gBgCache[bg].tilesH;
+            PrepRows(bg, h * part / PREP_PARTS, h * (part + 1) / PREP_PARTS);
+            if (__atomic_add_fetch(&sPartsDone[bg], 1, __ATOMIC_ACQ_REL) == PREP_PARTS)
+                PrepCatchUp(bg);
+        }
+    }
+    __atomic_add_fetch(&sUnitsDone, 1, __ATOMIC_ACQ_REL);
+}
+
+// sa3-3ds: a frame's preparing begun (the other core and this one then
+// take its parts: BgCache_PrepareWork; BgCache_PrepareWait: all done)
+void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg)
+{
+    sPrepPal = pal;
+    sPrepWide = wbg;
+    sPrep.regs = regs;
+    sPrep.wide = wide;
+    sPrepOldFirst = sCharFirst;
+    sPrepOldLast = sCharLast;
+    for (int bg = 0; bg < 4; bg++)
+        sPartsDone[bg] = 0;
+    sChunksDone = 0;
+    sMerged = 0;
+    sUnitsDone = 0;
+    __atomic_store_n(&sUnitNext, 0, __ATOMIC_RELEASE);
+}
+
+// (the parts not yet taken done here)
+void BgCache_PrepareWork(void)
+{
+    for (;;) {
+        int u = __atomic_fetch_add(&sUnitNext, 1, __ATOMIC_ACQ_REL);
+        if (u >= PREP_UNITS)
+            break;
+        PrepUnit(u);
+    }
+}
+
+// (by the core that draws the frame: after its own BgCache_PrepareWork)
+void BgCache_PrepareWait(void)
+{
+    while (__atomic_load_n(&sUnitsDone, __ATOMIC_ACQUIRE) != PREP_UNITS)
+        ;
     sPrepPal = PAL16;
     sPrepWide = gPortWideBg;
+}
+
+void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg)
+{
+    BgCache_PrepareBegin(regs, wide, pal, wbg);
+    BgCache_PrepareWork();
+    BgCache_PrepareWait();
 }
 
 // sa3-3ds: the background palettes changed during the frame (the water's

@@ -336,38 +336,38 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const ui
 // core (before its sound) while this one runs the frame's interrupts, from
 // copies of the frame's start's registers, palettes and wide maps
 // (Ppu_FrameEarly); the lines then described from their saved registers
-// (DrawSplit). Taken by whichever core gets to it first (Ppu_PrepareJobTake,
-// PrepareJobFinish): 0 none, 1 given, 2 being done, 3 done.
-void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
+// (DrawSplit). Its parts are taken by both cores (bgcache.c,
+// BgCache_PrepareWork): the other one's first, then this one's too once its
+// interrupts are done (PrepareJobFinish). sPrepJob: 0 none, 1 given, 2 the
+// other core on it, 3 it's left, 4 done here alone (it can't start then).
+void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
+void BgCache_PrepareWork(void);
+void BgCache_PrepareWait(void);
 static volatile int sPrepJob;
 static uint8_t sPrepRegs[SPLIT_REGS];
 static uint16_t sPrepPal[256];
 static struct PortWideBg sPrepWide[4];
 static int sPrepWideOn;
-static void PrepareJobRun(void)
-{
-    BgCache_PrepareFrom(sPrepRegs, sPrepWideOn, sPrepPal, sPrepWide);
-}
 int Ppu_PrepareJobTake(void) // (the other core, platform.c: before its sound)
 {
     int expect = 1;
     if (!__atomic_compare_exchange_n(&sPrepJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return 0;
-    PrepareJobRun();
+    BgCache_PrepareWork();
     __atomic_store_n(&sPrepJob, 3, __ATOMIC_RELEASE);
     return 1;
 }
-static void PrepareJobFinish(void) // (here: done, by this core if the other hasn't taken it)
+static void PrepareJobFinish(void) // (here: the parts left done, and the other core's waited for)
 {
     if (__atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) == 0)
         return;
     int expect = 1;
-    if (__atomic_compare_exchange_n(&sPrepJob, &expect, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        PrepareJobRun();
-        __atomic_store_n(&sPrepJob, 3, __ATOMIC_RELEASE);
-    }
-    while (__atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) != 3)
-        ; // (the other core's: about a millisecond, begun before this core's interrupts)
+    __atomic_compare_exchange_n(&sPrepJob, &expect, 4, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    BgCache_PrepareWork();
+    BgCache_PrepareWait();
+    int state;
+    while ((state = __atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE)) == 2)
+        ; // (its last part done, the other core leaving the parts: moments)
     __atomic_store_n(&sPrepJob, 0, __ATOMIC_RELAXED);
 }
 struct LineJob {
@@ -877,7 +877,7 @@ int gPortEarlyPrepOff; // (sa3-3ds: the 3DS's test switch: the cache prepared on
 void Ppu_FrameEarly(void)
 {
     extern int gPortHoldFrames, gPortBlackFrames;
-    __atomic_store_n(&sPrepJob, 0, __ATOMIC_RELAXED);
+    PrepareJobFinish(); // (one given and not drawn: done now, the other core out of it)
     if (gPortHoldFrames > 0 || gPortBlackFrames > 0 || sDumpWanted || !gPortListMode || sSplitSeqFrames != 0)
         return;
     if (!ListableView() || gPortEarlyPrepOff)
@@ -888,6 +888,7 @@ void Ppu_FrameEarly(void)
     memcpy(sPrepWide, gPortWideBg, sizeof(sPrepWide));
     sPrepWideOn = gPortWideView;
     gBgCacheDeferPal = gPortListMode == 3; // (as Ppu_DrawFramePmd)
+    BgCache_PrepareBegin(sPrepRegs, sPrepWideOn, sPrepPal, sPrepWide);
     __atomic_store_n(&sPrepJob, 1, __ATOMIC_RELEASE);
 }
 
