@@ -2936,7 +2936,7 @@ index 16ef24f6..75cd60d5 100644
          TaskDestroy(gCurTask);
          return;
 diff --git a/src/game/sa3/enemies/enemy_unknown_code.c b/src/game/sa3/enemies/enemy_unknown_code.c
-index ddefda97..e6e63e2f 100644
+index ddefda97..eca1a78e 100644
 --- a/src/game/sa3/enemies/enemy_unknown_code.c
 +++ b/src/game/sa3/enemies/enemy_unknown_code.c
 @@ -200,7 +200,12 @@ NONMATCH("asm/non_matching/game/enemies/euc__Task_40_805C198.inc", void Task_40_
@@ -2968,6 +2968,27 @@ index ddefda97..e6e63e2f 100644
          }
          if (GAME_MODE_IS_MULTI_PLAYER(CURRENT_GAME_MODE)) {
              sub_8027578(arg0->me);
+@@ -260,11 +271,20 @@ NONMATCH("asm/non_matching/game/enemies/euc__sub_805C280.inc", bool32 sub_805C28
+         return 1U;
+     }
+ 
++#if PLATFORM_3DS
++    // sa3-3ds: the enemies' projectiles have no map entity (me NULL): still
++    // checked for leaving the screen (BUG_FIX skipped it all: they were
++    // never destroyed, and their sprite tiles filled the VRAM heap; the GBA
++    // read low memory there, and went on to the check)
++    {
++        meX = arg0->me ? arg0->me->x : 0;
++#else
+ #ifdef BUG_FIX
+     if (arg0->me)
+ #endif
+     {
+         meX = arg0->me->x;
++#endif
+         if ((GAME_MODE_IS_MULTI_PLAYER(CURRENT_GAME_MODE)) && (meX >= -6 && meX <= -3)) {
+             if (gStageData.act != 9) {
+                 temp_r4_3 = arg0->regionX;
 diff --git a/src/game/sa3/enemies/muukaden.c b/src/game/sa3/enemies/muukaden.c
 index 9944a093..1034e41c 100644
 --- a/src/game/sa3/enemies/muukaden.c
