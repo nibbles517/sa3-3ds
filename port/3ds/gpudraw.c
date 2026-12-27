@@ -36,6 +36,7 @@
 
 void Backend_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+#define GL_WARM_TILES 96 // (sa3-3ds: a set's tiles decoded ahead written a frame, not shown: GlSetBg)
 #define GL_TEX 512 // every list texture is 512x512 (sa3-3ds: but the sprites')
 #define GL_OBJ_W GPU_OBJ_W // (sa3-3ds: the sprite texture's width; 512 high)
 static C3D_Tex sGlBg[4], sGlStrip, sGlObj;
@@ -56,6 +57,8 @@ typedef struct {
     uint32_t dirty[4][64][2];      // (its tiles to write again when shown)
     uint32_t palPending[4][64][2]; // (... a palette animation's: a part a frame)
     bool palAny[4];
+    uint32_t warm[4][64][2];       // (sa3-3ds: decoded ahead, the cache's warmed: written a part a frame though not shown)
+    bool warmAny[4];
     int lastClass, framesSincePal;
     uint32_t objVer;          // (its sprites' colours: changed, a new number)
 } GlSet;
@@ -631,6 +634,37 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
                 }
                 }
         }
+        // (sa3-3ds: the tiles decoded ahead and not shown, a part a frame:
+        // shown first later, they'd all be written in that frame; not
+        // while the screen is dark, a scene's new tiles have the frame then)
+        if (s->warmAny[b] && budget > (1 << 29)) {
+            int warmBudget = GL_WARM_TILES;
+            bool left = false;
+            for (int ty = 0; ty < 64 && !left; ty++)
+                for (int w = 0; w < 2; w++) {
+                    uint32_t *wm = &s->warm[b][ty][w], *dirty = &s->dirty[b][ty][w];
+                    for (uint32_t bits = *wm; bits; bits &= bits - 1) {
+                        int tx = w * 32 + __builtin_ctz(bits);
+                        uint32_t bit = 1u << (tx & 31);
+                        if (*dirty & bit) {
+                            if (warmBudget <= 0) {
+                                left = true;
+                                break;
+                            }
+                            warmBudget--;
+                            *dirty &= ~bit;
+                            s->palPending[b][ty][w] &= ~bit;
+                            GlBgTile(s, c, b, tex, tx, ty);
+                            sGlFrameTiles++;
+                        }
+                        *wm &= ~bit;
+                    }
+                    if (left)
+                        break;
+                }
+            if (!left)
+                s->warmAny[b] = false;
+        }
         if (!palLeft && s->palAny[b]) { // (those not shown: written when they are, whole: as if decoded again)
             for (int ty = 0; ty < 64; ty++)
                 for (int w = 0; w < 2; w++) {
@@ -704,6 +738,18 @@ static void GpuListUpload(const GpuList *l)
                 for (int si = 0; si < nSets; si++)
                     sGlSet[si].dirty[b][ty][w] |= m;
                 c->gpuDirty[ty][w] = 0;
+            }
+        // (sa3-3ds: the tiles decoded ahead, BgCache_Warm: GlSetBg)
+        for (int ty = 0; ty < 64; ty++)
+            for (int w = 0; w < 2; w++) {
+                uint32_t m = c->warmed[ty][w];
+                if (!m)
+                    continue;
+                for (int si = 0; si < nSets; si++) {
+                    sGlSet[si].warm[b][ty][w] |= m;
+                    sGlSet[si].warmAny[b] = true;
+                }
+                c->warmed[ty][w] = 0;
             }
     }
     // sa3-3ds: the water's (gpulist.h: tint): the backgrounds from one set,

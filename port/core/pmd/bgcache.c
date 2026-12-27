@@ -161,6 +161,31 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
     }
 }
 
+void BgCache_Warm(int budget)
+{
+    for (int bg = 0; bg < 4 && budget > 0; bg++) {
+        BgCache *c = &gBgCache[bg];
+        if (!c->valid || !c->warmOn)
+            continue;
+        while (budget > 0 && c->warmRow < c->tilesH) {
+            int ty = c->warmRow;
+            for (int w = 0; w * 32 < c->tilesW && budget > 0; w++) {
+                uint32_t bits = c->todo[ty][w];
+                for (; bits && budget > 0; bits &= bits - 1) {
+                    int tx = w * 32 + __builtin_ctz(bits);
+                    BgCache_Decode(c, tx, ty);
+                    c->warmed[ty][w] |= 1u << (tx & 31);
+                    budget--;
+                }
+            }
+            if (budget > 0) // (the row done)
+                c->warmRow++;
+        }
+        if (c->warmRow >= c->tilesH)
+            c->warmOn = 0;
+    }
+}
+
 void BgCache_Recolor(BgCache *c, int tx, int ty)
 {
     uint16_t *dst = &c->px[ty * 8 * BGC_STRIDE + tx * 8];
@@ -455,6 +480,9 @@ static void PrepMerge(void)
                 memset(c->recolor, 0, sizeof(c->recolor));
                 memset(c->gpuDirty, 0xFF, sizeof(c->gpuDirty)); // (whatever Decode finds)
                 c->gpuAny = 1;
+                c->warmOn = 1;
+                c->warmRow = 0;
+                memset(c->warmed, 0, sizeof(c->warmed));
                 sPendingPal[bg] = 0;
                 continue;
             }

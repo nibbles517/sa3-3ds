@@ -340,6 +340,8 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const ui
 // BgCache_PrepareWork): the other one's first, then this one's too once its
 // interrupts are done (PrepareJobFinish). sPrepJob: 0 none, 1 given, 2 the
 // other core on it, 3 it's left, 4 done here alone (it can't start then).
+#define WARM_TILES 192 // (a frame's; a 64x64 map in about 20 frames)
+void BgCache_Warm(int budget);
 void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
 void BgCache_PrepareWork(void);
 void BgCache_PrepareWait(void);
@@ -1039,6 +1041,10 @@ void Ppu_DrawFramePmd(uint16_t *out)
     }
     sDrawing = 0;
 end:
+    // (sa3-3ds: the lines done, on either core: the caches' tiles not on
+    // the screen decoded ahead, a part a frame, bgcache.c: BgCache_Warm)
+    if (!dump)
+        BgCache_Warm(WARM_TILES);
     if (gPortBlackFrames > 0) {
         gPortBlackFrames--;
         memset(out, 0, (size_t)outW * outH * sizeof(*out));

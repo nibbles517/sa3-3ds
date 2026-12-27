@@ -57,6 +57,14 @@ typedef struct {
     // palette bank's base colours changed)
     uint32_t gpuDirty[64][2];
     int gpuAny;
+    // sa3-3ds: decoded ahead (BgCache_Warm): a cache made again has the
+    // tiles not on the screen decoded a part a frame, its rows from warmRow
+    // (warmOn: some left), so a part first shown later (Chaos Angel: the
+    // other half of its backgrounds' maps, all at once) isn't decoded and
+    // written to the GPU's texture in one frame; warmed: those so decoded,
+    // for the backend to write a part a frame too
+    int warmOn, warmRow;
+    uint32_t warmed[64][2];
     uint16_t px[BGC_STRIDE * 512]; // the pixels (TRANSPARENT: bit 15)
     uint8_t idx[BGC_STRIDE * 512]; // ... as colour numbers: 4bpp bank * 16 + n (n 0: clear;
                               // 0x10: the wide map's black), 256 colours the number itself
@@ -73,6 +81,10 @@ struct PortWideBg;
 void BgCache_PrepareFrom(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
 extern int gBgCacheDeferPal; // (sa3-3ds: a frame to be listed: palette animations' marks later)
 void BgCache_ApplyPending(void);
+
+// sa3-3ds: after a drawn frame's lines (nothing else using the caches):
+// up to budget tiles decoded ahead (see warmOn)
+void BgCache_Warm(int budget);
 
 // Decodes tile (tx, ty) of cache c and clears its todo bit.
 void BgCache_Decode(BgCache *c, int tx, int ty);
