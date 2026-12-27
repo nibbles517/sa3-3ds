@@ -1407,14 +1407,24 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             bKey = q->key;
             bAlpha = q->alpha;
             GL_BIND();
+            // (the point read, past the GBA's: +0.5, as the planes', a margin
+            // for the GPU's rounding. sa3-3ds: but a matrix of whole texels a
+            // pixel (unscaled: the title cards' act emblem, at rest) has
+            // every pixel's point at the same place in its texel, often its
+            // edge: there the GPU's rounding read the texel before for some
+            // columns or rows, so read each texel's middle instead)
+            float mU = 0.5f, mV = 0.5f;
+            if (!((a->pa | a->pb) & 255))
+                mU = 128.0f - (float)(a->x & 255);
+            if (!((a->pc | a->pd) & 255))
+                mV = 128.0f - (float)(a->y & 255);
             int first = sGlVboUsed;
             float *v = vbo + first * 5;
             for (int k = 1; k + 1 < pn; k++) {
                 const int idx[3] = { 0, k, k + 1 };
                 for (int m = 0; m < 3; m++, v += 5) {
                     float X = poly[cur][idx[m]][0], Y = poly[cur][idx[m]][1];
-                    // (+0.5: as the planes', a margin for the GPU's rounding)
-                    float U = ax + a->pa * X + a->pb * Y + 0.5f, V = ay + a->pc * X + a->pd * Y + 0.5f;
+                    float U = ax + a->pa * X + a->pb * Y + mU, V = ay + a->pc * X + a->pd * Y + mV;
                     v[0] = px + X * sx;
                     v[1] = py + Y * sy;
                     v[2] = 0.5f;
@@ -1459,8 +1469,11 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                 { bn--; continue; }
             float ux = (float)(cx0 - dx0) - 0.5f, uy = (float)(cy0 - dy0) - 0.5f;
             float w = (float)(cx1 - cx0), h = (float)(cy1 - cy0);
-            // (+0.5: half of the GBA's step, a margin for the GPU's rounding: its points are whole steps)
-            float X = (float)a->x + 0.5f + a->pa * ux + a->pb * uy, Y = (float)a->y + 0.5f + a->pc * ux + a->pd * uy;
+            // (+0.5: half of the GBA's step, a margin for the GPU's rounding: its points are whole steps.
+            // sa3-3ds: a matrix of whole texels a pixel: each texel's middle, as the rotated sprites' above)
+            float mX = !((a->pa | a->pb) & 255) ? 128.0f - (float)(a->x & 255) : 0.5f;
+            float mY = !((a->pc | a->pd) & 255) ? 128.0f - (float)(a->y & 255) : 0.5f;
+            float X = (float)a->x + mX + a->pa * ux + a->pb * uy, Y = (float)a->y + mY + a->pc * ux + a->pd * uy;
             if (gGpuAff[q->tex - GTEX_AFF2].wrap) {
                 X -= S * floorf(X / S);
                 Y -= S * floorf(Y / S);
