@@ -294,13 +294,44 @@ static inline unsigned GlMakeIdx(const uint8_t *idx, const uint32_t *tab, uint32
     return use >> 16;
 }
 
+// sa3-3ds: the tiles written in this layer's texture since GlSetBg began it,
+// by their map entry (GL_SAME slots, those of another generation empty). A
+// colour-numbered tile (indexOk) is the same picture wherever its entry is
+// (decoded from the same data, coloured by the same table): copied from the
+// one written. Cyber Track's palette animations rewrote hundreds of tiles a
+// frame, about 10 microseconds each on an Old 3DS (it ran at half speed):
+// a few kinds of tile repeated (263 a frame, 25 different).
+#define GL_SAME 128
+static struct { uint32_t gen; uint16_t entry, pos; } sGlSame[GL_SAME];
+static uint32_t sGlSameGen = 1;
 static void GlBgTile(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int ty)
 {
     uint32_t buf32[32];
     int x0 = tx * 8, y0 = ty * 8;
-    if (c->indexOk) // (colour numbers: 0 is clear, as their pixels say)
+    if (c->indexOk) { // (colour numbers: 0 is clear, as their pixels say)
+        uint16_t e = c->entry[ty * 64 + tx];
+        unsigned h = ((e * 0x9E37u) >> 9) & (GL_SAME - 1);
+        // (only tiles decoded as they are now: one still to decode again, its
+        // tile data changed since, isn't the same picture; 0xFFFF: also a
+        // tile outside VRAM, Decode)
+        bool fresh = !(c->todo[ty][tx >> 5] & (1u << (tx & 31))) && e != 0xFFFF;
+        for (int n = 0; n < 8 && fresh; n++, h = (h + 1) & (GL_SAME - 1)) {
+            if (sGlSame[h].gen != sGlSameGen) { // (not yet: written below, then noted here)
+                sGlSame[h].gen = sGlSameGen;
+                sGlSame[h].entry = e;
+                sGlSame[h].pos = (uint16_t)(ty * 64 + tx);
+                break;
+            }
+            if (sGlSame[h].entry == e) {
+                int sy = sGlSame[h].pos >> 6, sx = sGlSame[h].pos & 63;
+                s->tileUse[layer][ty][tx] = s->tileUse[layer][sy][sx];
+                memcpy(GlTile(tex, tx, ty), GlTile(tex, sx, sy), 32 * sizeof(uint32_t));
+                GlTouch(y0, y0 + 8);
+                return;
+            }
+        }
         s->tileUse[layer][ty][tx] = (uint16_t)GlMakeIdx(&c->idx[y0 * BGC_STRIDE + x0], c->color256 ? s->tab256 : s->tab16, buf32);
-    else {
+    } else {
         const uint16_t *px = &c->px[y0 * BGC_STRIDE + x0];
         for (int r = 0; r < 8; r++, px += BGC_STRIDE) {
             const uint8_t *m = sGlPair[sGlFlip ? 7 - r : r];
@@ -598,6 +629,10 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
         BgCache *c = &gBgCache[b];
         bool palLeft = false;
         uint16_t *tex = (uint16_t *)s->bg[b]->data;
+        if (++sGlSameGen == 0) { // (GlBgTile: none written yet in this layer)
+            memset(sGlSame, 0, sizeof(sGlSame));
+            sGlSameGen = 1;
+        }
         for (int i = 0; i < l->quadCount; i++) {
             const GpuQuad *q = &l->quads[i];
             if (q->tex != b || (k >= 0 && q->pal != k)) // (sa3-3ds: k -1: every band's)
