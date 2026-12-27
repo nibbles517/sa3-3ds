@@ -3791,7 +3791,7 @@ index 9ddbf123..8fa8d119 100644
          gBldRegs.bldY = omochao->unk60 / 2;
      }
 diff --git a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
-index 0b48bdae..7a553255 100644
+index 0b48bdae..0a038f7d 100644
 --- a/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 +++ b/src/game/sa3/interactables/trigger_boss_and_goal_ring.c
 @@ -52,6 +52,9 @@ typedef struct {
@@ -3835,7 +3835,7 @@ index 0b48bdae..7a553255 100644
          trig->qWorldX = Q(TO_WORLD_POS(trig->base.meX, trig->base.regionX));
          trig->qWorldY = Q(TO_WORLD_POS(me->y, trig->base.regionY));
  
-@@ -187,6 +207,59 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -187,6 +207,61 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
          {
              s32 dx = camState->qMaxX - camState->qMinX;
              s32 dy = camState->qMaxY - camState->qMinY;
@@ -3857,12 +3857,14 @@ index 0b48bdae..7a553255 100644
 +                // the camera stopped a few pixels past it, showing the
 +                // columns after the map's last one, garbled terrain at the
 +                // right edge as the players ran off after the goal ring
-+                // (Sunset Hill's acts and Twinkle Snow's boss keep their goal
-+                // ring in the middle: the map's last metatile column carries
-+                // on past its end, background.c)
++                // (the acts' goal rings, bossId 16, and Twinkle Snow's boss keep
++                // their ring in the middle: the map's last metatile column
++                // carries on past its end, background.c. Only Sunset Hill's
++                // acts did: Toy Kingdom's, two of Cyber Track's and Chaos
++                // Angel's first had the ring 72 pixels right of the middle)
 +                if ((CURRENT_GAME_MODE != GAME_MODE_MP_SINGLE_PACK) && (gCameraMaxCoords[gStageData.currentLevel][0] >= DISPLAY_WIDTH)
 +                    && (camState->qMaxX > Q(gCameraMaxCoords[gStageData.currentLevel][0]))
-+                    && !(((gStageData.zone == ZONE_2) && (bossId == 16)) || ((gStageData.zone == ZONE_5) && (bossId == 17)))) {
++                    && !((bossId == 16) || ((gStageData.zone == ZONE_5) && (bossId == 17)))) {
 +                    camState->qMaxX = Q(gCameraMaxCoords[gStageData.currentLevel][0]);
 +                    camState->qMinX = camState->qMaxX - Q(DISPLAY_WIDTH);
 +                }
@@ -3895,7 +3897,7 @@ index 0b48bdae..7a553255 100644
              if (dx < DISPLAY_WIDTH) {
                  camState->qMinX = trig->qWorldX - Q(DISPLAY_WIDTH / 2);
                  camState->qMaxX = trig->qWorldX + Q(DISPLAY_WIDTH / 2);
-@@ -197,10 +270,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
+@@ -197,10 +272,12 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__CreateEntity_Trigger
  
              if (dy < DISPLAY_HEIGHT) {
                  camState->qMinY = camState->qMaxX - Q(DISPLAY_HEIGHT);
@@ -3908,7 +3910,40 @@ index 0b48bdae..7a553255 100644
          }
  #endif
  
-@@ -283,6 +358,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -232,11 +309,32 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+     }
+ 
+     if (camState->qCamX < camState->qMinX) {
++#if PLATFORM_3DS
++        s32 qWas = camState->qCamX;
++#endif
+         camState->qCamX += trig->unk2C;
+ 
+         if (camState->qCamX > camState->qMinX) {
+             camState->qCamX = camState->qMinX;
+         }
++#if PLATFORM_3DS
++        // sa3-3ds: a goal ring's widened area (bossId 16): the camera's left
++        // edge goes no further than the camera, or the player in the
++        // middle of the screen. It rose 3 pixels a frame from when the
++        // trigger was loaded (528 pixels before the ring, in the wide view),
++        // the camera pushed on ahead of the players, past where it can go
++        // otherwise when the ring is near the map's end: now it settles,
++        // centred on the ring, as they reach it
++        if ((trig->bossId == 16) && (trig->portPlayerMaxX != 0)) {
++            s32 qLead = gPlayers[gStageData.playerIndex].qWorldX - Q(DISPLAY_WIDTH / 2);
++            if (qLead < Q(gCamera.x)) {
++                qLead = Q(gCamera.x);
++            }
++            if (camState->qCamX > qLead) {
++                camState->qCamX = (qLead > qWas) ? qLead : qWas;
++            }
++        }
++#endif
+     } else if (camState->qCamX + Q(DISPLAY_WIDTH) > camState->qMaxX) {
+         camState->qCamX -= trig->unk2C;
+ 
+@@ -283,6 +381,18 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
          gCamera.maxY = I(camState->qMaxY);
      }
  
@@ -3927,7 +3962,7 @@ index 0b48bdae..7a553255 100644
      {
  #ifndef NON_MATCHING
          register s32 x asm("r5") = I(camState->qMinX);
-@@ -310,6 +397,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
+@@ -310,6 +420,14 @@ NONMATCH("asm/non_matching/game/interactables/boss_trigger__Task_TriggerBossAndG
                  }
  #endif
                  trig->unk2F = 2;
@@ -3942,7 +3977,7 @@ index 0b48bdae..7a553255 100644
  
                  gCurTask->main = Task_803E7DC;
              }
-@@ -342,6 +437,7 @@ void sub_803E700()
+@@ -342,6 +460,7 @@ void sub_803E700()
          gCamera.minY = trig->unk36;
          gCamera.maxX = trig->unk38;
          gCamera.maxY = trig->unk3A;
@@ -3950,7 +3985,7 @@ index 0b48bdae..7a553255 100644
  
          if ((trig->bossId >= 3) && (trig->bossId < 13)) {
              gCurTask->main = Task_803E884;
-@@ -364,6 +460,7 @@ void sub_803E700()
+@@ -364,6 +483,7 @@ void sub_803E700()
  
  void TaskDestructor_TriggerBossAndGoalRing(struct Task *t)
  {
@@ -3958,7 +3993,7 @@ index 0b48bdae..7a553255 100644
  #if DEBUG
      TriggerBossOrGoal *trig = TASK_DATA(t);
      TaskDestroy(trig->triggerZoneOutlineTask);
-@@ -392,6 +489,7 @@ void Task_803E818(void)
+@@ -392,6 +512,7 @@ void Task_803E818(void)
      TriggerBossOrGoal *trig = TASK_DATA(gCurTask);
      const TriggerConsts *tc = &gUnknown_080CFA58[trig->bossId];
  
@@ -3966,7 +4001,7 @@ index 0b48bdae..7a553255 100644
      if (tc->minX != -1) {
          gCamera.minX = tc->minX;
      }
-@@ -446,6 +544,14 @@ void sub_803E900(TriggerCamState *camState)
+@@ -446,6 +567,14 @@ void sub_803E900(TriggerCamState *camState)
              camState->qCamY = Q(gCamera.y);
              camState->qMinY = Q(1304);
          }
