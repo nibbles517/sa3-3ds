@@ -217,12 +217,6 @@ static void MeterEndFrame(void)
                 Backend_Log("  core %d, ms per frame: background cache %.2f sound %.2f sprites %.2f lines %.2f waiting %.2f (then the list's textures and commands: below)",
                             sWorkerCore, (double)TicksToMs(gPortWorkTicks[4], sMeterFrames), (double)TicksToMs(gPortWorkTicks[0], sMeterFrames), (double)TicksToMs(gPortWorkTicks[1], sMeterFrames),
                             (double)TicksToMs(gPortWorkTicks[2], sMeterFrames), (double)TicksToMs(gPortWorkTicks[3], sMeterFrames));
-            { // (sa3-3ds, a test for now: the background cache's preparing, both cores': bgcache.c)
-                extern uint32_t gPortCacheTicks[3];
-                Backend_Log("  background cache parts (both cores), ms per frame: tile data compared %.2f merged %.2f map rows %.2f",
-                            (double)TicksToMs(gPortCacheTicks[0], sMeterFrames), (double)TicksToMs(gPortCacheTicks[1], sMeterFrames),
-                            (double)TicksToMs(gPortCacheTicks[2], sMeterFrames));
-            }
         }
         char worst[160];
         int n = 0;
@@ -309,7 +303,6 @@ static void MeterEndFrame(void)
     memset(sWorst, 0, sizeof(sWorst));
     sWorkTicks = 0;
     { extern uint64_t gPortWorkTicks[5]; for (int k = 0; k < 5; k++) gPortWorkTicks[k] = 0; }
-    { extern uint32_t gPortCacheTicks[3]; for (int k = 0; k < 3; k++) gPortCacheTicks[k] = 0; }
     sSpikesLogged = 0;
     sMeterFrames = sMeterLate = sMeterDrawn = sMeterListed = 0;
     sMeterHandoffLate = 0;

@@ -797,29 +797,18 @@ static void PrepCatchUp(int bg)
     }
 }
 
-// (sa3-3ds, a test: the preparing's parts' time, both cores': 0 VRAM's
-// tile data compared, 1 merged, 2 the maps' rows; for the log, main.c)
-uint32_t gPortCacheTicks[3];
-extern uint64_t (*gPpuTicks)(void);
 static void PrepUnit(int u)
 {
-    uint64_t (*ticks)(void) = gPpuTicks;
-    uint64_t t0 = ticks ? ticks() : 0;
     if (u < PREP_CHUNKS) {
         PrepChunk(u);
-        uint64_t t1 = ticks ? ticks() : 0;
-        __atomic_add_fetch(&gPortCacheTicks[0], (uint32_t)(t1 - t0), __ATOMIC_RELAXED);
         if (__atomic_add_fetch(&sChunksDone, 1, __ATOMIC_ACQ_REL) == PREP_CHUNKS) {
             PrepMerge();
-            if (ticks)
-                __atomic_add_fetch(&gPortCacheTicks[1], (uint32_t)(ticks() - t1), __ATOMIC_RELAXED);
             __atomic_store_n(&sMerged, 1, __ATOMIC_RELEASE);
         }
     }
     else {
         while (!__atomic_load_n(&sMerged, __ATOMIC_ACQUIRE))
             ; // (the other core's last part of VRAM: a few tens of microseconds)
-        uint64_t t1 = ticks ? ticks() : 0; // (not the wait for the merge)
         int bg = (u - PREP_CHUNKS) / PREP_PARTS, part = (u - PREP_CHUNKS) % PREP_PARTS;
         if (sPrepBg[bg].on) {
             int h = gBgCache[bg].tilesH;
@@ -827,8 +816,6 @@ static void PrepUnit(int u)
             if (__atomic_add_fetch(&sPartsDone[bg], 1, __ATOMIC_ACQ_REL) == PREP_PARTS)
                 PrepCatchUp(bg);
         }
-        if (ticks)
-            __atomic_add_fetch(&gPortCacheTicks[2], (uint32_t)(ticks() - t1), __ATOMIC_RELAXED);
     }
     __atomic_add_fetch(&sUnitsDone, 1, __ATOMIC_ACQ_REL);
 }

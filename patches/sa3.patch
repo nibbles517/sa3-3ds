@@ -4892,14 +4892,15 @@ index 86fd92c7..9e2f7982 100644
  
  u32 sub_808BFA0(OptionsMenu *options)
 diff --git a/src/game/sa3/options/time_record_screen.c b/src/game/sa3/options/time_record_screen.c
-index 7431b434..97ad1e76 100644
+index 7431b434..08a6eb51 100644
 --- a/src/game/sa3/options/time_record_screen.c
 +++ b/src/game/sa3/options/time_record_screen.c
-@@ -7,6 +7,11 @@
+@@ -7,6 +7,12 @@
  #include "code_0_1.h"
  #include "constants/songs.h"
  #include "constants/tilemaps.h"
 +void Port_VramWrittenAll(void); // (sa3-3ds: bgcache.c)
++void Port_VramWritten(const void *dst, uint32_t bytes);
 +#if PLATFORM_3DS
 +#include "tilemap.h"
 +#include "flags.h"
@@ -4907,7 +4908,7 @@ index 7431b434..97ad1e76 100644
  
  typedef struct {
      u8 chars[5][2];
-@@ -66,6 +71,15 @@ typedef struct {
+@@ -66,6 +72,15 @@ typedef struct {
      /* 0x54C */ RecordData recordData[7][4];
  } TimeRecordScreen; /* 0xBDC */
  
@@ -4923,7 +4924,7 @@ index 7431b434..97ad1e76 100644
  void sub_80947EC(TimeRecordScreen *trs);
  void sub_8094924(TimeRecordScreen *trs);
  void CreateTimeRecordScreen(u8 arg0);
-@@ -190,6 +204,12 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80947EC.inc", void sub_8094
+@@ -190,6 +205,12 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80947EC.inc", void sub_8094
          trs->unk14 = 7;
      } else if (LOADED_SAVE->unlockedZones > 7U) {
          trs->unk14 = 7;
@@ -4936,7 +4937,7 @@ index 7431b434..97ad1e76 100644
      } else {
          trs->unk14 = LOADED_SAVE->unlockedZones;
      }
-@@ -233,7 +253,11 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_8094924.inc", void sub_8094
+@@ -233,7 +254,11 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_8094924.inc", void sub_8094
      u8 act;
      u8 zone;
  
@@ -4948,7 +4949,7 @@ index 7431b434..97ad1e76 100644
          for (act = 0; act < ARRAY_COUNT(LOADED_SAVE->timeRecords.table[0]); act++) {
              for (rank = 0; rank < ARRAY_COUNT(LOADED_SAVE->timeRecords.table[0][0]); rank++) {
                  u16 allFrames;
-@@ -241,19 +265,19 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_8094924.inc", void sub_8094
+@@ -241,19 +266,19 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_8094924.inc", void sub_8094
                  u16 digitSecs;
                  u16 secs;
                  u8 mins;
@@ -4976,7 +4977,7 @@ index 7431b434..97ad1e76 100644
              }
          }
      }
-@@ -789,6 +813,11 @@ void Task_80954A8(void)
+@@ -789,6 +814,11 @@ void Task_80954A8(void)
              return;
          } else if (unk3 == 2 || unk3 == 4) {
              CURRENT_GAME_MODE = GAME_MODE_BOSS_TIME_ATTACK;
@@ -4988,7 +4989,7 @@ index 7431b434..97ad1e76 100644
              WarpToMap(LEVEL_INDEX(trs->unk1F, 7), 0);
              gStageData.difficulty = 0;
              return;
-@@ -1295,7 +1324,7 @@ void sub_8095EF4(TimeRecordScreen *trs)
+@@ -1295,7 +1325,7 @@ void sub_8095EF4(TimeRecordScreen *trs)
  
      for (var_r3 = 0; var_r3 < 5; var_r3++) {
          var_r8 = 0;
@@ -4997,7 +4998,7 @@ index 7431b434..97ad1e76 100644
              sp10 = 1;
              for (var_r4 = 0; var_r4 < 5; var_r4++) {
                  if ((var_r4 == 1) || (var_r4 == 3)) {
-@@ -1308,7 +1337,7 @@ void sub_8095EF4(TimeRecordScreen *trs)
+@@ -1308,7 +1338,7 @@ void sub_8095EF4(TimeRecordScreen *trs)
              }
          } else {
              for (var_r4 = 0; var_r4 < 5; var_r4++) {
@@ -5006,7 +5007,7 @@ index 7431b434..97ad1e76 100644
                  s = &trs->spr194[1 + sp8[var_r4]];
                  if ((var_r4 == 1) || (var_r4 == 3)) {
                      var_r8 += 1;
-@@ -1351,8 +1380,8 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
+@@ -1351,8 +1381,8 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
  
      sp4 = (language == 0) ? 0 : 1;
      for (var_sb = 0; var_sb < 5; var_sb++) {
@@ -5017,7 +5018,7 @@ index 7431b434..97ad1e76 100644
          if (temp_r0 < NUM_CHARACTERS) {
              temp_r2 = &trs->spr34C[temp_r0];
              temp_r4 = ((s32)trs->unk78[var_sb].x >> 8) + 0x20;
-@@ -1371,7 +1400,7 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
+@@ -1371,7 +1401,7 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
              temp_r2->frameFlags &= ~0x80;
              DisplaySprite(temp_r2);
  
@@ -5026,7 +5027,7 @@ index 7431b434..97ad1e76 100644
              temp_r2->x = temp_r4_2 + 0x10;
              temp_r2->y = (s16)((s32)*temp_r5 >> 8);
              temp_r2->frameFlags &= ~0x80;
-@@ -1797,8 +1826,46 @@ void sub_8096790(TimeRecordScreen *trs)
+@@ -1797,8 +1827,45 @@ void sub_8096790(TimeRecordScreen *trs)
      DisplaySprite(s);
  }
  
@@ -5042,7 +5043,6 @@ index 7431b434..97ad1e76 100644
 +    u16 *layout = (u16 *)BG_SCREEN_ADDR(14);
 +    bool32 changed = FALSE;
 +    s32 i, x, y;
-+    Port_VramWrittenAll(); // (sa3-3ds: its VRAM written here: all compared next time, bgcache.c)
 +
 +    for (i = 0; i < 16; i++) {
 +        u16 c = tm->palette[8 * 16 + i];
@@ -5058,7 +5058,7 @@ index 7431b434..97ad1e76 100644
 +            u16 e = layout[y * 32 + x];
 +            if ((e >> 12) == 8) {
 +                layout[y * 32 + x] = (e & 0x0FFF) | (PORT_FINAL_PREVIEW_BANK << 12);
-+                Port_VramWrittenAll(); // (bgcache.c: compared next time)
++                Port_VramWritten(&layout[y * 32 + x], 2); // (bgcache.c: compared next time)
 +            }
 +        }
 +}

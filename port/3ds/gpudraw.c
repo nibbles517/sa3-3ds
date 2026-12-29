@@ -673,6 +673,33 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
         budget = palBudget = 1 << 30;
     sGlLo = GL_TEX;
     sGlHi = 0;
+    // (sa3-3ds: the tiles the band's rectangles show, per layer, from one
+    // pass over them: a frame has a few hundred, mostly a line or two high
+    // and over the same tile rows; going through each of them, for each
+    // layer, was most of this)
+    static uint32_t need[4][64][2];
+    int needLo[4] = { 64, 64, 64, 64 }, needHi[4] = { -1, -1, -1, -1 };
+    memset(need, 0, sizeof(need));
+    for (int i = 0; i < l->quadCount; i++) {
+        const GpuQuad *q = &l->quads[i];
+        int b = q->tex;
+        if (b < 0 || b > 3 || (k >= 0 && q->pal != k)) // (sa3-3ds: k -1: every band's)
+            continue;
+        int tx0 = q->sx >> 3, tx1 = (q->sx + GpuQuadTexW(q) - 1) >> 3;
+        int ty0 = q->sy >> 3, ty1 = (q->sy + q->h - 1) >> 3;
+        if (ty1 > 63) ty1 = 63;
+        if (ty0 > ty1)
+            continue;
+        if (needLo[b] > ty0) needLo[b] = ty0;
+        if (needHi[b] < ty1) needHi[b] = ty1;
+        for (int w = tx0 >> 5; w <= tx1 >> 5 && w < 2; w++) {
+            uint32_t range = ~0u;
+            if (w == tx0 >> 5) range &= ~0u << (tx0 & 31);
+            if (w == tx1 >> 5 && (tx1 & 31) != 31) range &= (2u << (tx1 & 31)) - 1;
+            for (int ty = ty0; ty <= ty1; ty++)
+                need[b][ty][w] |= range;
+        }
+    }
     for (int b = 0; b < 4; b++) {
         BgCache *c = &gBgCache[b];
         bool palLeft = false;
@@ -681,17 +708,11 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
             memset(sGlSame, 0, sizeof(sGlSame));
             sGlSameGen = 1;
         }
-        for (int i = 0; i < l->quadCount; i++) {
-            const GpuQuad *q = &l->quads[i];
-            if (q->tex != b || (k >= 0 && q->pal != k)) // (sa3-3ds: k -1: every band's)
-                continue;
-            int tx0 = q->sx >> 3, tx1 = (q->sx + GpuQuadTexW(q) - 1) >> 3;
-            for (int ty = q->sy >> 3; ty <= (q->sy + q->h - 1) >> 3 && ty < 64; ty++)
-                for (int w = tx0 >> 5; w <= tx1 >> 5 && w < 2; w++) {
+        {
+            for (int ty = needLo[b]; ty <= needHi[b]; ty++)
+                for (int w = 0; w < 2; w++) {
                 // (a word of the marks at a time: most of a frame's tiles have none)
-                uint32_t range = ~0u;
-                if (w == tx0 >> 5) range &= ~0u << (tx0 & 31);
-                if (w == tx1 >> 5 && (tx1 & 31) != 31) range &= (2u << (tx1 & 31)) - 1;
+                uint32_t range = need[b][ty][w];
                 for (uint32_t bits = (s->dirty[b][ty][w] | s->palPending[b][ty][w]) & range; bits; bits &= bits - 1) {
                     int tx = w * 32 + __builtin_ctz(bits);
                     uint32_t bit = 1u << (tx & 31);
