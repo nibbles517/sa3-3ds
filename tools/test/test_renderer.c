@@ -20,6 +20,7 @@
 #include "bgcache.h"
 
 unsigned char REG_BASE[0x400] __attribute__((aligned(4)));
+void Port_VramWrittenAll(void); // (bgcache.c)
 unsigned char VRAM[0x18000] __attribute__((aligned(4)));
 uint16_t PLTT[0x200] __attribute__((aligned(4)));
 unsigned char OAM[0x400] __attribute__((aligned(4)));
@@ -190,7 +191,7 @@ int main(int argc, char **argv)
             for (int which = 0; which < 2; which++) {
                 memcpy(REG_BASE, sLineRegs[0], 0x400);
                 clock_t t0 = clock();
-                if (which == 0) { BgCache_Prepare(REG_BASE, 0); Ppu_BeginFrame(); }
+                if (which == 0) { Port_VramWrittenAll(); BgCache_Prepare(REG_BASE, 0); /* (VRAM written here directly: all compared) */ Ppu_BeginFrame(); }
                 else Ref_BeginFrame();
                 for (int line = 0; line < GBA_H; line++) {
                     memcpy(REG_BASE, sLineRegs[line], 0x400);

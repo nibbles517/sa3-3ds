@@ -22,6 +22,7 @@
 #include "bgcache.h"
 
 unsigned char REG_BASE[0x400] __attribute__((aligned(4)));
+void Port_VramWrittenAll(void); // (bgcache.c)
 unsigned char VRAM[0x18000] __attribute__((aligned(4)));
 uint16_t PLTT[0x200] __attribute__((aligned(4)));
 unsigned char OAM[0x400] __attribute__((aligned(4)));
@@ -62,7 +63,7 @@ static void Render(int reference)
     if (reference)
         Ref_BeginFrame();
     else {
-        BgCache_Prepare(REG_BASE, 0);
+        Port_VramWrittenAll(); BgCache_Prepare(REG_BASE, 0); // (VRAM written here directly: all compared)
         Ppu_BeginFrame();
     }
     for (int y = 0; y < H; y++) {

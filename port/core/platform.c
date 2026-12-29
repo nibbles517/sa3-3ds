@@ -839,9 +839,12 @@ u16 Sqrt(u32 num)
 int MultiBoot(struct MultiBootParam *mp) { return 0; }
 
 // sa3-3ds: the BIOS calls timed (Port_TakeGameTicks), while logging
-void CpuSet(const void *src, void *dst, u32 cnt) { TIMED(GT_COPY, CpuSetImpl(src, dst, cnt)); }
-void CpuFastSet(const void *src, void *dst, u32 cnt) { TIMED(GT_COPY, CpuFastSetImpl(src, dst, cnt)); }
-void LZ77UnCompVram(const void *src_, void *dest_) { TIMED(GT_DECOMP, LZ77UnCompVramImpl(src_, dest_)); }
-void LZ77UnCompWram(const void *src, void *dst) { TIMED(GT_DECOMP, LZ77UnCompWramImpl(src, dst)); }
-void RLUnCompWram(const void *src, void *dest) { TIMED(GT_DECOMP, RLUnCompWramImpl(src, dest)); }
-void RLUnCompVram(const void *src, void *dest) { TIMED(GT_DECOMP, RLUnCompVramImpl(src, dest)); }
+// (sa3-3ds: what they write of VRAM noted: bgcache.c, Port_VramWritten)
+void Port_VramWritten(const void *dst, uint32_t bytes);
+#define CPUSET_BYTES(cnt) (((cnt) & 0x1FFFFF) * (((cnt) >> 26) & 1 ? 4 : 2))
+void CpuSet(const void *src, void *dst, u32 cnt) { Port_VramWritten(dst, CPUSET_BYTES(cnt)); TIMED(GT_COPY, CpuSetImpl(src, dst, cnt)); }
+void CpuFastSet(const void *src, void *dst, u32 cnt) { Port_VramWritten(dst, ((cnt & 0x1FFFFF) + 7) / 8 * 32); TIMED(GT_COPY, CpuFastSetImpl(src, dst, cnt)); }
+void LZ77UnCompVram(const void *src_, void *dest_) { Port_VramWritten(dest_, CPUReadMemory(src_) >> 8); TIMED(GT_DECOMP, LZ77UnCompVramImpl(src_, dest_)); }
+void LZ77UnCompWram(const void *src, void *dst) { Port_VramWritten(dst, CPUReadMemory(src) >> 8); TIMED(GT_DECOMP, LZ77UnCompWramImpl(src, dst)); }
+void RLUnCompWram(const void *src, void *dest) { Port_VramWritten(dest, CPUReadMemory(src) >> 8); TIMED(GT_DECOMP, RLUnCompWramImpl(src, dest)); }
+void RLUnCompVram(const void *src, void *dest) { Port_VramWritten(dest, (CPUReadMemory(src) >> 8) + 3); TIMED(GT_DECOMP, RLUnCompVramImpl(src, dest)); }

@@ -465,6 +465,39 @@ static struct {
 } sPrepBg[4];
 static int sUnitNext, sChunksDone, sMerged, sUnitsDone, sPartsDone[4]; // (atomics)
 
+// sa3-3ds: the BG part of VRAM written since its last comparing, by 32
+// bytes: by the DMAs, CpuSet, CpuFastSet and the decompressions into VRAM,
+// and the port's own map changes (Port_VramWritten, from src/platform and
+// the game's files); only those compared (Cyber Track: about 1.7 ms a frame
+// comparing all 64 KB, both cores). Code that writes VRAM itself and can't
+// say where: Port_VramWrittenAll, all compared next time. And in case a
+// write isn't noted, a sixteenth of it compared anyway each time (in 16
+// frames, all of it), and all of it when a scene is cut.
+// (A mark is cleared before its 32 bytes are compared: one written while
+// they are, the other core running the game, compared next time.)
+#ifdef PORT_VRAM_CHECK
+#include <stdio.h>
+uint32_t Port_FrameCount(void);
+#endif
+uint8_t gPortVramWritten[PREP_BLOCKS] __attribute__((aligned(4)));
+static volatile int sVramAll = 1;
+static unsigned sVramCuts, sSweep;
+static int sSweepLo, sSweepHi, sCompareAll; // (this time's)
+void Port_VramWritten(const void *dst, uint32_t bytes)
+{
+    uintptr_t a = (uintptr_t)dst - (uintptr_t)gPortVram;
+    if (a >= 0x10000 || bytes == 0)
+        return;
+    uintptr_t z = a + bytes - 1;
+    if (z >= 0x10000)
+        z = 0xFFFF;
+    memset(&gPortVramWritten[a >> 5], 1, (z >> 5) - (a >> 5) + 1);
+}
+void Port_VramWrittenAll(void) { sVramAll = 1; }
+#ifdef PORT_VRAM_CHECK
+long gPortVramMissed; // (tools/host: blocks changed and not noted, found by the full comparing)
+#endif
+
 static void PrepChunk(int k)
 {
     const uint32_t *v = (const uint32_t *)gPortVram;
@@ -475,14 +508,53 @@ static void PrepChunk(int k)
     if (a <= z)
         memset(&sCharChanged[a], 0, (size_t)(z - a + 1));
     int first = PREP_BLOCKS, last = -1;
+#ifndef PORT_VRAM_CHECK
+    int all = sCompareAll;
+#else
+    int all = 1; // (all compared, to find what wasn't noted)
+#endif
     for (int b = lo; b < hi; b++) {
-        b += SameBlocks(v + b * 8, copy + b * 8, hi - b);
-        if (b >= hi)
-            break;
+        if (!all && !(b >= sSweepLo && b < sSweepHi)) {
+            // (the noted blocks only: 4 marks at a time)
+            while (b < hi && (b & 3) == 0 && b + 4 <= hi && *(const uint32_t *)&gPortVramWritten[b] == 0
+                   && !(b + 4 > sSweepLo && b < sSweepHi))
+                b += 4;
+            if (b >= hi)
+                break;
+            if (!gPortVramWritten[b])
+                continue;
+        }
+#ifdef PORT_VRAM_CHECK
+        int noted = gPortVramWritten[b] || sCompareAll;
+#endif
+        gPortVramWritten[b] = 0;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        int n = all ? SameBlocks(v + b * 8, copy + b * 8, hi - b) : SameBlocks(v + b * 8, copy + b * 8, 1);
+        if (all) {
+            for (int i = 0; i < n; i++) // (the marks of those the same: cleared too)
+                gPortVramWritten[b + i] = 0;
+            b += n;
+            if (b >= hi)
+                break;
+#ifdef PORT_VRAM_CHECK
+            if (n) {
+                noted = gPortVramWritten[b] || sCompareAll;
+                gPortVramWritten[b] = 0;
+            }
+#else
+            gPortVramWritten[b] = 0;
+#endif
+        } else if (n) {
+            continue;
+        }
         memcpy(copy + b * 8, v + b * 8, 32);
         sCharChanged[b] = 1;
         if (first > b) first = b;
         last = b;
+#ifdef PORT_VRAM_CHECK
+        if (!noted && Port_FrameCount() > 1 && gPortVramMissed++ < 50)
+            printf("VRAMMISS frame %u block %d (VRAM %05x)\n", (unsigned)Port_FrameCount(), b, b * 32);
+#endif
     }
     sChunkFirst[k] = first;
     sChunkLast[k] = last;
@@ -646,7 +718,11 @@ static void PrepRows(int bg, int y0, int y1)
                     unsigned off = c->screenBase + block * 0x800 + (ty & 31) * 64;
                     src = off + 64 <= 0x10000 ? (const uint16_t *)&gPortVram[off] : NULL;
                 }
-                if (src && Same64((const uint32_t *)src, (const uint32_t *)&entry[tx])) {
+                // (sa3-3ds: VRAM's 64 bytes there unchanged since the last time,
+                // as compared (PrepChunk): its entries as the cache has them)
+                int same = src && !c->wideMap && !sCharChanged[(src - (const uint16_t *)gPortVram) >> 4]
+                           && !sCharChanged[((src - (const uint16_t *)gPortVram) >> 4) + 1];
+                if (src && (same || Same64((const uint32_t *)src, (const uint32_t *)&entry[tx]))) {
                     if (slow) {
                         for (int k = 0; k < 32; k++) {
                             unsigned e = src[k];
@@ -771,6 +847,15 @@ void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, co
     sPrep.wide = wide;
     sPrepOldFirst = sCharFirst;
     sPrepOldLast = sCharLast;
+    { // (this time's comparing: Port_VramWritten)
+        extern unsigned int gPortSceneCuts __attribute__((weak)); // (view.c; not in tools/test)
+        unsigned cuts = &gPortSceneCuts ? gPortSceneCuts : 0;
+        sCompareAll = sVramAll || sVramCuts != cuts;
+        sVramAll = 0;
+        sVramCuts = cuts;
+        sSweepLo = (int)(sSweep++ & 15) * (PREP_BLOCKS / 16);
+        sSweepHi = sSweepLo + PREP_BLOCKS / 16;
+    }
     for (int bg = 0; bg < 4; bg++)
         sPartsDone[bg] = 0;
     sChunksDone = 0;

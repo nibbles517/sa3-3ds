@@ -492,6 +492,13 @@ static int sHalfFits;     // drawn frames in a row whose work fit well within a 
 // 10 s at every frame
 static int sHalfNeed = 20;
 static u64 sHalfExitTick;
+// sa3-3ds: ... and every so often anyway (a drawn frame at 30 a second has
+// two frames' changes to draw: in Cyber Track it never fit, and stayed at
+// 30 the rest of the act): after sHalfTry seconds at 30, every frame tried
+// again; twice as long each time it came straight back (within 5 s), up to
+// 32 s; 4 again as sHalfNeed is 20 again
+static int sHalfTry = 4;
+static u64 sHalfEnterTick;
 static u64 sFrameStartTick, sWorkTick; // (this frame's work: from the wait's end to the next wait)
 static int sThisDrawn;
 
@@ -510,6 +517,7 @@ bool Backend_ShouldDraw(void)
         int t = Port_LevelTime();
         if ((t < 0) != (sLastLevelT < 0) || t < sLastLevelT) {
             sHalfNeed = 20;
+            sHalfTry = 4;
             sHalfExitTick = 0;
         }
         sLastLevelT = t;
@@ -533,10 +541,15 @@ bool Backend_ShouldDraw(void)
         sHalf = 1;
         sHalfParity = 1;
         sHalfFits = 0;
-        if (sHalfExitTick && now - sHalfExitTick < 5 * SYSCLOCK_ARM11)
+        if (sHalfExitTick && now - sHalfExitTick < 5 * SYSCLOCK_ARM11) {
             sHalfNeed = sHalfNeed * 2 > 90 ? 90 : sHalfNeed * 2;
-        else if (!sHalfExitTick || now - sHalfExitTick >= 10 * SYSCLOCK_ARM11)
+            sHalfTry = sHalfTry * 2 > 32 ? 32 : sHalfTry * 2;
+        }
+        else if (!sHalfExitTick || now - sHalfExitTick >= 10 * SYSCLOCK_ARM11) {
             sHalfNeed = 20;
+            sHalfTry = 4;
+        }
+        sHalfEnterTick = now;
         Backend_Log("pacing: every other frame (back after %d drawn frames that fit)", sHalfNeed);
     }
     sThisDrawn = !skip;
@@ -554,11 +567,12 @@ static void PacingFrameEnd(void)
         sHalfFits++;
     else
         sHalfFits = 0;
-    if (sHalfFits >= sHalfNeed || !sSkipOn) { // (two thirds of a second of drawn frames at 30 a second, or more: sHalfNeed)
+    bool tryAgain = now - sHalfEnterTick >= (u64)sHalfTry * SYSCLOCK_ARM11;
+    if (sHalfFits >= sHalfNeed || !sSkipOn || tryAgain) { // (two thirds of a second of drawn frames at 30 a second, or more: sHalfNeed)
         sHalf = 0;
         sSkipHistory = 0;
         sHalfExitTick = now;
-        Backend_Log("pacing: every frame");
+        Backend_Log(tryAgain && sHalfFits < sHalfNeed ? "pacing: every frame (tried again after %d s)" : "pacing: every frame", sHalfTry);
     }
 }
 
