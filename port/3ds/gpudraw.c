@@ -54,6 +54,11 @@ typedef struct {
     uint16_t lut[512];
     uint32_t tab16[256], tab256[256];
     uint16_t tileUse[4][64][64];
+    // sa3-3ds: 16-colour layers: each tile's bank as last written, and the
+    // tiles last written in each bank (GlSetPalette: only the changed
+    // banks' tiles looked at, not every tile's entry and colours)
+    uint8_t tileBank[4][64][64];
+    uint32_t bankTiles[4][16][64][2];
     uint32_t dirty[4][64][2];      // (its tiles to write again when shown)
     uint32_t palPending[4][64][2]; // (... a palette animation's: a part a frame)
     bool palAny[4];
@@ -301,6 +306,18 @@ static inline unsigned GlMakeIdx(const uint8_t *idx, const uint32_t *tab, uint32
 // one written. Cyber Track's palette animations rewrote hundreds of tiles a
 // frame, about 10 microseconds each on an Old 3DS (it ran at half speed):
 // a few kinds of tile repeated (263 a frame, 25 different).
+// (the tile's bank noted: GlSet's bankTiles)
+static inline void GlNoteBank(GlSet *s, const BgCache *c, int layer, int tx, int ty, unsigned e)
+{
+    if (c->color256)
+        return;
+    unsigned nb = (e >> 12) & 15, ob = s->tileBank[layer][ty][tx];
+    uint32_t bit = 1u << (tx & 31);
+    s->bankTiles[layer][ob][ty][tx >> 5] &= ~bit;
+    s->bankTiles[layer][nb][ty][tx >> 5] |= bit;
+    s->tileBank[layer][ty][tx] = (uint8_t)nb;
+}
+
 #define GL_SAME 128
 static struct { uint32_t gen; uint16_t entry, pos; } sGlSame[GL_SAME];
 static uint32_t sGlSameGen = 1;
@@ -325,12 +342,14 @@ static void GlBgTile(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int
             if (sGlSame[h].entry == e) {
                 int sy = sGlSame[h].pos >> 6, sx = sGlSame[h].pos & 63;
                 s->tileUse[layer][ty][tx] = s->tileUse[layer][sy][sx];
+                GlNoteBank(s, c, layer, tx, ty, e);
                 memcpy(GlTile(tex, tx, ty), GlTile(tex, sx, sy), 32 * sizeof(uint32_t));
                 GlTouch(y0, y0 + 8);
                 return;
             }
         }
         s->tileUse[layer][ty][tx] = (uint16_t)GlMakeIdx(&c->idx[y0 * BGC_STRIDE + x0], c->color256 ? s->tab256 : s->tab16, buf32);
+        GlNoteBank(s, c, layer, tx, ty, e);
     } else {
         const uint16_t *px = &c->px[y0 * BGC_STRIDE + x0];
         for (int r = 0; r < 8; r++, px += BGC_STRIDE) {
@@ -594,17 +613,36 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
         if (!c->valid || !c->indexOk)
             continue; // (no colour numbers: their pixels, marked by the cache)
         int any = 0;
-        for (int ty = 0; ty < c->tilesH; ty++) {
-            const uint16_t *use = s->tileUse[b][ty];
-            uint32_t *dirty = spread ? s->palPending[b][ty] : s->dirty[b][ty];
-            for (int tx = 0; tx < c->tilesW; tx++) {
-                unsigned ch = c->color256 ? changed256 : changed16[c->entry[ty * 64 + tx] >> 12];
-                if (use[tx] & ch) {
-                    dirty[tx >> 5] |= 1u << (tx & 31);
-                    any = 1;
+        if (!c->color256) { // (the changed banks' tiles, bankTiles)
+            for (int k = 0; k < 16; k++) {
+                unsigned ch = changed16[k];
+                if (!ch)
+                    continue;
+                for (int ty = 0; ty < c->tilesH; ty++) {
+                    const uint16_t *use = s->tileUse[b][ty];
+                    uint32_t *dirty = spread ? s->palPending[b][ty] : s->dirty[b][ty];
+                    for (int w = 0; w * 32 < c->tilesW; w++)
+                        for (uint32_t bits = s->bankTiles[b][k][ty][w]; bits; bits &= bits - 1) {
+                            int tx = w * 32 + __builtin_ctz(bits);
+                            if (use[tx] & ch) {
+                                dirty[w] |= 1u << (tx & 31);
+                                any = 1;
+                            }
+                        }
                 }
             }
         }
+        else
+            for (int ty = 0; ty < c->tilesH; ty++) {
+                const uint16_t *use = s->tileUse[b][ty];
+                uint32_t *dirty = spread ? s->palPending[b][ty] : s->dirty[b][ty];
+                for (int tx = 0; tx < c->tilesW; tx++) {
+                    if (use[tx] & changed256) {
+                        dirty[tx >> 5] |= 1u << (tx & 31);
+                        any = 1;
+                    }
+                }
+            }
         if (any && spread)
             s->palAny[b] = true;
     }
