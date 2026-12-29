@@ -66,6 +66,7 @@ typedef struct {
     uint32_t warm[4][64][2];       // (sa3-3ds: decoded ahead, the cache's warmed: written a part a frame though not shown)
     bool warmAny[4];
     int lastClass, framesSincePal;
+    int bankSincePal[16];     // (sa3-3ds: each BG bank's frames since its colours changed)
     uint32_t objVer;          // (its sprites' colours: changed, a new number)
 } GlSet;
 static GlSet sGlSet[2];
@@ -178,6 +179,8 @@ bool GpuDraw_Init(int projLoc)
         memset(gs->dirty, 0xFF, sizeof(gs->dirty)); // (their textures empty: every tile shown written)
         gs->lastClass = -1;
         gs->framesSincePal = 1 << 20;
+        for (int b = 0; b < 16; b++)
+            gs->bankSincePal[b] = 1 << 20;
     }
     sGlMap[0] = 0;
     sGlMap[1] = 1;
@@ -594,16 +597,26 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
     // changes then. Nor when most colours change at once: a scene writing
     // its palette over, not animating it. Nor when the colours change again
     // within a few frames: an animation changing them every frame or two
-    // never caught up.)
+    // never caught up.) sa3-3ds: that last by bank, for a 16-colour layer:
+    // Cyber Track's backdrop steps every 4 or 5 frames (hundreds of tiles)
+    // while other banks change every frame
     bool recent = s->framesSincePal < 4;
     if (changedCount > 0)
         s->framesSincePal = 0;
     else if (s->framesSincePal < (1 << 20))
         s->framesSincePal++;
-    bool spread = cls != GPU_PAL_OTHER && s->lastClass >= 0 && s->lastClass != GPU_PAL_OTHER
-                  && changedCount <= 48 && !recent;
+    bool bankSpread[16];
+    for (int k = 0; k < 16; k++) {
+        bankSpread[k] = s->bankSincePal[k] >= 3; // (unchanged the 3 frames before: steps 4 frames apart or more)
+        if (changedBanks & (1u << k))
+            s->bankSincePal[k] = 0;
+        else if (s->bankSincePal[k] < (1 << 20))
+            s->bankSincePal[k]++;
+    }
+    bool spreadable = cls != GPU_PAL_OTHER && s->lastClass >= 0 && s->lastClass != GPU_PAL_OTHER && changedCount <= 96; // (sa3-3ds: 48 before; Cyber Track changes up to 50 at once animating)
+    bool spread = spreadable && !recent;
     s->lastClass = (l->quadCount == 0 || sGlNoBudget) ? -1 : cls;
-    for (int b = 0; !spread && b < 4; b++) // (tiles still waiting from a palette animation: now, whole)
+    for (int b = 0; !spreadable && b < 4; b++) // (tiles still waiting from a palette animation: now, whole)
         if (s->palAny[b]) {
             for (int ty = 0; ty < 64; ty++)
                 for (int w = 0; w < 2; w++) {
@@ -616,13 +629,14 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
         BgCache *c = &gBgCache[b];
         if (!c->valid || !c->indexOk)
             continue; // (no colour numbers: their pixels, marked by the cache)
-        int any = 0;
+        int anySpread = 0;
         // (the tiles in a changed bank, or any tile for 256 colours, with a
         // changed colour: bankTiles and useTiles, a word of tiles at a time)
         for (int k = c->color256 ? -1 : 0; k < (c->color256 ? 0 : 16); k++) {
             unsigned ch = k < 0 ? changed256 : changed16[k];
             if (!ch)
                 continue;
+            bool spreadK = k < 0 ? spread : spreadable && bankSpread[k];
             for (int ty = 0; ty < c->tilesH; ty++)
                 for (int w = 0; w * 32 < c->tilesW; w++) {
                     uint32_t m = k < 0 ? ~0u : s->bankTiles[b][k][ty][w];
@@ -634,12 +648,12 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
                     for (unsigned d = ch; d; d &= d - 1)
                         u |= s->useTiles[b][__builtin_ctz(d)][ty][w];
                     if (m & u) {
-                        (spread ? s->palPending[b][ty] : s->dirty[b][ty])[w] |= m & u;
-                        any = 1;
+                        (spreadK ? s->palPending[b][ty] : s->dirty[b][ty])[w] |= m & u;
+                        anySpread |= spreadK;
                     }
                 }
         }
-        if (any && spread)
+        if (anySpread)
             s->palAny[b] = true;
     }
     return changedObj;

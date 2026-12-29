@@ -6632,7 +6632,7 @@ index b47e73d7..48500df3 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..68f81f74 100644
+index 314b5e5f..4363e881 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -6714,7 +6714,7 @@ index 314b5e5f..68f81f74 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -13439,9 +13473,53 @@ void Player_8014550(Player *p)
+@@ -13439,9 +13473,62 @@ void Player_8014550(Player *p)
      }
  }
  
@@ -6723,10 +6723,12 @@ index 314b5e5f..68f81f74 100644
 +// gPortCheats, set for the frame they're pressed): 1 L+X the magnetic
 +// shield (as its item box: its sound when it shows), 2 L+Y invincibility
 +// on or off (held, as an item box's, without its music: music_manager.c),
-+// 4 L+R 5 lives and 50 rings. For the controlled player only.
++// 4 L+R 5 lives and 50 rings, 16 L+SELECT the moon jump on or off (jump
++// held: rising, in the air too). For the controlled player only.
 +extern int gPortCheats;
 +int gPortCheatInvincible;
 +static int gPortCheatBoost;
++static int gPortCheatMoon;
 +static void Port_StageCheats(Player *p)
 +{
 +    if (p != &gPlayers[gStageData.playerIndex])
@@ -6756,6 +6758,13 @@ index 314b5e5f..68f81f74 100644
 +        p->framesInvincible = 0x4B0;
 +        p->unk13C |= 0x40;
 +    }
++    if (c & 16)
++        gPortCheatMoon = !gPortCheatMoon;
++    // (the moon jump: jump held in the air, rising at 3 pixels a frame at
++    // least; on the ground the jump as ever, then rising while it's held)
++    if (gPortCheatMoon && (p->moveState & MOVESTATE_IN_AIR) && (p->keyInput & gStageData.buttonConfig.jump)
++        && p->qSpeedAirY > -Q(3))
++        p->qSpeedAirY = -Q(3);
 +}
 +#endif
 +
@@ -6768,7 +6777,7 @@ index 314b5e5f..68f81f74 100644
          if (p->charFlags.anim0 != 0x66) {
              if (p->framesInvulnerable > 0) {
                  p->framesInvulnerable--;
-@@ -14011,6 +14089,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14098,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -6826,7 +6835,7 @@ index 314b5e5f..68f81f74 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14149,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14158,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -6835,7 +6844,7 @@ index 314b5e5f..68f81f74 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22542,22 @@ void Task_801FCD8()
+@@ -22411,12 +22551,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -6860,7 +6869,7 @@ index 314b5e5f..68f81f74 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22638,22 @@ void Task_801FED0()
+@@ -22497,12 +22647,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -6885,7 +6894,7 @@ index 314b5e5f..68f81f74 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22720,22 @@ void Task_8020038(void)
+@@ -22569,12 +22729,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  

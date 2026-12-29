@@ -217,6 +217,12 @@ static void MeterEndFrame(void)
                 Backend_Log("  core %d, ms per frame: background cache %.2f sound %.2f sprites %.2f lines %.2f waiting %.2f (then the list's textures and commands: below)",
                             sWorkerCore, (double)TicksToMs(gPortWorkTicks[4], sMeterFrames), (double)TicksToMs(gPortWorkTicks[0], sMeterFrames), (double)TicksToMs(gPortWorkTicks[1], sMeterFrames),
                             (double)TicksToMs(gPortWorkTicks[2], sMeterFrames), (double)TicksToMs(gPortWorkTicks[3], sMeterFrames));
+            { // (sa3-3ds, a test for now: the background cache's preparing, both cores': bgcache.c)
+                extern uint32_t gPortCacheTicks[3];
+                Backend_Log("  background cache parts (both cores), ms per frame: tile data compared %.2f merged %.2f map rows %.2f",
+                            (double)TicksToMs(gPortCacheTicks[0], sMeterFrames), (double)TicksToMs(gPortCacheTicks[1], sMeterFrames),
+                            (double)TicksToMs(gPortCacheTicks[2], sMeterFrames));
+            }
         }
         char worst[160];
         int n = 0;
@@ -303,6 +309,7 @@ static void MeterEndFrame(void)
     memset(sWorst, 0, sizeof(sWorst));
     sWorkTicks = 0;
     { extern uint64_t gPortWorkTicks[5]; for (int k = 0; k < 5; k++) gPortWorkTicks[k] = 0; }
+    { extern uint32_t gPortCacheTicks[3]; for (int k = 0; k < 3; k++) gPortCacheTicks[k] = 0; }
     sSpikesLogged = 0;
     sMeterFrames = sMeterLate = sMeterDrawn = sMeterListed = 0;
     sMeterHandoffLate = 0;
@@ -1073,8 +1080,8 @@ uint16_t Backend_PollKeys(void)
     hidScanInput();
     u32 down = hidKeysDown();
     { // sa3-3ds: testing cheats (player.c: Port_StageCheats): L+X the magnetic
-      // shield, L+Y invincibility on/off, L+R 5 lives and 50 rings. With L
-      // held, X and Y are only these.
+      // shield, L+Y invincibility on/off, L+R 5 lives and 50 rings, L+SELECT
+      // moon jump on/off. With L held, X, Y and SELECT are only these.
         extern int gPortCheats;
         u32 held = hidKeysHeld();
         int cheat = 0;
@@ -1082,6 +1089,7 @@ uint16_t Backend_PollKeys(void)
             if (down & KEY_X) cheat |= 1;
             if (down & KEY_Y) cheat |= 2;
             if ((held & KEY_R) && (down & (KEY_L | KEY_R))) cheat |= 4;
+            if (down & KEY_SELECT) cheat |= 16;
             down &= ~(u32)(KEY_X | KEY_Y);
         }
         gPortCheats = cheat;
@@ -1114,7 +1122,7 @@ uint16_t Backend_PollKeys(void)
     uint16_t k = 0;
     if (h & KEY_A) k |= PORT_KEY_A;
     if (h & KEY_B) k |= PORT_KEY_B;
-    if (h & KEY_SELECT) k |= PORT_KEY_SELECT;
+    if ((h & KEY_SELECT) && !(h & KEY_L)) k |= PORT_KEY_SELECT; // (L+SELECT: the moon jump cheat's)
     if (h & KEY_START) k |= PORT_KEY_START;
     if (h & KEY_RIGHT) k |= PORT_KEY_RIGHT; // (KEY_RIGHT etc. cover the D-pad and the Circle Pad)
     if (h & KEY_LEFT) k |= PORT_KEY_LEFT;
