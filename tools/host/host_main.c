@@ -39,7 +39,7 @@
 const int Backend_Version8_UpdateRepoIfMissing = 1;
 
 enum { CMD_CHEAT, CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME,
-    CMD_INTRO, CMD_WARP };
+    CMD_INTRO, CMD_WARP, CMD_TRS };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
@@ -48,6 +48,7 @@ void HostDebug_StartNewGameOpening(void);
 void HostDebug_StartIntro(void);
 void HostDebug_StartWarpHub(int zone);
 void HostDebug_WarpToMap(int level);
+void HostDebug_StartTimeRecord(int mode);
 void HostDebug_StartStage(int zone, int act);
 void HostDebug_ListInteractables(int level);
 void HostDebug_MovePlayer(int x, int y);
@@ -155,6 +156,9 @@ static void LoadScript(const char *path)
         } else if (strcmp(what, "warp") == 0) {
             c->type = CMD_WARP;
             c->frames = (uint32_t)atoi(arg);
+        } else if (strcmp(what, "records") == 0) { // (the time records screen: 1 Time Attack, 2 Boss Time Attack)
+            c->type = CMD_TRS;
+            c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "spstage") == 0) {
             c->type = CMD_SPSTAGE;
             c->frames = (uint32_t)atoi(arg);
@@ -260,6 +264,15 @@ void Backend_EndFrame(void)
 {
     uint32_t f = Port_FrameCount(); // (just made)
     HostTasks(f);
+    {
+        static int weak = -1;
+        if (weak < 0)
+            weak = getenv("SA3HOST_WEAKBOSS") != NULL;
+        if (weak) {
+            extern void HostDebug_WeakBoss(void);
+            HostDebug_WeakBoss();
+        }
+    }
     if (sMeanFrom && f >= (unsigned)sMeanFrom) { // (SA3HOST_MEAN=n: each frame's mean colour from frame n, for one-frame jumps)
         extern GpuList gGpuList;
         unsigned long r = 0, g = 0, b = 0;
@@ -320,6 +333,9 @@ void Backend_EndFrame(void)
             break;
         case CMD_WARP:
             HostDebug_WarpToMap((int)c->frames);
+            break;
+        case CMD_TRS:
+            HostDebug_StartTimeRecord((int)c->frames);
             break;
         case CMD_NEWGAME:
             HostDebug_StartNewGameOpening();

@@ -174,6 +174,26 @@ index f425c69f..ebe9c75c 100644
 +#endif
  #endif // GUARD_SA3_CHARACTER_SELECT_H
 \ No newline at end of file
+diff --git a/include/game/save.h b/include/game/save.h
+index 3fa1b9ad..4d142967 100644
+--- a/include/game/save.h
++++ b/include/game/save.h
+@@ -102,6 +102,15 @@ typedef struct TimeRecords {
+     TimeRecord table[NUM_COURSE_ZONES][4][5]; // [Zone][Act][Rank]
+ } TimeRecords;
+ #endif
++#if PLATFORM_3DS && (GAME == GAME_SA3)
++// sa3-3ds: Boss Time Attack's Altar Emerald (zone 7, the save's table having
++// the 7 course zones only): its 5 ranks. PORT_TIME_RECORDS(zone, act): a
++// zone and act's ranks, Altar Emerald's whatever the act
++extern TimeRecord gPortFinalBossRecords[5];
++#define PORT_TIME_RECORDS(zone, act) ((zone) >= NUM_COURSE_ZONES ? gPortFinalBossRecords : LOADED_SAVE->timeRecords.table[zone][act])
++#else
++#define PORT_TIME_RECORDS(zone, act) (LOADED_SAVE->timeRecords.table[zone][act])
++#endif
+ 
+ // TODO: There are multiple kinds of SaveGame structs, figure out their use cases
+ //       Maybe struc_3000CF0 is the equivalent of struct SaveSectorData ?
 diff --git a/include/game/special_stage.h b/include/game/special_stage.h
 index 49251a54..3e5f1678 100644
 --- a/include/game/special_stage.h
@@ -1282,7 +1302,7 @@ index 32caf61c..38534d1b 100644
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
 diff --git a/src/game/code_1_3.c b/src/game/code_1_3.c
-index 18e60482..331b1473 100644
+index 18e60482..aafd9826 100644
 --- a/src/game/code_1_3.c
 +++ b/src/game/code_1_3.c
 @@ -22,6 +22,61 @@
@@ -1546,6 +1566,15 @@ index 18e60482..331b1473 100644
  
      if ((u32)strc->unk28D >= (u32)strc->unk28F) {
          gWinRegs[4] = 0x10;
+@@ -2117,7 +2231,7 @@ void sub_8055614(Strc_2A4_8053284 *strc)
+         }
+ 
+         for (rank = 0; rank < 5; rank++) {
+-            if (LOADED_SAVE->timeRecords.table[zone][act][rank].time > levelTimer) {
++            if (PORT_TIME_RECORDS(zone, act)[rank].time > levelTimer) {
+                 break;
+             }
+         }
 @@ -2138,6 +2252,9 @@ void sub_8055614(Strc_2A4_8053284 *strc)
      }
  }
@@ -1619,6 +1648,51 @@ index af6a7c8e..04a2ff90 100644
          arg0->s.oamBaseIndex = 0xFF;
          arg0->s.x = arg2;
          arg0->s.y = (s16)arg3;
+diff --git a/src/game/game.c b/src/game/game.c
+index 91ce0526..a659a129 100644
+--- a/src/game/game.c
++++ b/src/game/game.c
+@@ -35,6 +35,9 @@ void sub_802616C(u8 param0);
+ void Options_Language(u16 param0, void *vram, s32 param2, s32 param3);
+ 
+ extern u16 gMedalTimes[][2];
++#if PLATFORM_3DS
++TimeRecord gPortFinalBossRecords[5] = { [0 ... 4] = { PLAYERCHAR_NONE, PLAYERCHAR_NONE, MAX_COURSE_TIME } };
++#endif
+ 
+ void GameInit(void)
+ {
+@@ -290,20 +293,20 @@ NONMATCH("asm/non_matching/engine/sub_8000538.inc", void sub_8000538(u16 stageId
+     }
+ 
+     for (var_r6 = 0; var_r6 < 5; var_r6++) {
+-        if (LOADED_SAVE->timeRecords.table[zone][var_r5][var_r6].time > levelTimer) {
++        if (PORT_TIME_RECORDS(zone, var_r5)[var_r6].time > levelTimer) {
+             rank = var_r6;
+             for (var_ip = 0; var_r6 < 4; var_r6++, var_ip++) {
+-                LOADED_SAVE->timeRecords.table[zone][var_r5][(4 - var_ip)].character1
+-                    = LOADED_SAVE->timeRecords.table[zone][var_r5][(3 - var_ip)].character1;
+-                LOADED_SAVE->timeRecords.table[zone][var_r5][(4 - var_ip)].character2
+-                    = LOADED_SAVE->timeRecords.table[zone][var_r5][(3 - var_ip)].character2;
+-                LOADED_SAVE->timeRecords.table[zone][var_r5][(4 - var_ip)].time
+-                    = LOADED_SAVE->timeRecords.table[zone][var_r5][(3 - var_ip)].time;
++                PORT_TIME_RECORDS(zone, var_r5)[(4 - var_ip)].character1
++                    = PORT_TIME_RECORDS(zone, var_r5)[(3 - var_ip)].character1;
++                PORT_TIME_RECORDS(zone, var_r5)[(4 - var_ip)].character2
++                    = PORT_TIME_RECORDS(zone, var_r5)[(3 - var_ip)].character2;
++                PORT_TIME_RECORDS(zone, var_r5)[(4 - var_ip)].time
++                    = PORT_TIME_RECORDS(zone, var_r5)[(3 - var_ip)].time;
+             }
+ 
+-            LOADED_SAVE->timeRecords.table[zone][var_r5][rank].character1 = gPlayers[PLAYER_1].charFlags.character;
+-            LOADED_SAVE->timeRecords.table[zone][var_r5][rank].character2 = gPlayers[PLAYER_2].charFlags.character;
+-            LOADED_SAVE->timeRecords.table[zone][var_r5][rank].time = stageId;
++            PORT_TIME_RECORDS(zone, var_r5)[rank].character1 = gPlayers[PLAYER_1].charFlags.character;
++            PORT_TIME_RECORDS(zone, var_r5)[rank].character2 = gPlayers[PLAYER_2].charFlags.character;
++            PORT_TIME_RECORDS(zone, var_r5)[rank].time = stageId;
+             break;
+         }
+     }
 diff --git a/src/game/sa3/bosses/boss_5.c b/src/game/sa3/bosses/boss_5.c
 index 0a889920..5ddc5154 100644
 --- a/src/game/sa3/bosses/boss_5.c
@@ -2043,7 +2117,7 @@ index ba3910ef..e3b37dfe 100644
          DmaFill16(3, arg0, gBgOffsetsBuffer[0], 0x280);
      } else {
 diff --git a/src/game/sa3/bosses/boss_final.c b/src/game/sa3/bosses/boss_final.c
-index 77e7c620..ca54b093 100644
+index 77e7c620..92607e2f 100644
 --- a/src/game/sa3/bosses/boss_final.c
 +++ b/src/game/sa3/bosses/boss_final.c
 @@ -17,6 +17,81 @@
@@ -2166,7 +2240,20 @@ index 77e7c620..ca54b093 100644
                          boss->unk2 = 0;
                      } else {
                          boss->unk2 = 1;
-@@ -3145,7 +3234,11 @@ void Task_358_807F568(void)
+@@ -3066,7 +3155,12 @@ void Task_358_807F568(void)
+             boss->unkC = 100;
+             break;
+         case 100:
++#if PLATFORM_3DS
++            // (sa3-3ds: Boss Time Attack's Altar Emerald ends here, the extra boss not following)
++            if (CURRENT_GAME_MODE != GAME_MODE_BOSS_TIME_ATTACK && MetExtraBossEnableConditions()) {
++#else
+             if (MetExtraBossEnableConditions()) {
++#endif
+                 boss->unkC = 2000;
+             } else {
+                 boss->unkC = 1000;
+@@ -3145,7 +3239,11 @@ void Task_358_807F568(void)
              boss->unk8 -= 1;
              if (boss->unk8 == 0) {
                  gDispCnt |= 0x2000;
@@ -2178,7 +2265,7 @@ index 77e7c620..ca54b093 100644
                  gWinRegs[2] = WIN_RANGE(0, DISPLAY_HEIGHT);
                  gWinRegs[4] = 0x3C;
                  gWinRegs[5] = 0x1C;
-@@ -3179,7 +3272,11 @@ void Task_358_807F568(void)
+@@ -3179,7 +3277,11 @@ void Task_358_807F568(void)
                  var_r3 = 240;
              }
  
@@ -2190,7 +2277,7 @@ index 77e7c620..ca54b093 100644
          } break;
  
          case 2035:
-@@ -3198,7 +3295,11 @@ void Task_358_807F568(void)
+@@ -3198,7 +3300,11 @@ void Task_358_807F568(void)
                      }
                  }
              }
@@ -2202,7 +2289,7 @@ index 77e7c620..ca54b093 100644
              break;
          case 2040: {
              s32 r0;
-@@ -3220,7 +3321,11 @@ void Task_358_807F568(void)
+@@ -3220,7 +3326,11 @@ void Task_358_807F568(void)
                  var_r3 = 240;
              }
  
@@ -2214,7 +2301,7 @@ index 77e7c620..ca54b093 100644
          } break;
          case 2050: {
              boss->unk8 -= 1;
-@@ -3605,7 +3710,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+@@ -3605,7 +3715,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
              emeraldsCut->unk14 |= 0x10;
              if (I(player->qWorldX) >= (gCamera.x + DISPLAY_CENTER_X)) {
                  sub_807FB7C(0x64U);
@@ -2223,7 +2310,7 @@ index 77e7c620..ca54b093 100644
                  emeraldsCut->unk10 = 0x3CU;
                  emeraldsCut->unk12 = 530;
                  m4aSongNumStart(0x73U);
-@@ -3639,7 +3744,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+@@ -3639,7 +3749,7 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
  
          case 172:
              player->qWorldY += player->qSpeedAirY;
@@ -2232,7 +2319,7 @@ index 77e7c620..ca54b093 100644
                  return;
              }
              emeraldsCut->unk10 = 1U;
-@@ -3726,9 +3831,17 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
+@@ -3726,9 +3836,17 @@ void sub_1C0_808007C(AltarEmeraldCutsceneSuperSonic *emeraldsCut)
          case 250:
              player->qSpeedAirY -= 0x2A;
              player->qWorldY += player->qSpeedAirY;
@@ -2250,7 +2337,7 @@ index 77e7c620..ca54b093 100644
              break;
  
          case 601:
-@@ -3835,8 +3948,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
+@@ -3835,8 +3953,8 @@ void sub_1C0_8080548(AltarEmeraldCutsceneSuperSonic *arg0)
              arg0->unk2 = 0;
              arg0->unk8 = 0x7800;
              arg0->unk4 = arg0->unk8 * 4;
@@ -2261,7 +2348,7 @@ index 77e7c620..ca54b093 100644
              for (var_r5 = 0, var_r7 = 0; var_r5 < ARRAY_COUNT(arg0->unk1C); var_r5++) {
                  var_r0_2 = (COS(var_r7) * arg0->unk4) / 0x4000;
                  var_r0_3 = (SIN(var_r7) * arg0->unk8) / 0x4000;
-@@ -3903,10 +4016,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
+@@ -3903,10 +4021,10 @@ Task *CreateAltarEmeraldPostBossCutscene(u8 arg0)
      for (var_r4 = 0; var_r4 < ARRAY_COUNT(sceneEggman->unk14); var_r4++) {
          if (var_r4 != 2) {
              sceneEggman->unk14[var_r4].qWorld.x = Q(gCamera.x + DISPLAY_CENTER_X);
@@ -2275,7 +2362,7 @@ index 77e7c620..ca54b093 100644
          }
          sceneEggman->unk14[var_r4].unk8 = 0;
          sceneEggman->unk14[var_r4].unkC = 0;
-@@ -4219,7 +4332,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+@@ -4219,7 +4337,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
          case 1110:
              subStrc14_0->qWorld.x += subStrc14_0->unk8;
              subStrc14_0->qWorld.y += subStrc14_0->unkC;
@@ -2284,7 +2371,7 @@ index 77e7c620..ca54b093 100644
                  CreateScreenShake(0x800U, 0x40U, 0U, -1U, 0x91U);
                  m4aSongNumStart(VOICE__EGGMAN__OW);
                  subStrc14_0->unkC = -0x400;
-@@ -4232,7 +4345,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
+@@ -4232,7 +4350,7 @@ void sub_8080BD0(AltarEmeraldCutsceneEggmanEscape *arg0)
              if (arg0->unk2 != 0x300) {
                  arg0->unk2 -= 8;
              }
@@ -2293,7 +2380,7 @@ index 77e7c620..ca54b093 100644
                  subStrc14_0->unkC = 0;
                  subStrc14_0->unk18 = 1130;
              }
-@@ -4634,7 +4747,15 @@ void sub_8081898(void)
+@@ -4634,7 +4752,15 @@ void sub_8081898(void)
      sub_358_807C14C(boss);
      sub_80816C0(boss);
      if (I(p->qWorldX) > 1644) {
@@ -4789,6 +4876,184 @@ index 86fd92c7..9e2f7982 100644
  }
  
  u32 sub_808BFA0(OptionsMenu *options)
+diff --git a/src/game/sa3/options/time_record_screen.c b/src/game/sa3/options/time_record_screen.c
+index 7431b434..55e0df7c 100644
+--- a/src/game/sa3/options/time_record_screen.c
++++ b/src/game/sa3/options/time_record_screen.c
+@@ -7,6 +7,10 @@
+ #include "code_0_1.h"
+ #include "constants/songs.h"
+ #include "constants/tilemaps.h"
++#if PLATFORM_3DS
++#include "tilemap.h"
++#include "flags.h"
++#endif
+ 
+ typedef struct {
+     u8 chars[5][2];
+@@ -66,6 +70,15 @@ typedef struct {
+     /* 0x54C */ RecordData recordData[7][4];
+ } TimeRecordScreen; /* 0xBDC */
+ 
++#if PLATFORM_3DS
++// sa3-3ds: Boss Time Attack's Altar Emerald (zone 7) has its records here,
++// not in the task (made bigger, the task data didn't fit)
++static RecordData sPortFinalRecordData[4];
++#define TRS_RECORD(trs, zone, act) (*((zone) >= 7 ? &sPortFinalRecordData[act] : &(trs)->recordData[zone][act]))
++#else
++#define TRS_RECORD(trs, zone, act) ((trs)->recordData[zone][act])
++#endif
++
+ void sub_80947EC(TimeRecordScreen *trs);
+ void sub_8094924(TimeRecordScreen *trs);
+ void CreateTimeRecordScreen(u8 arg0);
+@@ -190,6 +203,12 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80947EC.inc", void sub_8094
+         trs->unk14 = 7;
+     } else if (LOADED_SAVE->unlockedZones > 7U) {
+         trs->unk14 = 7;
++#if PLATFORM_3DS
++        // sa3-3ds: Boss Time Attack (2, 4) after Altar Emerald is beaten
++        // (unlockedZones 9): its boss after Zone 7's
++        if ((trs->unk3 == 2 || trs->unk3 == 4) && LOADED_SAVE->unlockedZones >= 9)
++            trs->unk14 = 8;
++#endif
+     } else {
+         trs->unk14 = LOADED_SAVE->unlockedZones;
+     }
+@@ -233,7 +252,11 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_8094924.inc", void sub_8094
+     u8 act;
+     u8 zone;
+ 
++#if PLATFORM_3DS
++    for (zone = 0; zone < 8; zone++) {
++#else
+     for (zone = 0; zone < ARRAY_COUNT(LOADED_SAVE->timeRecords.table); zone++) {
++#endif
+         for (act = 0; act < ARRAY_COUNT(LOADED_SAVE->timeRecords.table[0]); act++) {
+             for (rank = 0; rank < ARRAY_COUNT(LOADED_SAVE->timeRecords.table[0][0]); rank++) {
+                 u16 allFrames;
+@@ -241,19 +264,19 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_8094924.inc", void sub_8094
+                 u16 digitSecs;
+                 u16 secs;
+                 u8 mins;
+-                trs->recordData[zone][act].chars[rank][0] = LOADED_SAVE->timeRecords.table[zone][act][rank].character1;
+-                trs->recordData[zone][act].chars[rank][1] = LOADED_SAVE->timeRecords.table[zone][act][rank].character2;
+-                allFrames = LOADED_SAVE->timeRecords.table[zone][act][rank].time;
++                TRS_RECORD(trs, zone, act).chars[rank][0] = PORT_TIME_RECORDS(zone, act)[rank].character1;
++                TRS_RECORD(trs, zone, act).chars[rank][1] = PORT_TIME_RECORDS(zone, act)[rank].character2;
++                allFrames = PORT_TIME_RECORDS(zone, act)[rank].time;
+                 digitFrames = Mod(allFrames, 60);
+                 secs = Div(allFrames, 60);
+                 mins = Div(secs, 60);
+                 digitSecs = (secs - (mins * 60));
+ 
+-                trs->recordData[zone][act].rankTimes[rank][4] = gUnknown_080CE4B2[digitFrames][1];
+-                trs->recordData[zone][act].rankTimes[rank][3] = gUnknown_080CE4B2[digitFrames][0];
+-                trs->recordData[zone][act].rankTimes[rank][2] = gUnknown_080CE438[digitSecs][1];
+-                trs->recordData[zone][act].rankTimes[rank][1] = gUnknown_080CE438[digitSecs][0];
+-                trs->recordData[zone][act].rankTimes[rank][0] = mins;
++                TRS_RECORD(trs, zone, act).rankTimes[rank][4] = gUnknown_080CE4B2[digitFrames][1];
++                TRS_RECORD(trs, zone, act).rankTimes[rank][3] = gUnknown_080CE4B2[digitFrames][0];
++                TRS_RECORD(trs, zone, act).rankTimes[rank][2] = gUnknown_080CE438[digitSecs][1];
++                TRS_RECORD(trs, zone, act).rankTimes[rank][1] = gUnknown_080CE438[digitSecs][0];
++                TRS_RECORD(trs, zone, act).rankTimes[rank][0] = mins;
+             }
+         }
+     }
+@@ -789,6 +812,11 @@ void Task_80954A8(void)
+             return;
+         } else if (unk3 == 2 || unk3 == 4) {
+             CURRENT_GAME_MODE = GAME_MODE_BOSS_TIME_ATTACK;
++#if PLATFORM_3DS
++            if (trs->unk1F == ZONE_FINAL) // (sa3-3ds: Altar Emerald: both its fights, as in the story)
++                WarpToMap(STAGE_ALTAR_EMERALD, 0);
++            else
++#endif
+             WarpToMap(LEVEL_INDEX(trs->unk1F, 7), 0);
+             gStageData.difficulty = 0;
+             return;
+@@ -1295,7 +1323,7 @@ void sub_8095EF4(TimeRecordScreen *trs)
+ 
+     for (var_r3 = 0; var_r3 < 5; var_r3++) {
+         var_r8 = 0;
+-        if (((u32)trs->recordData[unk1F][unk1E].chars[var_r3][0] > 4U) || (sp10 != 0)) {
++        if (((u32)TRS_RECORD(trs, unk1F, unk1E).chars[var_r3][0] > 4U) || (sp10 != 0)) {
+             sp10 = 1;
+             for (var_r4 = 0; var_r4 < 5; var_r4++) {
+                 if ((var_r4 == 1) || (var_r4 == 3)) {
+@@ -1308,7 +1336,7 @@ void sub_8095EF4(TimeRecordScreen *trs)
+             }
+         } else {
+             for (var_r4 = 0; var_r4 < 5; var_r4++) {
+-                sp8[var_r4] = trs->recordData[unk1F][unk1E].rankTimes[var_r3][var_r4];
++                sp8[var_r4] = TRS_RECORD(trs, unk1F, unk1E).rankTimes[var_r3][var_r4];
+                 s = &trs->spr194[1 + sp8[var_r4]];
+                 if ((var_r4 == 1) || (var_r4 == 3)) {
+                     var_r8 += 1;
+@@ -1351,8 +1379,8 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
+ 
+     sp4 = (language == 0) ? 0 : 1;
+     for (var_sb = 0; var_sb < 5; var_sb++) {
+-        temp_r7 = &trs->recordData[trs->unk1F][trs->unk1E].chars[var_sb][0];
+-        temp_r0 = trs->recordData[trs->unk1F][trs->unk1E].chars[var_sb][0];
++        temp_r7 = &TRS_RECORD(trs, trs->unk1F, trs->unk1E).chars[var_sb][0];
++        temp_r0 = TRS_RECORD(trs, trs->unk1F, trs->unk1E).chars[var_sb][0];
+         if (temp_r0 < NUM_CHARACTERS) {
+             temp_r2 = &trs->spr34C[temp_r0];
+             temp_r4 = ((s32)trs->unk78[var_sb].x >> 8) + 0x20;
+@@ -1371,7 +1399,7 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
+             temp_r2->frameFlags &= ~0x80;
+             DisplaySprite(temp_r2);
+ 
+-            temp_r2 = &trs->spr34C[trs->recordData[trs->unk1F][trs->unk1E].chars[var_sb][1]];
++            temp_r2 = &trs->spr34C[TRS_RECORD(trs, trs->unk1F, trs->unk1E).chars[var_sb][1]];
+             temp_r2->x = temp_r4_2 + 0x10;
+             temp_r2->y = (s16)((s32)*temp_r5 >> 8);
+             temp_r2->frameFlags &= ~0x80;
+@@ -1797,8 +1825,43 @@ void sub_8096790(TimeRecordScreen *trs)
+     DisplaySprite(s);
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the previews' map (TM_UNKNOWN_354) has Altar Emerald's (unused,
++// its 8th strip: rows 21 to 23) in colour bank 8, which the checkered
++// background (TM_UNKNOWN_353) has too, its own colours there: moved to bank
++// 3 (no map here uses it), with the previews' bank 8 colours
++#define PORT_FINAL_PREVIEW_BANK 3
++static void PortFinalPreviewColours(void)
++{
++    const Tilemap *tm = gTilemapsRef[TM_UNKNOWN_354];
++    u16 *layout = (u16 *)BG_SCREEN_ADDR(14);
++    bool32 changed = FALSE;
++    s32 i, x, y;
++
++    for (i = 0; i < 16; i++) {
++        u16 c = tm->palette[8 * 16 + i];
++        if (gBgPalette[PORT_FINAL_PREVIEW_BANK * 16 + i] != c) {
++            gBgPalette[PORT_FINAL_PREVIEW_BANK * 16 + i] = c;
++            changed = TRUE;
++        }
++    }
++    if (changed)
++        gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
++    for (y = 21; y < 24; y++)
++        for (x = 0; x < 32; x++) {
++            u16 e = layout[y * 32 + x];
++            if ((e >> 12) == 8)
++                layout[y * 32 + x] = (e & 0x0FFF) | (PORT_FINAL_PREVIEW_BANK << 12);
++        }
++}
++#endif
++
+ void sub_80967DC(TimeRecordScreen *trs)
+ {
++#if PLATFORM_3DS
++    if (trs->unk14 > 7)
++        PortFinalPreviewColours();
++#endif
+     Sprite *s = &trs->spr16C;
+     s->x = I(trs->unk30) + 25;
+     s->y = I(trs->unk34);
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
 index be31742c..eca8aa0e 100644
 --- a/src/game/sa3/special_stage.c
@@ -6367,7 +6632,7 @@ index b47e73d7..48500df3 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..fcbdb49f 100644
+index 314b5e5f..68f81f74 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -6396,7 +6661,21 @@ index 314b5e5f..fcbdb49f 100644
          p->layer = gPlayers[p->charFlags.partnerIndex].layer;
      }
  
-@@ -9484,8 +9501,11 @@ void sub_800FABC(Player *p)
+@@ -1834,7 +1851,12 @@ void Player_8005E80(Player *p)
+             var_r0 = gStageData.act - 3;
+         }
+ 
+-        if (LOADED_SAVE->timeRecords.table[zone][var_r0][0].time > gStageData.levelTimer) {
++#if PLATFORM_3DS
++        if (zone == ZONE_FINAL) // (sa3-3ds: Boss Time Attack's Altar Emerald: its act's music, as in the story)
++            sub_8003DF0(MUS_FINAL_CLEAR);
++        else
++#endif
++        if (PORT_TIME_RECORDS(zone, var_r0)[0].time > gStageData.levelTimer) {
+             sub_8003DF0(MUS_TIME_ATTACK_CLEAR_2);
+         } else {
+             sub_8003DF0(MUS_TIME_ATTACK_CLEAR_1);
+@@ -9484,8 +9506,11 @@ void sub_800FABC(Player *p)
              var_r0 = gCamera.x + 8;
              goto block_15;
          }
@@ -6410,7 +6689,7 @@ index 314b5e5f..fcbdb49f 100644
          block_15:
              p->qWorldX = var_r0 << 8;
          }
-@@ -9494,7 +9514,7 @@ void sub_800FABC(Player *p)
+@@ -9494,7 +9519,7 @@ void sub_800FABC(Player *p)
              p->qWorldY = Q(gCamera.y + 8);
              return;
          }
@@ -6419,7 +6698,7 @@ index 314b5e5f..fcbdb49f 100644
              p->qWorldY = Q(gCamera.y + DISPLAY_HEIGHT);
          }
      }
-@@ -12895,6 +12915,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
+@@ -12895,6 +12920,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
      if (!(p->charFlags.character == CREAM || p->charFlags.character == TAILS)) {
          return;
      }
@@ -6435,7 +6714,7 @@ index 314b5e5f..fcbdb49f 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -13439,9 +13468,53 @@ void Player_8014550(Player *p)
+@@ -13439,9 +13473,53 @@ void Player_8014550(Player *p)
      }
  }
  
@@ -6489,7 +6768,7 @@ index 314b5e5f..fcbdb49f 100644
          if (p->charFlags.anim0 != 0x66) {
              if (p->framesInvulnerable > 0) {
                  p->framesInvulnerable--;
-@@ -14011,6 +14084,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14089,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -6547,7 +6826,7 @@ index 314b5e5f..fcbdb49f 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14144,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14149,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -6556,7 +6835,7 @@ index 314b5e5f..fcbdb49f 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22537,22 @@ void Task_801FCD8()
+@@ -22411,12 +22542,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -6581,7 +6860,7 @@ index 314b5e5f..fcbdb49f 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22633,22 @@ void Task_801FED0()
+@@ -22497,12 +22638,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -6606,7 +6885,7 @@ index 314b5e5f..fcbdb49f 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22715,22 @@ void Task_8020038(void)
+@@ -22569,12 +22720,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  

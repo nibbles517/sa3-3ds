@@ -219,3 +219,71 @@ void HostDebug_PrintOam(void)
                o[0] >> 14, o[1] & 0x1FF, o[1] >> 14, o[2] & 0x3FF, gPortOamY[i]);
     }
 }
+
+// The time records screen (time_record_screen.c) as Time Attack (1) or Boss
+// Time Attack (2) opens it after the character select: every zone unlocked
+#include "game/save.h"
+#include "game/game.h"
+extern void CreateTimeRecordScreen(u8 arg0);
+void HostDebug_StartTimeRecord(int mode)
+{
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    LOADED_SAVE->unlockedZones = 9;
+    for (int i = 0; i < 9; i++)
+        LOADED_SAVE->unlockedStages[i] = 0x3F;
+    LOADED_SAVE->unlockFlags |= UNLOCK_FLAG__BOSS_TIME_ATTACK;
+    CURRENT_GAME_MODE = mode == 2 ? GAME_MODE_BOSS_TIME_ATTACK : GAME_MODE_TIME_ATTACK;
+    gStageData.playerIndex = PLAYER_1; // (as the character select leaves them: Sonic and Tails)
+    gPlayers[PLAYER_1].callback = NULL;
+    gPlayers[PLAYER_1].charFlags.partnerIndex = 1;
+    gPlayers[PLAYER_1].charFlags.character = 0;
+    gPlayers[PLAYER_1].charFlags.someIndex = 1;
+    gPlayers[PLAYER_2].callback = NULL;
+    gPlayers[PLAYER_2].charFlags.partnerIndex = 0;
+    gPlayers[PLAYER_2].charFlags.character = 1;
+    gPlayers[PLAYER_2].charFlags.someIndex = 2;
+    gPlayers[PLAYER_3].callback = NULL;
+    gPlayers[PLAYER_3].charFlags.someIndex = 0;
+    gPlayers[PLAYER_4].callback = NULL;
+    gPlayers[PLAYER_4].charFlags.someIndex = 0;
+    CreateTimeRecordScreen((u8)mode);
+}
+
+// SA3HOST_WEAKBOSS: Altar Emerald's bosses (Gemerl, then Hyper Eggrobo) down
+// to their last hit, for testing what follows their defeat
+#include "game/sa3/bosses/gemerl.h"
+extern void TaskDestructor_Gemerl(Task *t);
+extern void TaskDestructor_HyperEggRobo(Task *t);
+extern void sub_8067590(Gemerl *gemerl);
+extern void sub_8068AAC(Gemerl *gemerl);
+extern void sub_807F434(void *boss);
+void HostDebug_WeakBoss(void) // (each boss, 400 frames after it is made: its last hit)
+{
+    static Task *seen;
+    static TaskDestructor seenDtor;
+    static int age;
+    Task *t = gStageData.taskBoss;
+    if (t == NULL || t != seen || t->dtor != seenDtor) {
+        seen = t;
+        seenDtor = t ? t->dtor : NULL;
+        age = 0;
+        return;
+    }
+    ++age;
+    if (t->dtor == TaskDestructor_Gemerl && age == 400) {
+        Gemerl *g = TASK_DATA(t);
+        g->unk20 = 1;
+        g->unk21 = 0;
+        printf("weakboss: Gemerl hit\n");
+        sub_8068AAC(g);
+        sub_8067590(g);
+    } else if (t->dtor == TaskDestructor_HyperEggRobo && age == 1500) { // (once in its fight)
+        u8 *lives = TASK_DATA(t); // (HyperEggRobo's first field)
+        *lives = 1;
+        printf("weakboss: Hyper Eggrobo hit\n");
+        sub_807F434(TASK_DATA(t));
+    }
+}
