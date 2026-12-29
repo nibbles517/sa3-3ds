@@ -51,6 +51,16 @@ static inline int MapEntry(const BgCache *c, int tx, int ty)
 #define BIT_SET(p, b) __atomic_fetch_or((p), (b), __ATOMIC_RELEASE)
 #define BIT_CLEAR(p, b) __atomic_fetch_and((p), ~(b), __ATOMIC_RELEASE)
 
+// sa3-3ds: while a frame to be listed is described (gBgCacheDeferPal: by
+// one core), the tiles decoded this frame with colour numbers, by their map
+// entry (DEC_SAME slots per cache, another generation's empty): one of the
+// same entry is the same picture (the same tile data, VRAM as it is this
+// frame), copied from it. Cyber Track's tile animations had a few hundred
+// tiles a frame decoded again, mostly a few kinds repeated.
+#define DEC_SAME 128
+static struct { uint32_t gen; uint16_t entry, pos; } sDecSame[4][DEC_SAME];
+static uint32_t sDecSameGen = 1;
+
 void BgCache_Decode(BgCache *c, int tx, int ty)
 {
     int e = MapEntry(c, tx, ty);
@@ -58,6 +68,47 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
     uint8_t *dsti = &c->idx[ty * 8 * BGC_STRIDE + tx * 8];
     unsigned rows = 0; // 2 bits per row: 0 clear, 1 some, 2 opaque
     unsigned dPx = 0, dIdx = 0; // (whether the tile's pixels, colour numbers changed: the GPU's texture)
+    int noPx = 0; // (below: the colours not made)
+
+    if (gBgCacheDeferPal && c->indexOk && e >= 0 && !(PMD_WIDE_HACKS && c->wideMap && e == PORT_WIDE_BLACK)) {
+        unsigned h = (((unsigned)e * 0x9E37u) >> 9) & (DEC_SAME - 1);
+        int slot = -1;
+        for (int n = 0; n < 8; n++, h = (h + 1) & (DEC_SAME - 1)) {
+            if (sDecSame[c - gBgCache][h].gen != sDecSameGen) {
+                slot = (int)h;
+                break;
+            }
+            if (sDecSame[c - gBgCache][h].entry == (uint16_t)e
+                && c->entry[sDecSame[c - gBgCache][h].pos] == (uint16_t)e) { // (still that one's)
+                int pos = sDecSame[c - gBgCache][h].pos, sx = pos & 63, sy = pos >> 6;
+                const uint16_t *spx = &c->px[sy * 8 * BGC_STRIDE + sx * 8];
+                const uint8_t *sidx = &c->idx[sy * 8 * BGC_STRIDE + sx * 8];
+                int sw = sx >> 5;
+                uint32_t sbit = 1u << (sx & 31);
+                for (int r = 0; r < 8; r++) {
+                    uint32_t o0, o1, n0, n1;
+                    memcpy(&o0, &dsti[r * BGC_STRIDE], 4);
+                    memcpy(&o1, &dsti[r * BGC_STRIDE + 4], 4);
+                    memcpy(&n0, &sidx[r * BGC_STRIDE], 4);
+                    memcpy(&n1, &sidx[r * BGC_STRIDE + 4], 4);
+                    dIdx |= (o0 ^ n0) | (o1 ^ n1);
+                    memcpy(&dsti[r * BGC_STRIDE], &sidx[r * BGC_STRIDE], 8);
+                    memcpy(&dst[r * BGC_STRIDE], &spx[r * BGC_STRIDE], 16);
+                    int y = sy * 8 + r;
+                    unsigned st = (c->full[y][sw] & sbit) ? 2 : (c->any[y][sw] & sbit) ? 1 : 0;
+                    rows |= st << (r * 2);
+                }
+                // (as it was decoded: its colours made, or not)
+                noPx = (c->recolor[sy][sw] & sbit) != 0;
+                goto bits;
+            }
+        }
+        if (slot >= 0) { // (noted: decoded below)
+            sDecSame[c - gBgCache][slot].gen = sDecSameGen;
+            sDecSame[c - gBgCache][slot].entry = (uint16_t)e;
+            sDecSame[c - gBgCache][slot].pos = (uint16_t)(ty * 64 + tx);
+        }
+    }
 
     if (e < 0 || (PMD_WIDE_HACKS && c->wideMap && e == PORT_WIDE_BLACK)) {
         uint16_t v = e < 0 ? TRANSPARENT : 0; // (the wide map's black: opaque)
@@ -81,6 +132,12 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
         // 4-7, in the screen's order), then their colours
         unsigned bank = (me >> 12) << 4;
         int vflip = (me & 0x800) != 0, cmpPx = !c->indexOk; // (the pixels only matter to the GPU without indexOk)
+        // (sa3-3ds: a frame to be listed, colour numbers: only those made, the
+        // GPU's textures are coloured from them; the lines, if this frame or
+        // a later one is drawn here, look the colours up, byIndex, recolor,
+        // until made again. Cyber Track's palette animations had most of a
+        // frame's tiles decoded or recoloured just for colours not used.)
+        noPx = c->indexOk && gBgCacheDeferPal;
         const int color256 = c->color256;
         const unsigned base = c->charBase + (color256 ? tile * 64 : tile * 32);
         const uint16_t *pair = sNibPair[bank >> 4]; // (16 colours: each byte, two pixels)
@@ -120,6 +177,22 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
             dIdx |= (o0 ^ lo) | (o1 ^ hi);
             memcpy(pi, &lo, 4);
             memcpy(pi + 4, &hi, 4);
+            rows |= st << (r * 2);
+            if (noPx) { // (only which are clear, TRANSPARENT: the list's checks, gpulist.c)
+                if (st != 1) {
+                    uint32_t v = st ? 0 : TRANSPARENT * 0x10001u;
+                    memcpy(px, &v, 4);
+                    memcpy(px + 2, &v, 4);
+                    memcpy(px + 4, &v, 4);
+                    memcpy(px + 6, &v, 4);
+                }
+                else
+                    for (int i = 0; i < 8; i++) {
+                        unsigned n = (i < 4 ? lo >> (i * 8) : hi >> ((i - 4) * 8)) & 0xFF;
+                        px[i] = n ? 0 : TRANSPARENT; // (a clear pixel's number: 0, sNibPair)
+                    }
+                continue;
+            }
             uint32_t p0 = t32[lo & 0xFF] | (t32[(lo >> 8) & 0xFF] << 16);
             uint32_t p1 = t32[(lo >> 16) & 0xFF] | (t32[lo >> 24] << 16);
             uint32_t p2 = t32[hi & 0xFF] | (t32[(hi >> 8) & 0xFF] << 16);
@@ -133,9 +206,9 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
             memcpy(px + 2, &p1, 4);
             memcpy(px + 4, &p2, 4);
             memcpy(px + 6, &p3, 4);
-            rows |= st << (r * 2);
         }
     }
+bits:
     // The row bits
     int w = tx >> 5;
     uint32_t bit = 1u << (tx & 31);
@@ -150,7 +223,13 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
         else BIT_CLEAR(&c->full[y][w], bit);
     }
     c->entry[ty * 64 + tx] = (uint16_t)e;
-    BIT_CLEAR(&c->recolor[ty][w], bit);
+    if (noPx) { // (the colours made when not listing: PrepCatchUp, a pass over all)
+        BIT_SET(&c->recolor[ty][w], bit);
+        c->byIndex = 1;
+        c->catchUp = 0;
+    }
+    else
+        BIT_CLEAR(&c->recolor[ty][w], bit);
     BIT_CLEAR(&c->todo[ty][w], bit);
     // The GPU's texture: made from the colour numbers (indexOk), else the
     // pixels; a tile decoded again as it was (an animation rewriting the
@@ -620,7 +699,9 @@ static void PrepCatchUp(int bg)
     BgCache *c = &gBgCache[bg];
     // After a fade: the colours made again a few tile rows a frame (not
     // all on the first frame after it); the lines look them up until then.
-    if (c->byIndex && !sPrepBg[bg].fade) {
+    // (sa3-3ds: not while frames are listed: the colours aren't used, the
+    // lines, for a frame drawn here, look them up)
+    if (c->byIndex && !sPrepBg[bg].fade && !gBgCacheDeferPal) {
         int budget = 128; // tiles a frame (no more than a fade frame costs)
         while (budget > 0 && c->catchUp < c->tilesH) {
             int ty = (c->catchStart + c->catchUp++) & (c->tilesH - 1);
@@ -667,6 +748,10 @@ static void PrepUnit(int u)
 // take its parts: BgCache_PrepareWork; BgCache_PrepareWait: all done)
 void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg)
 {
+    if (++sDecSameGen == 0) { // (BgCache_Decode: none decoded yet this frame)
+        memset(sDecSame, 0, sizeof(sDecSame));
+        sDecSameGen = 1;
+    }
     sPrepPal = pal;
     sPrepWide = wbg;
     sPrep.regs = regs;
