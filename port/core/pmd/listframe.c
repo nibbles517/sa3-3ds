@@ -181,7 +181,10 @@ int Ppu_ListZoom(int n, int x, int y, int w, int h, int zoomObj)
     l->rect[1] = l->zoomDst[1];
     l->rect[2] = (int16_t)(l->zoomDst[0] + w * n);
     l->rect[3] = (int16_t)(l->zoomDst[1] + h * n);
-    l->outside = 0;
+    // (past it: the colour Ppu_ListSetRect gave, the framed view's fill
+    // (black without it), as the renderer's fill after its zoom: the fade
+    // after Nonaggression's clear, the whole screen's, not a GBA-sized
+    // picture's)
     return 1;
 }
 

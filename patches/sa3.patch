@@ -2544,7 +2544,7 @@ index 8bfa36d0..92a5c809 100644
      u32 sp0 = 0;
      u32 sp4 = 0;
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491b..58922193 100644
+index 77c1491b..8e6cae50 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -726,6 +726,15 @@ u8 *sub_80A45B4(u8 *param0, u8 *vram)
@@ -2637,15 +2637,15 @@ index 77c1491b..58922193 100644
 +#if PLATFORM_3DS
 +    // (sa3-3ds: the framed view: the sky as the Altar Emerald stage shows it,
 +    // its map's top at the wide screen's top, the lines above the GBA's
-+    // screen the map's rows above it)
-+    gBgScrollRegs[0][1] = (DISPLAY_HEIGHT_MAX - 160) / 2;
++    // screen the map's rows above it; the GBA's picture at the bottom, below)
++    gBgScrollRegs[0][1] = DISPLAY_HEIGHT_MAX - 160;
 +    PORT_FRAMED_BG(0, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_WRAP));
 +    // (the scene at the screen's bottom, as the Altar Emerald fight has it,
 +    // its sprites shown past the GBA screen's sides: the ground's blocks
 +    // carried on there, sub_80A72F4; the rest are still left out wholly
 +    // past them, as DisplaySprite has it)
 +    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
-+    gPortFramedOy = -1; // (in the middle of the screen)
++    gPortFramedOy = DISPLAY_HEIGHT_MAX - 160; // (at the screen's bottom: the ground there, no sky under it)
 +#endif
  }
  
@@ -5210,7 +5210,7 @@ index 7431b434..08a6eb51 100644
      s->x = I(trs->unk30) + 25;
      s->y = I(trs->unk34);
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
-index be31742c..eca8aa0e 100644
+index be31742c..ce574a46 100644
 --- a/src/game/sa3/special_stage.c
 +++ b/src/game/sa3/special_stage.c
 @@ -1,3 +1,4 @@
@@ -5218,7 +5218,16 @@ index be31742c..eca8aa0e 100644
  #include "global.h"
  #include "core.h"
  #include "trig.h"
-@@ -324,6 +325,19 @@ void sub_80B1D30(void)
+@@ -319,11 +320,28 @@ void sub_80B1AF4(s16 character, s16 zone, u8 collectedEmeralds)
+     temp_r2->unk8E1 = (s8)(temp_r1 + ((s32)(0x9F - temp_r1) >> 1));
+ }
+ 
++#if PLATFORM_3DS
++void Port_FramedPictureOff(int off); // (port/core/view.c)
++#endif
++
+ void sub_80B1D30(void)
+ {
      gDispCnt = 0x1C42;
      gBgCntRegs[2] = 0xD086;
      gBgCntRegs[3] = 0x1C80;
@@ -5238,7 +5247,32 @@ index be31742c..eca8aa0e 100644
      gBldRegs.bldCnt = 0xAF;
      gBldRegs.bldY = 0x10;
      gBgScrollRegs[2][0] = 0;
-@@ -1104,6 +1118,78 @@ void sub_80B2EFC(Arg2Task0 *strc)
+@@ -380,6 +398,14 @@ void Task_8E8_80B1E34(void)
+ 
+     switch (strc->unk8BE) {
+         case 0: {
++#if PLATFORM_3DS
++            // (sa3-3ds: the play at the GBA's size, from here (the screen
++            // wholly white, the fade from it starting) to its end's fade to
++            // white: port/core/view.c; its floor's lines past the GBA's not
++            // drawn, BG2 as the hardware has it)
++            Port_FramedPictureOff(1);
++            gBgCntRegs[2] &= ~BGCNT_WRAP;
++#endif
+             strc->task8 = sub_80B33D0(strc);
+             strc->unk8E4 = gUnknown_03001EA0;
+             strc->taskC = sub_80B48A4(strc);
+@@ -519,6 +545,9 @@ void Task_SpStage8E8_Destroy(void)
+         TaskDestroy(strc->task10);
+         strc->task10 = NULL;
+     }
++#if PLATFORM_3DS
++    Port_FramedPictureOff(0); // (sa3-3ds: the results, or the next stage's "SPECIAL STAGE!", framed again; the screen white)
++#endif
+     if (gStageData.unkD == 0) {
+         var_r4 = 0;
+         if (strc->ringsRequired <= strc->unk8C0) {
+@@ -1104,6 +1133,78 @@ void sub_80B2EFC(Arg2Task0 *strc)
      sub_80B33CC(strc);
  }
  
@@ -5317,7 +5351,7 @@ index be31742c..eca8aa0e 100644
  void Task_80B3080(void)
  {
      s32 sp10;
-@@ -1157,6 +1243,9 @@ void Task_80B3080(void)
+@@ -1157,6 +1258,9 @@ void Task_80B3080(void)
          pBgAffine->bg2pd = 0x100;
          temp_r0_4 = ((s32)(120 - var_r6) >> 2) + 60;
          gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
@@ -5327,7 +5361,7 @@ index be31742c..eca8aa0e 100644
  
          var_r4 = 90 - temp_r0_4;
          var_r6 = 0;
-@@ -1199,6 +1288,7 @@ void Task_80B3080(void)
+@@ -1199,6 +1303,7 @@ void Task_80B3080(void)
              /* bg2pb */ *ioDataS16++ = (s16)((s32)(sp10 * temp_r2_2) >> 0x10);
              /* bg2pc */ *ioDataS16++ = (s16)((s32)(temp_r2_2 * temp_r3) >> 0x10);
              /* bg2pd */ *ioDataS16++ = (s16)temp_r1_4;
@@ -5335,7 +5369,7 @@ index be31742c..eca8aa0e 100644
          }
  #endif
          temp_r3_2 = (s32)(v) >> 0x10;
-@@ -1215,6 +1305,19 @@ void Task_80B3080(void)
+@@ -1215,6 +1320,19 @@ void Task_80B3080(void)
          var_r6++;
          var_r4_2++;
      }
@@ -5355,7 +5389,7 @@ index be31742c..eca8aa0e 100644
  }
  
  void sub_80B3290(void)
-@@ -3537,6 +3640,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
+@@ -3537,6 +3655,80 @@ void sub_80B6778(SpStgContext *arg0, s32 *arg1)
      }
  }
  
@@ -5436,7 +5470,7 @@ index be31742c..eca8aa0e 100644
  // (58.02%) https://decomp.me/scratch/JZSdj
  NONMATCH("asm/non_matching/game/sa3/spstg__sub_80B67C4.inc",
           s16 sub_80B67C4(Strc_8E2EF8C_2 *arg0, Strc_8E2EF8C_3 *arg1, SpStgContext *arg2, s32 arg3))
-@@ -3624,6 +3801,7 @@ block_15:
+@@ -3624,6 +3816,7 @@ block_15:
      return 0;
  }
  END_NONMATCH
@@ -5444,7 +5478,7 @@ index be31742c..eca8aa0e 100644
  
  void sub_8E8_80B69B4(Sprite *s)
  {
-@@ -3937,8 +4115,26 @@ void sub_80B7074(void)
+@@ -3937,8 +4130,26 @@ void sub_80B7074(void)
          }
          s->x = x;
          s->y = y;

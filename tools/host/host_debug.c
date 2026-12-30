@@ -255,6 +255,7 @@ void HostDebug_StartTimeRecord(int mode)
 // SA3HOST_WEAKBOSS: Altar Emerald's bosses (Gemerl, then Hyper Eggrobo) down
 // to their last hit, for testing what follows their defeat
 #include "game/sa3/bosses/gemerl.h"
+#include "game/sa3/bosses/boss_extra.h"
 extern void TaskDestructor_Gemerl(Task *t);
 extern void TaskDestructor_HyperEggRobo(Task *t);
 extern void sub_8067590(Gemerl *gemerl);
@@ -280,6 +281,11 @@ void HostDebug_WeakBoss(void) // (each boss, 400 frames after it is made: its la
         printf("weakboss: Gemerl hit\n");
         sub_8068AAC(g);
         sub_8067590(g);
+    } else if (t->dtor == TaskDestructor_878_8081D64 && age == 900) { // (Nonaggression: its last hit)
+        UltimateGemerl *b = TASK_DATA(t);
+        b->lives = 1;
+        printf("weakboss: Ultimate Gemerl hit\n");
+        sub_878_80854B8(b, 1);
     } else if (t->dtor == TaskDestructor_HyperEggRobo && age == 1500) { // (once in its fight)
         u8 *lives = TASK_DATA(t); // (HyperEggRobo's first field)
         *lives = 1;

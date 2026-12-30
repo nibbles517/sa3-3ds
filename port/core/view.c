@@ -123,6 +123,17 @@ void Port_ChooseCenteredSceneView(int gameMode)
     gPortSceneOffsetY = (gPortDisplayHeight - 160) / 2;
 }
 
+// The framed view turned off (on: 0) and on again within a scene: the
+// Special Stage's play at the GBA's size (its rings and objects are laid out
+// for the GBA's screen, its floor carried on past it showed them appearing
+// from nowhere), its "SPECIAL STAGE!" and results framed (special_stage.c)
+void Port_FramedPictureOff(int off)
+{
+    if (gPortWideView)
+        return;
+    gPortFramedView = !off && sWideWanted;
+}
+
 void Port_ClearSceneOffset(void) { gPortSceneOffsetX = gPortSceneOffsetY = 0; }
 
 bool Port_ToggleWideView(void)
