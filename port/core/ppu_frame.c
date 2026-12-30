@@ -345,6 +345,54 @@ void BgCache_Warm(int budget);
 void BgCache_HelpArm(int bg); // (sa3-3ds: the other core's help, pmd/bgcache.c)
 void BgCache_Help(int rowsMax);
 void BgCache_HelpFinish(void);
+void BgCache_HelpArm(int bg);
+void BgCache_HelpArmRows(int bg, int top, int rows);
+void BgCache_TodoCount(int n[4]);
+extern struct BgCache *gBgCacheHelp;
+
+// sa3-3ds: a new screen's first frame (many more of its backgrounds' tiles
+// to be decoded than after the last frame's lines; not one of a run of such
+// frames, as Cyber Track's tile animations make every few frames): the
+// other core helps with the cache with the most, its rows on the screen
+// (bgcache.c: BgCache_HelpArmRows; after it lists the sprites), and the
+// frame pacing doesn't count the frames it makes late towards every other
+// frame (3ds/main.c: gPortColdFrames)
+#define COLD_TILES 300
+unsigned int gPortColdFrames;
+static int sTodoAfter[4]; // (each cache's, after the last drawn frame's lines and warming)
+static void ColdFrame(const uint8_t *regs, int oy, int outH)
+{
+    static uint32_t sLastBig = 0x80000000u;
+    int n[4], all = 0, bg = -1, most = 0;
+    BgCache_TodoCount(n);
+    for (int b = 0; b < 4; b++) {
+        int d = n[b] - sTodoAfter[b];
+        if (d <= 0)
+            continue;
+        all += d;
+        if (d > most)
+            most = d, bg = b;
+    }
+    if (all < COLD_TILES)
+        return;
+    uint32_t f = Port_FrameCount(), last = sLastBig;
+    sLastBig = f;
+    if (f - last <= 30)
+        return; // (a run of them)
+    gPortColdFrames++;
+    if (gBgCacheHelp != NULL || !gBgCacheDeferPal || most < COLD_TILES / 2)
+        return;
+    uint16_t dispcnt, vofs16;
+    memcpy(&dispcnt, &regs[0], 2);
+    memcpy(&vofs16, &regs[0x12 + 4 * bg], 2);
+    int mode = dispcnt & 7;
+    int affine = (mode == 1 && bg == 2) || (mode == 2 && bg >= 2);
+    int vofs = vofs16 & 0x1FF;
+    if (affine)
+        BgCache_HelpArmRows(bg, 0, 64);
+    else
+        BgCache_HelpArmRows(bg, (vofs - oy) >> 3, outH / 8 + 2);
+}
 int gPortHelpTest; // (sa3-3ds: the host's: BgCache_Help here, that many rows, before the lines are described)
 void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
 void BgCache_PrepareWork(void);
@@ -600,8 +648,10 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     // (sa3-3ds: the cache given to the other core: the lines described after
     // the interrupts, from their saved registers; else as they run)
     int twoPhase = __atomic_load_n(&sPrepJob, __ATOMIC_ACQUIRE) != 0 && sListOk;
-    if (!twoPhase)
+    if (!twoPhase) {
         PrepareJobFinish();
+        ColdFrame((const uint8_t *)REG_BASE, framed || bars ? oy : 0, outH);
+    }
     // (sa3-3ds: the framed and letterboxed views' lines, the GBA screen's
     // and those above and below it: described after, from their registers)
     int describeAfter = sListOk && (twoPhase || framed || bars);
@@ -707,8 +757,10 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
     }
     if (describeAfter) { // (sa3-3ds: the cache prepared (waited for: the other core's), the lines described)
         uint64_t tw = ticks ? ticks() : 0;
-        if (twoPhase)
+        if (twoPhase) {
             PrepareJobFinish();
+            ColdFrame(sPrepRegs, framed || bars ? oy : 0, outH);
+        }
         if (gPortHelpTest) // (the host's test: the other core's help, here first)
             BgCache_Help(gPortHelpTest);
         uint64_t tx = ticks ? ticks() : 0;
@@ -1061,6 +1113,7 @@ end:
     BgCache_HelpFinish();
     if (!dump)
         BgCache_Warm(WARM_TILES);
+    BgCache_TodoCount(sTodoAfter); // (ColdFrame's, next frame)
     if (gPortBlackFrames > 0) {
         gPortBlackFrames--;
         memset(out, 0, (size_t)outW * outH * sizeof(*out));

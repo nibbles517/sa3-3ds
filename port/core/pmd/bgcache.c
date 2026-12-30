@@ -283,15 +283,28 @@ void BgCache_Warm(int budget)
 BgCache *gBgCacheHelp;
 uint32_t gBgCacheHelpBusy[64][2];
 static int sHelpState; // (0 none, 1 armed, 2 done, 3 not taken, 4 helping)
+// (sa3-3ds: a new screen's first frame's help: rows sHelpTop on, sHelpRows
+// of them (0: Cyber Track's, all of them from the bottom), from the last up;
+// stopped (sHelpStop) once the lines are described, the rest left as the
+// lines' core leaves those it didn't need)
+static int sHelpTop, sHelpRows, sHelpStop;
 
-void BgCache_HelpArm(int bg)
+void BgCache_HelpArmRows(int bg, int top, int rows)
 {
     gBgCacheHelp = NULL;
     __atomic_store_n(&sHelpState, 0, __ATOMIC_RELAXED);
     if (bg < 0 || !gBgCache[bg].valid)
         return;
     gBgCacheHelp = &gBgCache[bg];
+    sHelpTop = top;
+    sHelpRows = rows > gBgCacheHelp->tilesH ? gBgCacheHelp->tilesH : rows;
+    __atomic_store_n(&sHelpStop, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&sHelpState, 1, __ATOMIC_RELEASE);
+}
+
+void BgCache_HelpArm(int bg)
+{
+    BgCache_HelpArmRows(bg, 0, 0);
 }
 
 void BgCache_Help(int rowsMax)
@@ -300,10 +313,16 @@ void BgCache_Help(int rowsMax)
     if (!__atomic_compare_exchange_n(&sHelpState, &expect, 4, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return;
     BgCache *c = gBgCacheHelp;
-    for (int ty = c->tilesH - 1, n = 0; ty >= 0 && n < rowsMax; ty--, n++)
+    int rows = sHelpRows, last = sHelpTop + sHelpRows - 1;
+    if (rows > 0)
+        rowsMax = rows;
+    for (int n = 0; n < rowsMax && n < c->tilesH; n++) {
+        int ty = rows > 0 ? (last - n) & (c->tilesH - 1) : c->tilesH - 1 - n;
         for (int w = 0; w * 32 < c->tilesW; w++) {
             uint32_t bits = __atomic_load_n(&c->todo[ty][w], __ATOMIC_ACQUIRE);
             for (; bits; bits &= bits - 1) {
+                if (rows > 0 && __atomic_load_n(&sHelpStop, __ATOMIC_ACQUIRE))
+                    goto done;
                 uint32_t bit = bits & -bits;
                 __atomic_fetch_or(&gBgCacheHelpBusy[ty][w], bit, __ATOMIC_RELAXED);
                 if (__atomic_fetch_and(&c->todo[ty][w], ~bit, __ATOMIC_ACQ_REL) & bit)
@@ -311,15 +330,36 @@ void BgCache_Help(int rowsMax)
                 __atomic_fetch_and(&gBgCacheHelpBusy[ty][w], ~bit, __ATOMIC_RELEASE);
             }
         }
+    }
+done:
     __atomic_store_n(&sHelpState, 2, __ATOMIC_RELEASE);
+}
+
+// sa3-3ds: each cache's tiles still to be decoded (n[4]; 0: not made):
+// a new screen's first frame is told by how many more there are than after
+// the last frame's lines (ppu_frame.c: ColdFrame)
+void BgCache_TodoCount(int n[4])
+{
+    for (int bg = 0; bg < 4; bg++) {
+        BgCache *c = &gBgCache[bg];
+        n[bg] = 0;
+        if (!c->valid)
+            continue;
+        for (int ty = 0; ty < c->tilesH; ty++)
+            for (int w = 0; w * 32 < c->tilesW; w++)
+                n[bg] += __builtin_popcount(c->todo[ty][w]);
+    }
 }
 
 void BgCache_HelpFinish(void)
 {
     int expect = 1;
-    if (!__atomic_compare_exchange_n(&sHelpState, &expect, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    if (!__atomic_compare_exchange_n(&sHelpState, &expect, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (expect == 4)
+            __atomic_store_n(&sHelpStop, 1, __ATOMIC_RELEASE); // (a new screen's: no more needed)
         while (expect == 4 && (expect = __atomic_load_n(&sHelpState, __ATOMIC_ACQUIRE)) == 4)
             ; // (its last tiles: moments)
+    }
     gBgCacheHelp = NULL;
 }
 

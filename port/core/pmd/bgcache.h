@@ -95,6 +95,7 @@ void BgCache_Decode(BgCache *c, int tx, int ty);
 extern BgCache *gBgCacheHelp;
 extern uint32_t gBgCacheHelpBusy[64][2];
 void BgCache_HelpArm(int bg);
+void BgCache_HelpArmRows(int bg, int top, int rows); // (a new screen's first frame: its rows on the screen, ppu_frame.c)
 void BgCache_Help(int rowsMax);
 void BgCache_HelpFinish(void);
 // Makes tile (tx, ty)'s colours again from its colour numbers; clears its recolor bit.

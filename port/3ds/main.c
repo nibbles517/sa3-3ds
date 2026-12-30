@@ -535,7 +535,28 @@ bool Backend_ShouldDraw(void)
         skip = sSkipOn && behind && sSkipRun < MAX_SKIP;
     }
     sSkipRun = skip ? sSkipRun + 1 : 0;
-    sSkipHistory = ((sSkipHistory << 1) | (skip ? 1 : 0)) & ((1u << 30) - 1);
+    bool counted;
+    { // (sa3-3ds: a new screen: a cut between scenes (TasksDestroyAll), or a
+      // frame with most of its backgrounds' tiles to decode (a menu's next
+      // page: ppu_frame.c ColdFrame): the frames its first drawn one makes
+      // late left out, but not counted towards every other frame (one
+      // hitch, not two thirds of a second at 30 a second after it)
+        extern unsigned int gPortColdFrames, gPortSceneCuts;
+        static unsigned int sColdSeen, sCutsSeen;
+        static int sNewAge = 99;
+        if (gPortColdFrames != sColdSeen || gPortSceneCuts != sCutsSeen) {
+            if (gPortSceneCuts != sCutsSeen)
+                sNewAge = -4; // (its first frames held: ppu_frame.c)
+            else
+                sNewAge = 0;
+            sColdSeen = gPortColdFrames;
+            sCutsSeen = gPortSceneCuts;
+        } else if (sNewAge < 99) {
+            sNewAge++;
+        }
+        counted = skip && sNewAge >= 8;
+    }
+    sSkipHistory = ((sSkipHistory << 1) | (counted ? 1 : 0)) & ((1u << 30) - 1);
     if (sSkipOn && !sHalf && __builtin_popcount(sSkipHistory) >= 6) {
         sHalf = 1;
         sHalfParity = 1;
