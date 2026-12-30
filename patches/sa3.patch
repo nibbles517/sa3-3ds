@@ -3759,6 +3759,142 @@ index e7518cdd..39621bdf 100644
  
      s->anim = arr[zone][param1 * 2 + param2][0];
      s->variant = arr[zone][param1 * 2 + param2][1];
+diff --git a/src/game/sa3/interactables/final_zone_ring.c b/src/game/sa3/interactables/final_zone_ring.c
+index f97b2617..37806da3 100644
+--- a/src/game/sa3/interactables/final_zone_ring.c
++++ b/src/game/sa3/interactables/final_zone_ring.c
+@@ -1,6 +1,8 @@
+ #include "global.h"
+ #include "malloc_vram.h"
+ #include "sprite.h"
++#include "flags.h"
++#include "code_z_1.h" // CopyObjPaletteMasked
+ #include "multi_sio_stuff.h" // sub_80275B8
+ #include "game/shared/stage/camera.h"
+ #include "game/shared/stage/entity.h"
+@@ -17,8 +19,15 @@ typedef struct {
+     /* 0x0C */ Sprite s;
+     /* 0x34 */ s16 worldX;
+     /* 0x36 */ s16 worldY;
++#if PORTABLE
++    u8 portTarget; // (sa3-3ds: the testing ring's level, 0: Altar Emerald's as the game has it)
++#endif
+ } FinalZoneRing; /* size: 0x38 */
+ 
++#if PORTABLE
++extern int gPortTestRingWarp;
++#endif
++
+ void Task_FinalZoneRing(void);
+ void sub_804F4E4(void);
+ void TaskDestructor_FinalZoneRing(struct Task *t);
+@@ -38,6 +47,9 @@ void CreateEntity_FinalZoneRing(MapEntity *me, u16 regionX, u16 regionY, u8 id)
+         ring->base.id = id;
+         ring->worldX = TO_WORLD_POS(me->x, regionX);
+         ring->worldY = TO_WORLD_POS(me->y, regionY);
++#if PORTABLE
++        ring->portTarget = 0;
++#endif
+ 
+         s = &ring->s;
+         s->x = ring->worldX - gCamera.x;
+@@ -55,13 +67,23 @@ void Task_FinalZoneRing(void)
+     Player *partner;
+ 
+     if (!(p->moveState & (MOVESTATE_1000000 | MOVESTATE_200 | MOVESTATE_DEAD))) {
++#if PORTABLE
++        if (gStageData.playerIndex == CHARACTER_SONIC || ring->portTarget) { // (the testing ring: anyone)
++#else
+         if (gStageData.playerIndex == CHARACTER_SONIC) {
++#endif
+             Sprite *s = &ring->s;
+ 
+             if (sub_8020700(s, ring->worldX, ring->worldY, 0, p, 0)) {
+                 sub_8016F28(p);
+ 
+                 gStageData.nextMapIndex = STAGE_ALTAR_EMERALD;
++#if PORTABLE
++                if (ring->portTarget) {
++                    gStageData.nextMapIndex = ring->portTarget;
++                    gPortTestRingWarp = 1;
++                }
++#endif
+                 gStageData.unkC = 0;
+ 
+                 SetPlayerCallback(p, Player_800AD24);
+@@ -106,14 +128,72 @@ void sub_804F4E4(void)
+     s->x = worldX - gCamera.x;
+     s->y = worldY - gCamera.y;
+     UpdateSpriteAnimation(s);
++#if PORTABLE
++    if (ring->portTarget) {
++        // (sa3-3ds: the testing ring in its own colours: the ring's palette
++        // (sprite palette 177, its animation's, into bank 13 as the game
++        // puts it there) with red, green and blue turned round, red to green)
++        u16 c[16];
++        for (int i = 0; i < 16; i++) {
++            u16 o = gRefSpriteTables->palettes[177 * PALETTE_LEN_4BPP + i];
++            c[i] = (u16)((o & 0x8000) | ((o >> 10) & 0x1F) | ((o & 0x1F) << 5) | (((o >> 5) & 0x1F) << 10));
++        }
++        if (gFlags & FLAGS_20000) {
++            CopyObjPaletteMasked(c, 13 * PALETTE_LEN_4BPP, 16);
++        } else {
++            DmaCopy16(3, c, &gObjPalette[13 * PALETTE_LEN_4BPP], sizeof(c));
++            gFlags |= FLAGS_UPDATE_SPRITE_PALETTES;
++        }
++    }
++#endif
+     DisplaySprite(s);
+ }
+ 
++#if PORTABLE
++// sa3-3ds, for testing (to go later): Altar Emerald's ring in Route 99's hub,
++// up in the air left of the start (a team action reaches it), into
++// Nonaggression; made by Port_TestRingUpdate (player.c) when its place is
++// near the screen, as the map's own ones are
++#define PORT_TEST_RING_X 232
++#define PORT_TEST_RING_Y 496
++static MapEntity sPortTestRingMe;
++int gPortTestRingWarp; // (player.c Player_800EAAC: the warp to make)
++static struct Task *sPortTestRingTask;
++
++void Port_TestRingUpdate(void)
++{
++    if (sPortTestRingTask != NULL || gStageData.currentLevel != LEVEL_INDEX(ZONE_1, ACT_HUB)
++        || GAME_MODE_IS_MULTI_PLAYER(CURRENT_GAME_MODE) || !IsWorldPtActive(PORT_TEST_RING_X, PORT_TEST_RING_Y))
++        return;
++    struct Task *t = TaskCreate(Task_FinalZoneRing, sizeof(FinalZoneRing), 0x2100, 0, TaskDestructor_FinalZoneRing);
++    FinalZoneRing *ring = TASK_DATA(t);
++    Sprite *s = &ring->s;
++
++    ring->base.regionX = 0;
++    ring->base.regionY = 0;
++    ring->base.me = &sPortTestRingMe;
++    ring->base.meX = 0;
++    ring->base.id = 0;
++    ring->worldX = PORT_TEST_RING_X;
++    ring->worldY = PORT_TEST_RING_Y;
++    ring->portTarget = STAGE_NONAGGRESSION;
++    s->x = ring->worldX - gCamera.x;
++    s->y = ring->worldY - gCamera.y;
++    InitFinalZoneRingSprite(s);
++    s->frameFlags |= SPRITE_FLAG_MASK_18; // (its own colours: sub_804F4E4)
++    sPortTestRingTask = t;
++}
++#endif
++
+ void TaskDestructor_FinalZoneRing(struct Task *t)
+ {
+     FinalZoneRing *ring = TASK_DATA(t);
+ 
+     VramFree(ring->s.tiles);
++#if PORTABLE
++    if (t == sPortTestRingTask)
++        sPortTestRingTask = NULL;
++#endif
+ }
+ 
+ void InitFinalZoneRingSprite(Sprite *s)
 diff --git a/src/game/sa3/interactables/maze.c b/src/game/sa3/interactables/maze.c
 index 3364adfa..47dc2512 100644
 --- a/src/game/sa3/interactables/maze.c
@@ -6681,7 +6817,7 @@ index b47e73d7..4f1b4204 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..4363e881 100644
+index 314b5e5f..887aaec6 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -6724,7 +6860,23 @@ index 314b5e5f..4363e881 100644
              sub_8003DF0(MUS_TIME_ATTACK_CLEAR_2);
          } else {
              sub_8003DF0(MUS_TIME_ATTACK_CLEAR_1);
-@@ -9484,8 +9506,11 @@ void sub_800FABC(Player *p)
+@@ -8563,6 +8585,15 @@ void Player_nullsub_800EAA8(Player *p) { }
+ void Player_800EAAC(Player *p)
+ {
+     if (--p->idleAndCamCounter <= 0) {
++#if PORTABLE
++        // (sa3-3ds: the testing ring in Route 99's hub, where the leader isn't
++        // index 1 as at Altar Emerald: final_zone_ring.c)
++        extern int gPortTestRingWarp;
++        if (gPortTestRingWarp && p == &gPlayers[gStageData.playerIndex]) {
++            gPortTestRingWarp = 0;
++            sub_8056120(gStageData.nextMapIndex);
++        } else
++#endif
+         if (p->charFlags.someIndex == 1) {
+             sub_8056120(gStageData.nextMapIndex);
+         }
+@@ -9484,8 +9515,11 @@ void sub_800FABC(Player *p)
              var_r0 = gCamera.x + 8;
              goto block_15;
          }
@@ -6738,7 +6890,7 @@ index 314b5e5f..4363e881 100644
          block_15:
              p->qWorldX = var_r0 << 8;
          }
-@@ -9494,7 +9519,7 @@ void sub_800FABC(Player *p)
+@@ -9494,7 +9528,7 @@ void sub_800FABC(Player *p)
              p->qWorldY = Q(gCamera.y + 8);
              return;
          }
@@ -6747,7 +6899,7 @@ index 314b5e5f..4363e881 100644
              p->qWorldY = Q(gCamera.y + DISPLAY_HEIGHT);
          }
      }
-@@ -12895,6 +12920,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
+@@ -12895,6 +12929,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
      if (!(p->charFlags.character == CREAM || p->charFlags.character == TAILS)) {
          return;
      }
@@ -6763,7 +6915,7 @@ index 314b5e5f..4363e881 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -13439,9 +13473,62 @@ void Player_8014550(Player *p)
+@@ -13439,9 +13482,64 @@ void Player_8014550(Player *p)
      }
  }
  
@@ -6778,8 +6930,10 @@ index 314b5e5f..4363e881 100644
 +int gPortCheatInvincible;
 +static int gPortCheatBoost;
 +static int gPortCheatMoon;
++void Port_TestRingUpdate(void); // (final_zone_ring.c: testing, to go later)
 +static void Port_StageCheats(Player *p)
 +{
++    Port_TestRingUpdate();
 +    if (p != &gPlayers[gStageData.playerIndex])
 +        return;
 +    int c = gPortCheats;
@@ -6826,7 +6980,7 @@ index 314b5e5f..4363e881 100644
          if (p->charFlags.anim0 != 0x66) {
              if (p->framesInvulnerable > 0) {
                  p->framesInvulnerable--;
-@@ -14011,6 +14098,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14109,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -6884,7 +7038,7 @@ index 314b5e5f..4363e881 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14158,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14169,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -6893,7 +7047,7 @@ index 314b5e5f..4363e881 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22551,22 @@ void Task_801FCD8()
+@@ -22411,12 +22562,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -6918,7 +7072,7 @@ index 314b5e5f..4363e881 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22647,22 @@ void Task_801FED0()
+@@ -22497,12 +22658,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -6943,7 +7097,7 @@ index 314b5e5f..4363e881 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22729,22 @@ void Task_8020038(void)
+@@ -22569,12 +22740,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
