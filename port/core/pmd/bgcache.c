@@ -254,6 +254,7 @@ void BgCache_Warm(int budget)
                     int tx = w * 32 + __builtin_ctz(bits);
                     BgCache_Decode(c, tx, ty);
                     c->warmed[ty][w] |= 1u << (tx & 31);
+                    c->warmedAny = 1;
                     budget--;
                 }
             }

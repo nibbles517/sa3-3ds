@@ -65,6 +65,7 @@ typedef struct {
     // for the backend to write a part a frame too
     int warmOn, warmRow;
     uint32_t warmed[64][2];
+    int warmedAny;            // (sa3-3ds: some warmed bits set: the backend looks only then)
     uint16_t px[BGC_STRIDE * 512]; // the pixels (TRANSPARENT: bit 15)
     uint8_t idx[BGC_STRIDE * 512]; // ... as colour numbers: 4bpp bank * 16 + n (n 0: clear;
                               // 0x10: the wide map's black), 256 colours the number itself
