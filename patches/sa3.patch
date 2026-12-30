@@ -2476,7 +2476,7 @@ index d8925815..97f2bd3f 100644
  
  void ChaoMap_InitSprites(ChaoMap *chaomap)
 diff --git a/src/game/sa3/character_select.c b/src/game/sa3/character_select.c
-index 3a027120..331df0b4 100644
+index 3a027120..3011de80 100644
 --- a/src/game/sa3/character_select.c
 +++ b/src/game/sa3/character_select.c
 @@ -321,6 +321,13 @@ void CreateCharacterSelect(ECharSelectCreateIndex createIndex)
@@ -2493,17 +2493,18 @@ index 3a027120..331df0b4 100644
      t = TaskCreate(Task_CharacterSelectInit, sizeof(CharacterSelect), 0x100U, 0, TaskDestructor_CharacterSelect);
  
      DmaFill32(3, 0, BG_CHAR_ADDR_FROM_BGCNT(2), 0x40);
-@@ -590,6 +597,9 @@ static void InitBackgrounds(CharacterSelect *cs)
+@@ -590,6 +597,10 @@ static void InitBackgrounds(CharacterSelect *cs)
      cs->bg1B4.paletteOffset = 0;
      bgA->flags = BACKGROUND_FLAGS_BG_ID(0);
      DrawBackground(bgA);
 +#if PLATFORM_3DS
 +    PORT_FRAMED_BG(0, PORT_FRAME_MIRROR); // (sa3-3ds: the framed view: the backdrop mirrored at the edges)
++    PORT_FRAMED_OBJ(PORT_FRAME_WRAP); // (its sprites past the GBA screen's sides: the header's round ends, Port_HeaderEnds)
 +#endif
  
      gBgCntRegs[1] = BGCNT_SCREENBASE(3) | BGCNT_CHARBASE(3) | BGCNT_16COLOR | BGCNT_TXT256x256 | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = 0;
-@@ -883,6 +893,17 @@ void sub_80986AC(CharacterSelect *cs)
+@@ -883,6 +894,17 @@ void sub_80986AC(CharacterSelect *cs)
      }
  
      WarpToMap(COURSE_INDEX(ZONE_1, ACT_SONIC_FACTORY), 0);
@@ -2521,6 +2522,190 @@ index 3a027120..331df0b4 100644
  }
  
  bool32 CharSelect_DestroyTransition_StorySingleplayer(CharacterSelect *cs)
+@@ -2579,12 +2601,158 @@ void sub_809AD74(CharacterSelect *cs)
+     }
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the framed view: the header (its two halves, the left one
++// flipped) ends at the GBA screen's sides, cut off square; past them, a
++// round end each side, 8 pixels: each row the colour of the header's last
++// column there (its outline's two outer colours round the curve), as
++// sprites of their own (8x32, its palette and priority) past the sides only
++static u8 *sPortEndTiles;
++static u8 sPortEndPix[4 * TILE_SIZE_4BPP];
++
++static u32 Port_ObjPixel(const OamData *o, s32 px, s32 py)
++{
++    static const u8 sizes[3][4][2] = {
++        { { 8, 8 }, { 16, 16 }, { 32, 32 }, { 64, 64 } },
++        { { 16, 8 }, { 32, 8 }, { 32, 16 }, { 64, 32 } },
++        { { 8, 16 }, { 8, 32 }, { 16, 32 }, { 32, 64 } },
++    };
++    u32 shape = (o->all.attr0 >> 14) & 3, size = (o->all.attr1 >> 14) & 3;
++    s32 w = sizes[shape][size][0], h = sizes[shape][size][1];
++    if (shape > 2 || px < 0 || py < 0 || px >= w || py >= h)
++        return 0x100;
++    if (o->all.attr1 & 0x1000)
++        px = w - 1 - px;
++    if (o->all.attr1 & 0x2000)
++        py = h - 1 - py;
++    u32 tile = (o->all.attr2 & 0x3FF) + (py >> 3) * (w >> 3) + (px >> 3);
++    const u8 *t = (const u8 *)OBJ_VRAM0 + tile * TILE_SIZE_4BPP;
++    u8 b = t[(py & 7) * 4 + ((px & 7) >> 1)];
++    return (px & 1) ? (b >> 4) : (b & 15);
++}
++
++static void Port_ObjBox(const OamData *o, s32 *x, s32 *y, s32 *w, s32 *h)
++{
++    static const u8 sizes[3][4][2] = {
++        { { 8, 8 }, { 16, 16 }, { 32, 32 }, { 64, 64 } },
++        { { 16, 8 }, { 32, 8 }, { 32, 16 }, { 64, 32 } },
++        { { 8, 16 }, { 8, 32 }, { 16, 32 }, { 32, 64 } },
++    };
++    u32 shape = (o->all.attr0 >> 14) & 3, size = (o->all.attr1 >> 14) & 3;
++    if (shape > 2)
++        shape = 0;
++    *x = o->all.attr1 & 0x1FF;
++    if (*x >= 256)
++        *x -= 512;
++    *y = o->all.attr0 & 0xFF;
++    if (*y >= 160)
++        *y -= 256;
++    *w = sizes[shape][size][0];
++    *h = sizes[shape][size][1];
++}
++
++static void Port_HeaderEnds(Sprite *s, u8 baseLeft, u8 baseRight)
++{
++    if (!gPortFramedView || s->numSubFrames == 0)
++        return;
++    // (both halves' pieces: their left and right edges, top and bottom;
++    // 4bpp only)
++    s32 right = -1000, top = 1000, bottom = -1000, left = 1000;
++    const OamData *edge = NULL;
++    for (s32 k = 0; k < 2 * s->numSubFrames; k++) {
++        const OamData *o = &gOamMallocBuffer[(k & 1 ? baseRight : baseLeft) + (k >> 1)];
++        s32 x, y, w, h;
++        if (o->all.attr0 & 0x2300)
++            return; // (256 colours, affine or hidden: left as it is)
++        Port_ObjBox(o, &x, &y, &w, &h);
++        if (x < left)
++            left = x, edge = o;
++        if (x + w > right)
++            right = x + w;
++        if (y < top)
++            top = y;
++        if (y + h > bottom)
++            bottom = y + h;
++    }
++    if (edge == NULL || left != 0 || right != DISPLAY_WIDTH)
++        return;
++    // (each row's colour at the left edge, from whichever piece has it; the
++    // rows clear there left out at the top and bottom)
++    u8 col[64];
++    s32 rows = 0, first = -1;
++    for (s32 r = 0; r < bottom - top && r < 64; r++) {
++        u32 c = 0x100;
++        for (s32 k = 0; k < 2 * s->numSubFrames && c == 0x100; k++) {
++            const OamData *o = &gOamMallocBuffer[(k & 1 ? baseRight : baseLeft) + (k >> 1)];
++            s32 x, y, w, h;
++            Port_ObjBox(o, &x, &y, &w, &h);
++            if (x == left && top + r >= y && top + r < y + h)
++                c = Port_ObjPixel(o, 0, top + r - y);
++        }
++        if (c == 0x100)
++            c = 0;
++        if (c != 0 && first < 0)
++            first = r;
++        if (first >= 0) {
++            col[r - first] = (u8)c;
++            if (c != 0)
++                rows = r - first + 1;
++        }
++    }
++    top += first;
++    if (first < 0 || rows <= 2 || rows > 32)
++        return;
++    // (the curve: row r's length, an ellipse 8 wide and rows high)
++    u8 pix[4 * TILE_SIZE_4BPP];
++    memset(pix, 0, sizeof(pix));
++    for (s32 r = 0; r < rows; r++) {
++        s32 d = 2 * r + 1 - rows, n = rows * rows - d * d, q = 0;
++        while ((q + 1) * (q + 1) <= n)
++            q++;
++        s32 len = (8 * q + rows / 2) / rows;
++        if (len < 1)
++            len = 1;
++        if (col[r] == 0)
++            continue;
++        for (s32 px = 0; px < len; px++) {
++            u8 c = px == len - 1 ? col[0] : px == len - 2 ? col[1] : col[r];
++            if (c == 0)
++                c = col[r];
++            u8 *b = &pix[(r >> 3) * TILE_SIZE_4BPP + (r & 7) * 4 + (px >> 1)];
++            *b = (px & 1) ? (u8)((*b & 0x0F) | (c << 4)) : (u8)((*b & 0xF0) | c);
++        }
++    }
++    if (sPortEndTiles == NULL) {
++        sPortEndTiles = VramMalloc(4);
++        memset(sPortEndPix, 0xEE, sizeof(sPortEndPix));
++    }
++    if (sPortEndTiles == NULL)
++        return;
++    if (memcmp(pix, sPortEndPix, sizeof(pix)) != 0) {
++        memcpy(sPortEndPix, pix, sizeof(pix));
++        DmaCopy16(3, pix, sPortEndTiles, sizeof(pix));
++    }
++    u16 attr2 = (u16)((edge->all.attr2 & 0xFC00) | GET_TILE_NUM(sPortEndTiles));
++    for (s32 side = 0; side < 2; side++) {
++        OamData *o = OamMalloc(GET_SPRITE_OAM_ORDER(s));
++        if (iwram_end == o)
++            return;
++        o->all.attr0 = (u16)(0x8000 | (edge->all.attr0 & 0x1C00) | (top & 0xFF)); // (8x32: tall, size 1; its mode and mosaic)
++        o->all.attr1 = (u16)(0x4000 | (side ? 0 : 0x1000) | ((side ? right : left - 8) & 0x1FF)); // (the left one flipped)
++        o->all.attr2 = attr2;
++    }
++}
++#endif
++
+ void sub_809ADF0(CharacterSelect *cs)
+ {
+     Sprite *s;
+     u32 var_r0;
+ 
+     u8 i;
++#if PLATFORM_3DS
++    u8 portBase[2] = { 0, 0 };
++#endif
+     for (i = 0; i < 2; i++) {
+         s = &cs->sprC4;
+         s->x = I(cs->qUnk2C);
+@@ -2596,7 +2764,13 @@ void sub_809ADF0(CharacterSelect *cs)
+             SPRITE_FLAG_SET(s, X_FLIP);
+         }
+         DisplaySprite(s);
++#if PLATFORM_3DS
++        portBase[i] = s->oamBaseIndex;
++#endif
+     }
++#if PLATFORM_3DS
++    Port_HeaderEnds(&cs->sprC4, portBase[0], portBase[1]);
++#endif
+ 
+     s = &cs->spr9C;
+     s->x = I(cs->qTxtSelectAPlayerX);
+@@ -3221,4 +3395,10 @@ void TaskDestructor_CharacterSelect(Task *t)
+ {
+     CharacterSelect *cs = TASK_DATA(t);
+     VramFree(cs->sprC4.tiles);
++#if PLATFORM_3DS
++    if (sPortEndTiles != NULL) {
++        VramFree(sPortEndTiles);
++        sPortEndTiles = NULL;
++    }
++#endif
+ }
 diff --git a/src/game/sa3/code_2.c b/src/game/sa3/code_2.c
 index 8bfa36d0..92a5c809 100644
 --- a/src/game/sa3/code_2.c
