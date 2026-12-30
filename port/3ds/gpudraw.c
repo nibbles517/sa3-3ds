@@ -118,18 +118,8 @@ static void GlFlushRange(const void *p, u32 size)
 static float *sGlVbo[2];
 static int sGlVboCur, sGlVboUsed;
 
-static u64 sTileT[2], sTileN[2], sTickCost; // (sa3-3ds, a test for now: GlBgTile)
 bool GpuDraw_Init(int projLoc)
 {
-    { // (sa3-3ds, the test's: two tick reads' own cost, the least of a few)
-        u64 best = ~0ull;
-        for (int i = 0; i < 64; i++) {
-            u64 a = svcGetSystemTick(), b = svcGetSystemTick();
-            if (b - a < best)
-                best = b - a;
-        }
-        sTickCost = best;
-    }
     sProjLoc = projLoc;
     for (int i = 0; i < 2; i++) {
         sGlVbo[i] = (float *)linearAlloc(GL_VBO_VERTS * 5 * sizeof(float));
@@ -340,18 +330,7 @@ static inline void GlNoteTile(GlSet *s, const BgCache *c, int layer, int tx, int
 #define GL_SAME 128
 static struct { uint32_t gen; uint16_t entry, pos; } sGlSame[GL_SAME];
 static uint32_t sGlSameGen = 1;
-// (sa3-3ds, a test for now: the tiles' time, copied or made, for the log's
-// gpu drawing line; each timed with two tick reads, their own cost taken off)
-static int GlBgTileWork(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int ty);
 static void GlBgTile(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int ty)
-{
-    u64 a = svcGetSystemTick();
-    int k = GlBgTileWork(s, c, layer, tex, tx, ty);
-    u64 d = svcGetSystemTick() - a;
-    sTileT[k] += d > sTickCost ? d - sTickCost : 0;
-    sTileN[k]++;
-}
-static int GlBgTileWork(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int ty)
 {
     uint32_t buf32[32];
     int x0 = tx * 8, y0 = ty * 8;
@@ -374,7 +353,7 @@ static int GlBgTileWork(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, 
                 GlNoteTile(s, c, layer, tx, ty, e, s->tileUse[layer][sy][sx]);
                 memcpy(GlTile(tex, tx, ty), GlTile(tex, sx, sy), 32 * sizeof(uint32_t));
                 GlTouch(y0, y0 + 8);
-                return 0;
+                return;
             }
         }
         GlNoteTile(s, c, layer, tx, ty, e, GlMakeIdx(&c->idx[y0 * BGC_STRIDE + x0], c->color256 ? s->tab256 : s->tab16, buf32));
@@ -388,7 +367,6 @@ static int GlBgTileWork(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, 
     }
     memcpy(GlTile(tex, tx, ty), buf32, sizeof(buf32));
     GlTouch(y0, y0 + 8);
-    return 1;
 }
 
 // A sprite slot's tiles into a texture (or the staging copy: same layout),
@@ -1758,13 +1736,6 @@ float GpuDraw_TakeUploadMs(uint32_t lists, char *parts, int size)
     int n = snprintf(parts, size, "backgrounds %.2f (%lu tiles) strips %.2f sprites %.2f (%lu tiles), of which flushing %.2f",
                      (double)(sSumBg * k), (unsigned long)(lists ? sSumTiles / lists : 0), (double)(sSumStrip * k),
                      (double)(sSumObj * k), (unsigned long)(lists ? sSumObjTiles / lists : 0), (double)(sSumFlush * k));
-    if (n > 0 && n < size) { // (sa3-3ds, a test for now: GlBgTile's timing)
-        float per = lists ? 1.0f / lists : 0.0f;
-        n += snprintf(parts + n, size - n, "; tiles: copied %.2f (%lu), made %.2f (%lu), the rest %.2f",
-                      (double)(sTileT[0] * k), (unsigned long)(sTileN[0] * per), (double)(sTileT[1] * k),
-                      (unsigned long)(sTileN[1] * per), (double)(((double)sSumBg - (double)(sTileT[0] + sTileT[1]) - (double)((sTileN[0] + sTileN[1]) * sTickCost)) * k));
-        sTileT[0] = sTileT[1] = sTileN[0] = sTileN[1] = 0;
-    }
     if ((sSumBands || sSumTinted) && n > 0 && n < size) // (sa3-3ds: the water's)
         snprintf(parts + n, size - n, "; water: line in %lu frames, tinted %lu", (unsigned long)sSumBands, (unsigned long)sSumTinted);
     sGlUploadTicks = sSumBg = sSumStrip = sSumObj = sSumFlush = 0;
