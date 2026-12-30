@@ -492,6 +492,12 @@ static u64 sHalfExitTick;
 // 32 s; 4 again as sHalfNeed is 20 again
 static int sHalfTry = 4;
 static u64 sHalfEnterTick;
+// (sa3-3ds: the drawn frames the CPU drew (not listed: a fallback, the
+// credits' zoomed fade), a bit each, the last 8; at 30 a second because of
+// those (sHalfCpu), every frame again as soon as a few listed ones fit, the
+// back-off not grown: the scene after the fade waited 40 drawn frames)
+static uint8_t sUnlistedHistory;
+static int sHalfCpu, sHalfListedFits;
 static u64 sFrameStartTick, sWorkTick; // (this frame's work: from the wait's end to the next wait)
 static int sThisDrawn;
 
@@ -533,8 +539,11 @@ bool Backend_ShouldDraw(void)
     if (sSkipOn && !sHalf && __builtin_popcount(sSkipHistory) >= 6) {
         sHalf = 1;
         sHalfParity = 1;
-        sHalfFits = 0;
-        if (sHalfExitTick && now - sHalfExitTick < 5 * SYSCLOCK_ARM11) {
+        sHalfFits = sHalfListedFits = 0;
+        sHalfCpu = __builtin_popcount(sUnlistedHistory) >= 3;
+        if (sHalfCpu) {
+            // (the back-off as it was)
+        } else if (sHalfExitTick && now - sHalfExitTick < 5 * SYSCLOCK_ARM11) {
             sHalfNeed = sHalfNeed * 2 > 90 ? 90 : sHalfNeed * 2;
             sHalfTry = sHalfTry * 2 > 32 ? 32 : sHalfTry * 2;
         }
@@ -554,14 +563,19 @@ static void PacingFrameEnd(void)
 {
     u64 now = svcGetSystemTick();
     sWorkTick = sFrameStartTick ? now - sFrameStartTick : 0;
+    extern int gPortFrameListed;
+    if (sThisDrawn)
+        sUnlistedHistory = (uint8_t)((sUnlistedHistory << 1) | (sGpuDraw && !gPortFrameListed));
     if (!sHalf || !sThisDrawn)
         return;
-    if (sWorkTick && sWorkTick < FRAME_TICKS * 85 / 100)
+    if (sWorkTick && sWorkTick < FRAME_TICKS * 85 / 100) {
         sHalfFits++;
-    else
-        sHalfFits = 0;
+        sHalfListedFits = gPortFrameListed ? sHalfListedFits + 1 : 0;
+    } else {
+        sHalfFits = sHalfListedFits = 0;
+    }
     bool tryAgain = now - sHalfEnterTick >= (u64)sHalfTry * SYSCLOCK_ARM11;
-    if (sHalfFits >= sHalfNeed || !sSkipOn || tryAgain) { // (two thirds of a second of drawn frames at 30 a second, or more: sHalfNeed)
+    if (sHalfFits >= sHalfNeed || (sHalfCpu && sHalfListedFits >= 4) || !sSkipOn || tryAgain) { // (two thirds of a second of drawn frames at 30 a second, or more: sHalfNeed)
         sHalf = 0;
         sSkipHistory = 0;
         sHalfExitTick = now;

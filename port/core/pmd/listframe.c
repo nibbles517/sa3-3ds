@@ -155,7 +155,9 @@ int Ppu_ListClipObjects(void)
 int Ppu_ListZoom(int n, int x, int y, int w, int h, int zoomObj)
 {
     GpuList *l = &gGpuList;
-    if (l->noFadeN || l->palLine < l->h || l->decorOn) {
+    // (sa3-3ds: where the windows leave the fade out: those of the zoom's
+    // part made bigger with it, gpudraw.c GlNoFade; the credits' fades)
+    if (l->palLine < l->h || l->decorOn) {
         l->fallback = GPU_WHY_ZOOM;
         return 0;
     }

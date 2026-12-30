@@ -1131,8 +1131,21 @@ static void GlNoFade(const GpuList *l, int all, float px, float py, float sx, fl
             sGlState = -1;
             any = 1;
         }
-        float x0 = px + l->noFade[i].x0 * sx, y0 = py + l->noFade[i].y0 * sy;
-        float x1 = px + l->noFade[i].x1 * sx, y1 = py + l->noFade[i].y1 * sy;
+        int nx0 = l->noFade[i].x0, ny0 = l->noFade[i].y0, nx1 = l->noFade[i].x1, ny1 = l->noFade[i].y1;
+        if (l->zoom > 1) { // (sa3-3ds: the zoom's part of it, made bigger as the picture is: gpulist.h, zoom)
+            if (nx0 < l->zoomSrc[0]) nx0 = l->zoomSrc[0];
+            if (ny0 < l->zoomSrc[1]) ny0 = l->zoomSrc[1];
+            if (nx1 > l->zoomSrc[2]) nx1 = l->zoomSrc[2];
+            if (ny1 > l->zoomSrc[3]) ny1 = l->zoomSrc[3];
+            if (nx0 >= nx1 || ny0 >= ny1)
+                continue;
+            nx0 = l->zoomDst[0] + (nx0 - l->zoomSrc[0]) * l->zoom;
+            nx1 = l->zoomDst[0] + (nx1 - l->zoomSrc[0]) * l->zoom;
+            ny0 = l->zoomDst[1] + (ny0 - l->zoomSrc[1]) * l->zoom;
+            ny1 = l->zoomDst[1] + (ny1 - l->zoomSrc[1]) * l->zoom;
+        }
+        float x0 = px + nx0 * sx, y0 = py + ny0 * sy;
+        float x1 = px + nx1 * sx, y1 = py + ny1 * sy;
         // (sa3-3ds: into the vertex buffer, all drawn at once below: one
         // drawn at a time, a line's each (Nonaggression's beams, a window a
         // line), cost up to 9 ms a frame on an Old 3DS)
@@ -1162,6 +1175,39 @@ static void GlNoFade(const GpuList *l, int all, float px, float py, float sx, fl
 
 // The list on its screen: picture (x, y, w, h) on the screen is the frame
 // The list on `target`: the frame at (fx, fy), fw x fh
+// sa3-3ds: a batch's rectangles in the order they're sent (perm): a blended
+// layer's grouped by their blending's amounts (the same layer's don't
+// overlap: any order), each group a run (its alpha, its vertices); else as
+// they came, one run. Returns the runs.
+static int GlAlphaRuns(const GpuList *l, int blend, const uint8_t *alpha, int n, uint8_t *perm, uint8_t *runA, uint16_t *runV)
+{
+    if (!blend) {
+        for (int k = 0; k < n; k++)
+            perm[k] = (uint8_t)k;
+        runA[0] = alpha[0];
+        runV[0] = (uint16_t)(n * 6);
+        return 1;
+    }
+    static uint8_t done[128];
+    memset(done, 0, (size_t)n);
+    int runs = 0, t = 0;
+    for (int k = 0; k < n; k++) {
+        if (done[k])
+            continue;
+        unsigned ea = l->alphaEva[alpha[k]], eb = l->alphaEvb[alpha[k]];
+        runA[runs] = alpha[k];
+        runV[runs] = 0;
+        for (int j = k; j < n; j++)
+            if (!done[j] && l->alphaEva[alpha[j]] == ea && l->alphaEvb[alpha[j]] == eb) {
+                done[j] = 1;
+                perm[t++] = (uint8_t)j;
+                runV[runs] += 6;
+            }
+        runs++;
+    }
+    return runs;
+}
+
 static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,
                         int quadCount, unsigned level, int fx, int fy, int fw, int fh)
 {
@@ -1421,6 +1467,16 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
     // them all), as overlapping ones must be drawn in their order
     typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1, u2, v2; } GlRect; // (u2, v2: the bottom left's, u1, v1 the top right's: an affine plane's; else u0, v1 / u1, v0)
     static GlRect batch[128];
+    // (sa3-3ds: each one's alpha: a blended layer's rectangles go in one
+    // batch whatever their alphas (the credits' band: a line each, its own
+    // alpha: 300 draws a frame, each two passes' state); the first pass
+    // draws them all, the blended one a draw a run of the same alpha)
+    static uint8_t batchAlpha[128];
+    int runN = 0;
+    static uint8_t runA[128], perm[128];
+    int bMixed = 0;
+    static int16_t batchBox[128][4]; // (sa3-3ds: each one's screen rectangle: another layer's (key) joins if it overlaps none)
+    static uint16_t runV[128];
     int bn = 0, bTex = -1, bFlags = 0, bKey = -1, bAlpha = 0, boundTex = -1, bSet = 0, bTint = 0; // (bSet: the band's textures; bTint: the water's tint)
 #define GL_BIND() do { int ti_ = bTex + (bSet ? 16 : 0); \
         if (ti_ != boundTex) { C3D_TexBind(0, bSet ? texsB[bTex] : texs[bTex]); boundTex = ti_; } } while (0)
@@ -1446,12 +1502,16 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                 else if (pass == 0) /* a first target over what isn't a second one: as it is (faded as it is) */ \
                     GlSetBlend(false, fadeBit, GPU_EQUAL, GPU_STENCIL_REPLACE); \
                 else { /* ... over a second target: blended, and the flags cleared (not faded) */ \
-                    if (bAlpha != alphaNow) { \
-                        unsigned eva = l->alphaEva[bAlpha] * 255 / 16, evb = l->alphaEvb[bAlpha] * 255 / 16; \
-                        C3D_BlendingColor((evb << 24) | (eva << 16) | (eva << 8) | eva); \
-                        alphaNow = bAlpha; \
-                    } \
                     GlSetBlend(true, 1, GPU_EQUAL, GPU_STENCIL_ZERO); \
+                    for (int ru = 0, fv = (firstV); ru < runN; fv += runV[ru], ru++) { \
+                        if (runA[ru] != alphaNow) { \
+                            unsigned eva = l->alphaEva[runA[ru]] * 255 / 16, evb = l->alphaEvb[runA[ru]] * 255 / 16; \
+                            C3D_BlendingColor((evb << 24) | (eva << 16) | (eva << 8) | eva); \
+                            alphaNow = runA[ru]; \
+                        } \
+                        C3D_DrawArrays(GPU_TRIANGLES, fv, runV[ru]); \
+                    } \
+                    continue; \
                 } \
                 C3D_DrawArrays(GPU_TRIANGLES, firstV, countV); \
             } \
@@ -1461,8 +1521,9 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             GL_BIND(); \
             int first = sGlVboUsed; \
             float *v = vbo + first * 5; \
+            runN = GlAlphaRuns(l, (bFlags & GQ_BLEND) != 0, batchAlpha, bn, perm, runA, runV); \
             for (int k = 0; k < bn; k++, v += 30) { \
-                const GlRect *r = &batch[k]; \
+                const GlRect *r = &batch[perm[k]]; \
                 float trU = r->u1, trV = r->v0, blU = r->u0, blV = r->v1, brU = r->u1, brV = r->v1; \
                 if (bTex >= GTEX_AFF2) { /* (sa3-3ds: a parallelogram of the plane) */ \
                     trV = r->v1; blU = r->u2; blV = r->v2; \
@@ -1478,6 +1539,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
             sGlVboUsed += bn * 6; \
             GL_DRAW_PASSES(first, bn * 6); \
             bn = 0; \
+            bMixed = 0; \
         } \
     } while (0)
 
@@ -1573,6 +1635,9 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
                 }
             }
             sGlVboUsed += (pn - 2) * 3;
+            runN = 1;
+            runA[0] = (uint8_t)bAlpha;
+            runV[0] = (uint16_t)((pn - 2) * 3);
             GL_DRAW_PASSES(first, (pn - 2) * 3);
             bTex = -1;
             continue;
@@ -1587,15 +1652,27 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         // (sa3-3ds: its band's texture set; the backgrounds' the water's, tinted: sGlMapBg)
         int set = q->tex <= GTEX_BG3 ? sGlMapBg[q->pal & 1] : q->tex == GTEX_OBJ ? sGlMap[q->pal & 1] : 0;
         int tinted = q->tex <= GTEX_BG3 && sGlTint[q->pal & 1];
-        if (bn && (q->tex != bTex || set != bSet || tinted != bTint || flags != bFlags || ((flags & GQ_BLEND) && (q->key != bKey || q->alpha != bAlpha))
+        int ox0 = GL_ZX(cx0), oy0 = GL_ZY(cy0), ox1 = GL_ZX(cx1), oy1 = GL_ZY(cy1);
+        bool apart = false; // (sa3-3ds: another layer's or sprite's, but over none of the batch's: the order between them doesn't matter)
+        if (bn && (flags & GQ_BLEND) && (q->key != bKey || bMixed) && q->tex == bTex && set == bSet && tinted == bTint && flags == bFlags) {
+            apart = true;
+            for (int k = 0; k < bn && apart; k++)
+                apart = ox0 >= batchBox[k][2] || ox1 <= batchBox[k][0] || oy0 >= batchBox[k][3] || oy1 <= batchBox[k][1];
+        }
+        if (bn && (q->tex != bTex || set != bSet || tinted != bTint || flags != bFlags || ((flags & GQ_BLEND) && (q->key != bKey || bMixed) && !apart)
                    || bn == (int)(sizeof(batch) / sizeof(batch[0]))))
             GL_FLUSH_BATCH();
+        else if (bn && (flags & GQ_BLEND) && q->key != bKey)
+            bMixed = 1; // (more than one layer's: each one joining checked against all)
         bTex = q->tex;
         bSet = set;
         bTint = tinted;
         bAlpha = q->alpha;
         bFlags = flags;
         bKey = q->key;
+        batchAlpha[bn] = (uint8_t)q->alpha;
+        batchBox[bn][0] = (int16_t)ox0; batchBox[bn][1] = (int16_t)oy0;
+        batchBox[bn][2] = (int16_t)ox1; batchBox[bn][3] = (int16_t)oy1;
         GlRect *r = &batch[bn++];
         r->x0 = px + GL_ZX(cx0) * sx; r->y0 = py + GL_ZY(cy0) * sy; r->x1 = px + GL_ZX(cx1) * sx; r->y1 = py + GL_ZY(cy1) * sy;
         if (q->tex >= GTEX_AFF2) {
