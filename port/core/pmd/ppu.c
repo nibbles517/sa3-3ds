@@ -465,6 +465,26 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
     const uint64_t cols = (1ull << k) - 1;
 
     uint64_t todo = CacheRowBits(c->todo[ty], c->tilesW, tx0) & cols;
+    if (__builtin_expect(c == gBgCacheHelp, 0)) {
+        // (sa3-3ds: the other core helping with this cache's tiles: each taken
+        // by clearing its bit (whoever clears it decodes it); then those it
+        // took on the line, waited for: bgcache.c, BgCache_Help)
+        while (todo) {
+            uint32_t lo32 = (uint32_t)todo;
+            int i = lo32 ? __builtin_ctz(lo32) : 32 + __builtin_ctz((uint32_t)(todo >> 32));
+            todo &= todo - 1;
+            int tx = (tx0 + i) & (c->tilesW - 1);
+            uint32_t bit = 1u << (tx & 31);
+            if (__atomic_fetch_and(&c->todo[ty][tx >> 5], ~bit, __ATOMIC_ACQ_REL) & bit)
+                BgCache_Decode(c, tx, ty);
+        }
+        for (;;) {
+            uint32_t b2[2] = { __atomic_load_n(&gBgCacheHelpBusy[ty][0], __ATOMIC_ACQUIRE),
+                               __atomic_load_n(&gBgCacheHelpBusy[ty][1], __ATOMIC_ACQUIRE) };
+            if (!(CacheRowBits(b2, c->tilesW, tx0) & cols))
+                break;
+        }
+    }
     while (todo) {
         uint32_t lo32 = (uint32_t)todo; // (the lowest bit: 32-bit ctz, no library call)
         int i = lo32 ? __builtin_ctz(lo32) : 32 + __builtin_ctz((uint32_t)(todo >> 32));

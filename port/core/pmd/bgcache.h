@@ -89,6 +89,14 @@ void BgCache_Warm(int budget);
 
 // Decodes tile (tx, ty) of cache c and clears its todo bit.
 void BgCache_Decode(BgCache *c, int tx, int ty);
+// sa3-3ds: the other core's help with cache bg's tiles this frame (bgcache.c):
+// armed before it starts (-1: none), BgCache_Help there (up to rowsMax rows
+// from the bottom), BgCache_HelpFinish here once the lines are described
+extern BgCache *gBgCacheHelp;
+extern uint32_t gBgCacheHelpBusy[64][2];
+void BgCache_HelpArm(int bg);
+void BgCache_Help(int rowsMax);
+void BgCache_HelpFinish(void);
 // Makes tile (tx, ty)'s colours again from its colour numbers; clears its recolor bit.
 void BgCache_Recolor(BgCache *c, int tx, int ty);
 

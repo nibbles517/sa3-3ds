@@ -460,6 +460,11 @@ void Backend_FileClose(void *file)
 
 int main(int argc, char **argv)
 {
+    { // (sa3-3ds: the other core's tile help, tried here before the lines: that many rows)
+        extern int gPortHelpTest;
+        const char *h = getenv("SA3HOST_HELPTEST");
+        gPortHelpTest = h ? atoi(h) : 0;
+    }
     if (argc < 2) {
         fprintf(stderr, "usage: %s script.txt [output folder]\n", argv[0]);
         return 1;

@@ -119,11 +119,6 @@ static void GlFlushRange(const void *p, u32 size)
 static float *sGlVbo[2];
 static int sGlVboCur, sGlVboUsed;
 
-// (sa3-3ds, a test for now: the backgrounds' parts, a few tick reads a
-// frame: 0 the cache's marks, 1 the palettes, 2 the rectangles' tiles,
-// 3 the tiles written (and their loops), 4 the affine planes)
-static u64 sPh[5];
-#define PH_ADD(k, t0) do { u64 t_ = svcGetSystemTick(); sPh[k] += t_ - (t0); (t0) = t_; } while (0)
 bool GpuDraw_Init(int projLoc)
 {
     sProjLoc = projLoc;
@@ -467,7 +462,6 @@ static uint16_t sGlAffLastBase[2][256]; // (each plane's colours: from these)
 static bool sGlAffLastOk[2];
 static void GlAffUpload(const GpuList *l, const uint32_t *tab256)
 {
-    u64 ph = svcGetSystemTick();
     int shown[2] = { 0, 0 };
     for (int i = 0; i < l->quadCount; i++)
         if (l->quads[i].tex == GTEX_AFF2 || l->quads[i].tex == GTEX_AFF3)
@@ -546,7 +540,6 @@ static void GlAffUpload(const GpuList *l, const uint32_t *tab256)
         memset(p->dirty, 0, sizeof(p->dirty));
         p->all = 0;
     }
-    PH_ADD(4, ph);
 }
 
 // How many of a set's colours differ from palettes p (513: none yet)
@@ -575,7 +568,6 @@ static int GlSetDiffPart(const GlSet *s, const uint16_t *p, int lo, int hi)
 // tiles using a changed colour marked. Returns the sprite banks changed.
 static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, int cls)
 {
-    u64 ph = svcGetSystemTick();
     // The base palette's colours; the BG and OBJ banks whose colours changed
     // (and which BG colours: a palette animation changes a few of a bank's)
     uint8_t changedEntry[256];
@@ -694,7 +686,6 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
         if (anySpread)
             s->palAny[b] = true;
     }
-    PH_ADD(1, ph);
     return changedObj;
 }
 
@@ -716,7 +707,6 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
     // pass over them: a frame has a few hundred, mostly a line or two high
     // and over the same tile rows; going through each of them, for each
     // layer, was most of this)
-    u64 ph = svcGetSystemTick();
     static uint32_t need[4][64][2];
     int needLo[4] = { 64, 64, 64, 64 }, needHi[4] = { -1, -1, -1, -1 };
     memset(need, 0, sizeof(need));
@@ -743,7 +733,6 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
             need[b][ty][1] |= r1;
         }
     }
-    PH_ADD(2, ph);
     for (int b = 0; b < 4; b++) {
         BgCache *c = &gBgCache[b];
         bool palLeft = false;
@@ -823,7 +812,6 @@ static void GlSetBg(GlSet *s, const GpuList *l, int k)
         }
         GlFlush(s->bg[b]);
     }
-    PH_ADD(3, ph);
 }
 
 // A set's sprites: the slots band k shows (shows: per slot, bit k) that were
@@ -877,7 +865,6 @@ static void GpuListUpload(const GpuList *l)
     // The caches' marks (tiles decoded again), into every set's: each set
     // clears its own as it writes them (sa3-3ds: the second set kept the
     // cache's marks it never cleared, and wrote its tiles every frame)
-    u64 ph = start;
     // (sa3-3ds: only a cache that marked some: gpuAny, warmedAny)
     for (int b = 0; b < 4; b++) {
         BgCache *c = &gBgCache[b];
@@ -905,7 +892,6 @@ static void GpuListUpload(const GpuList *l)
             }
         c->warmedAny = 0;
     }
-    PH_ADD(0, ph);
     // sa3-3ds: the water's (gpulist.h: tint): the backgrounds from one set,
     // coloured as above the water (bgBase), the GPU tinting them below it;
     // the sprites as each band's. (Else each band from a set of its own.)
@@ -1786,11 +1772,6 @@ float GpuDraw_TakeUploadMs(uint32_t lists, char *parts, int size)
     int n = snprintf(parts, size, "backgrounds %.2f (%lu tiles) strips %.2f sprites %.2f (%lu tiles), of which flushing %.2f",
                      (double)(sSumBg * k), (unsigned long)(lists ? sSumTiles / lists : 0), (double)(sSumStrip * k),
                      (double)(sSumObj * k), (unsigned long)(lists ? sSumObjTiles / lists : 0), (double)(sSumFlush * k));
-    if (n > 0 && n < size) { // (sa3-3ds, a test for now: the backgrounds' parts)
-        n += snprintf(parts + n, size - n, "; parts: marks %.2f palettes %.2f rectangles %.2f tiles %.2f affine %.2f",
-                      (double)(sPh[0] * k), (double)(sPh[1] * k), (double)(sPh[2] * k), (double)(sPh[3] * k), (double)(sPh[4] * k));
-        memset(sPh, 0, sizeof(sPh));
-    }
     if ((sSumBands || sSumTinted) && n > 0 && n < size) // (sa3-3ds: the water's)
         snprintf(parts + n, size - n, "; water: line in %lu frames, tinted %lu", (unsigned long)sSumBands, (unsigned long)sSumTinted);
     sGlUploadTicks = sSumBg = sSumStrip = sSumObj = sSumFlush = 0;

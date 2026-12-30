@@ -38,6 +38,12 @@ int Port_LevelTime(void)
     return gStageData.taskEntitiesManager != NULL ? (int)gStageData.levelTimer : -1;
 }
 
+// sa3-3ds: the level being played (LEVEL_INDEX), -1 outside one
+int Port_CurrentLevel(void)
+{
+    return gStageData.taskEntitiesManager != NULL ? (int)gStageData.currentLevel : -1;
+}
+
 // The picture's size: the game's screen, or the wide screen in the framed view (view.c)
 int Port_DisplayWidth(void) { return (gPortFramedView && !gPortWideView) ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH; }
 int Port_DisplayHeight(void) { return ((gPortFramedView && !gPortWideView) || (gPortWideView && gPortLetterbox)) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT; }

@@ -58,10 +58,18 @@ static inline int MapEntry(const BgCache *c, int tx, int ty)
 // frame), copied from it. Cyber Track's tile animations had a few hundred
 // tiles a frame decoded again, mostly a few kinds repeated.
 #define DEC_SAME 128
-static struct { uint32_t gen; uint16_t entry, pos; } sDecSame[4][DEC_SAME];
+// (sa3-3ds: [4], the other core's while it helps, BgCache_Help: each
+// core's copies from its own tiles only)
+static struct { uint32_t gen; uint16_t entry, pos; } sDecSame[5][DEC_SAME];
 static uint32_t sDecSameGen = 1;
 
+static void DecodeTile(BgCache *c, int tx, int ty, int tab);
 void BgCache_Decode(BgCache *c, int tx, int ty)
+{
+    DecodeTile(c, tx, ty, (int)(c - gBgCache));
+}
+
+static void DecodeTile(BgCache *c, int tx, int ty, int tab)
 {
     int e = MapEntry(c, tx, ty);
     uint16_t *dst = &c->px[ty * 8 * BGC_STRIDE + tx * 8];
@@ -74,13 +82,13 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
         unsigned h = (((unsigned)e * 0x9E37u) >> 9) & (DEC_SAME - 1);
         int slot = -1;
         for (int n = 0; n < 8; n++, h = (h + 1) & (DEC_SAME - 1)) {
-            if (sDecSame[c - gBgCache][h].gen != sDecSameGen) {
+            if (sDecSame[tab][h].gen != sDecSameGen) {
                 slot = (int)h;
                 break;
             }
-            if (sDecSame[c - gBgCache][h].entry == (uint16_t)e
-                && c->entry[sDecSame[c - gBgCache][h].pos] == (uint16_t)e) { // (still that one's)
-                int pos = sDecSame[c - gBgCache][h].pos, sx = pos & 63, sy = pos >> 6;
+            if (sDecSame[tab][h].entry == (uint16_t)e
+                && c->entry[sDecSame[tab][h].pos] == (uint16_t)e) { // (still that one's)
+                int pos = sDecSame[tab][h].pos, sx = pos & 63, sy = pos >> 6;
                 const uint16_t *spx = &c->px[sy * 8 * BGC_STRIDE + sx * 8];
                 const uint8_t *sidx = &c->idx[sy * 8 * BGC_STRIDE + sx * 8];
                 int sw = sx >> 5;
@@ -104,9 +112,9 @@ void BgCache_Decode(BgCache *c, int tx, int ty)
             }
         }
         if (slot >= 0) { // (noted: decoded below)
-            sDecSame[c - gBgCache][slot].gen = sDecSameGen;
-            sDecSame[c - gBgCache][slot].entry = (uint16_t)e;
-            sDecSame[c - gBgCache][slot].pos = (uint16_t)(ty * 64 + tx);
+            sDecSame[tab][slot].gen = sDecSameGen;
+            sDecSame[tab][slot].entry = (uint16_t)e;
+            sDecSame[tab][slot].pos = (uint16_t)(ty * 64 + tx);
         }
     }
 
@@ -264,6 +272,55 @@ void BgCache_Warm(int budget)
         if (c->warmRow >= c->tilesH)
             c->warmOn = 0;
     }
+}
+
+// sa3-3ds: the other core's help with one cache's tiles (Cyber Track's
+// backdrop, its tile animations: ppu_frame.c arms it), while the lines are
+// described: it takes them from the bottom row up, the lines' core from the
+// top as it needs them; a tile is taken by clearing its todo bit (whoever
+// clears it decodes it), gBgCacheHelpBusy's bit set first and cleared once
+// it's decoded (the lines' core waits for those, ppu.c).
+BgCache *gBgCacheHelp;
+uint32_t gBgCacheHelpBusy[64][2];
+static int sHelpState; // (0 none, 1 armed, 2 done, 3 not taken, 4 helping)
+
+void BgCache_HelpArm(int bg)
+{
+    gBgCacheHelp = NULL;
+    __atomic_store_n(&sHelpState, 0, __ATOMIC_RELAXED);
+    if (bg < 0 || !gBgCache[bg].valid)
+        return;
+    gBgCacheHelp = &gBgCache[bg];
+    __atomic_store_n(&sHelpState, 1, __ATOMIC_RELEASE);
+}
+
+void BgCache_Help(int rowsMax)
+{
+    int expect = 1;
+    if (!__atomic_compare_exchange_n(&sHelpState, &expect, 4, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return;
+    BgCache *c = gBgCacheHelp;
+    for (int ty = c->tilesH - 1, n = 0; ty >= 0 && n < rowsMax; ty--, n++)
+        for (int w = 0; w * 32 < c->tilesW; w++) {
+            uint32_t bits = __atomic_load_n(&c->todo[ty][w], __ATOMIC_ACQUIRE);
+            for (; bits; bits &= bits - 1) {
+                uint32_t bit = bits & -bits;
+                __atomic_fetch_or(&gBgCacheHelpBusy[ty][w], bit, __ATOMIC_RELAXED);
+                if (__atomic_fetch_and(&c->todo[ty][w], ~bit, __ATOMIC_ACQ_REL) & bit)
+                    DecodeTile(c, w * 32 + __builtin_ctz(bit), ty, 4);
+                __atomic_fetch_and(&gBgCacheHelpBusy[ty][w], ~bit, __ATOMIC_RELEASE);
+            }
+        }
+    __atomic_store_n(&sHelpState, 2, __ATOMIC_RELEASE);
+}
+
+void BgCache_HelpFinish(void)
+{
+    int expect = 1;
+    if (!__atomic_compare_exchange_n(&sHelpState, &expect, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        while (expect == 4 && (expect = __atomic_load_n(&sHelpState, __ATOMIC_ACQUIRE)) == 4)
+            ; // (its last tiles: moments)
+    gBgCacheHelp = NULL;
 }
 
 void BgCache_Recolor(BgCache *c, int tx, int ty)

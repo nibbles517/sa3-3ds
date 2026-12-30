@@ -342,6 +342,10 @@ static void DrawZoom(uint16_t *out, int outW, int outH, int ox, int oy, const ui
 // other core on it, 3 it's left, 4 done here alone (it can't start then).
 #define WARM_TILES 192 // (a frame's; a 64x64 map in about 20 frames)
 void BgCache_Warm(int budget);
+void BgCache_HelpArm(int bg); // (sa3-3ds: the other core's help, pmd/bgcache.c)
+void BgCache_Help(int rowsMax);
+void BgCache_HelpFinish(void);
+int gPortHelpTest; // (sa3-3ds: the host's: BgCache_Help here, that many rows, before the lines are described)
 void BgCache_PrepareBegin(const uint8_t *regs, int wide, const uint16_t *pal, const struct PortWideBg *wbg);
 void BgCache_PrepareWork(void);
 void BgCache_PrepareWait(void);
@@ -517,6 +521,8 @@ void Ppu_SplitHelp(void)
         if (r == 3) { // (the drawing list's sprites, while the lines are described: then what comes next)
             Ppu_ListObjectsHelp();
             WORK_SPENT(1);
+            BgCache_Help(64); // (sa3-3ds: armed only in Cyber Track: bgcache.c)
+            WORK_SPENT(4);
             while (__atomic_load_n(&sSplitReady, __ATOMIC_ACQUIRE) == 3)
                 Backend_HelperWait();
             WORK_SPENT(3);
@@ -703,6 +709,8 @@ static void DrawSplit(uint16_t *out, int framed, int bars, int outW, int outH, i
         uint64_t tw = ticks ? ticks() : 0;
         if (twoPhase)
             PrepareJobFinish();
+        if (gPortHelpTest) // (the host's test: the other core's help, here first)
+            BgCache_Help(gPortHelpTest);
         uint64_t tx = ticks ? ticks() : 0;
         sProf[PROF_PREPARE] += tx - tw;
         // (the framed view: every line of the output; the letterbox: the game's)
@@ -876,6 +884,7 @@ static int ListableView(void)
 // be drawn: if the drawing list will be tried, its background cache given
 // to the other core (as Ppu_DrawFramePmd would prepare it; the same tests)
 int gPortEarlyPrepOff; // (sa3-3ds: the 3DS's test switch: the cache prepared on this core)
+__attribute__((weak)) int Port_CurrentLevel(void); // (platform.c: LEVEL_INDEX, -1 outside a level)
 void Ppu_FrameEarly(void)
 {
     extern int gPortHoldFrames, gPortBlackFrames;
@@ -891,6 +900,11 @@ void Ppu_FrameEarly(void)
     sPrepWideOn = gPortWideView;
     gBgCacheDeferPal = gPortListMode == 3; // (as Ppu_DrawFramePmd)
     BgCache_PrepareBegin(sPrepRegs, sPrepWideOn, sPrepPal, sPrepWide);
+    // (sa3-3ds: Cyber Track's acts 1-3 (not its boss): its backdrop's tiles,
+    // most of its tile animations' decoding, helped with by the other core
+    // once its sprites are listed: bgcache.c, BgCache_Help)
+    int lvl = Port_CurrentLevel ? Port_CurrentLevel() : -1;
+    BgCache_HelpArm(gBgCacheDeferPal && lvl >= 53 && lvl <= 55 ? 3 : -1);
     __atomic_store_n(&sPrepJob, 1, __ATOMIC_RELEASE);
 }
 
@@ -967,6 +981,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
         if (listMode)
             Ppu_ListBegin(outW, outH);
         DrawSplit(out, framed, bars, outW, outH, oy, bg2Lines, zoomNoObj ? sNoObj : NULL);
+        BgCache_HelpFinish(); // (sa3-3ds: the other core's help done)
         if (zoom && !(sListOk && listMode == 3)) // (sa3-3ds: listed: the GPU's, nothing drawn here)
             DrawZoom(out, outW, outH, (outW - DISPLAY_WIDTH) / 2, oy, zoomNoObj ? sNoObj : NULL);
         if (listMode)
@@ -1043,6 +1058,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
 end:
     // (sa3-3ds: the lines done, on either core: the caches' tiles not on
     // the screen decoded ahead, a part a frame, bgcache.c: BgCache_Warm)
+    BgCache_HelpFinish();
     if (!dump)
         BgCache_Warm(WARM_TILES);
     if (gPortBlackFrames > 0) {

@@ -272,7 +272,7 @@ static void MeterEndFrame(void)
                         (double)TicksToMs(gt[GT_DMA], sMeterFrames));
         }
         if (sGpuDraw) {
-            char why[300], parts[320];
+            char why[300], parts[200];
             unsigned others;
             int listed = Port_GpuListMeter(why, sizeof(why), &others);
             float up = GpuDraw_TakeUploadMs((uint32_t)listed, parts, sizeof(parts));
