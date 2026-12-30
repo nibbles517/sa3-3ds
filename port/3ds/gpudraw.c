@@ -59,6 +59,7 @@ typedef struct {
     // banks' tiles looked at, not every tile's entry and colours)
     uint8_t tileBank[4][64][64];
     uint32_t bankTiles[4][16][64][2];
+    uint64_t bankRows[4][16];      // (sa3-3ds: the rows with some of a bank's tiles: GlNoteTile)
     uint32_t useTiles[4][16][64][2]; // (and the tiles whose tileUse has each bit)
     uint32_t dirty[4][64][2];      // (its tiles to write again when shown)
     uint32_t palPending[4][64][2]; // (... a palette animation's: a part a frame)
@@ -316,24 +317,39 @@ static inline unsigned GlMakeIdx(const uint8_t *idx, const uint32_t *tab, uint32
 // frame, about 10 microseconds each on an Old 3DS (it ran at half speed):
 // a few kinds of tile repeated (263 a frame, 25 different).
 // (the tile's colours and bank noted: GlSet's tileUse, useTiles and bankTiles)
+// (sa3-3ds: only what changed written: an animation's tile again, its
+// colours and bank as they were, the usual case, writes none; bankRows: the
+// rows with some tile in a bank, for GlSetPalette)
 static inline void GlNoteTile(GlSet *s, const BgCache *c, int layer, int tx, int ty, unsigned e, unsigned use)
 {
     use &= 0xFFFF;
     unsigned diff = s->tileUse[layer][ty][tx] ^ use;
-    s->tileUse[layer][ty][tx] = (uint16_t)use;
-    for (; diff; diff &= diff - 1)
-        s->useTiles[layer][__builtin_ctz(diff)][ty][tx >> 5] ^= 1u << (tx & 31);
+    if (diff) {
+        s->tileUse[layer][ty][tx] = (uint16_t)use;
+        for (; diff; diff &= diff - 1)
+            s->useTiles[layer][__builtin_ctz(diff)][ty][tx >> 5] ^= 1u << (tx & 31);
+    }
     if (c->color256)
         return;
-    unsigned nb = (e >> 12) & 15, ob = s->tileBank[layer][ty][tx];
-    uint32_t bit = 1u << (tx & 31);
-    s->bankTiles[layer][ob][ty][tx >> 5] &= ~bit;
-    s->bankTiles[layer][nb][ty][tx >> 5] |= bit;
+    unsigned nb = (e >> 12) & 15;
+    uint32_t bit = 1u << (tx & 31), *nw = &s->bankTiles[layer][nb][ty][tx >> 5];
+    if (*nw & bit)
+        return; // (in that bank already)
+    unsigned ob = s->tileBank[layer][ty][tx];
+    uint32_t *ow = s->bankTiles[layer][ob][ty];
+    ow[tx >> 5] &= ~bit;
+    if (!(ow[0] | ow[1]))
+        s->bankRows[layer][ob] &= ~(1ull << ty);
+    *nw |= bit;
+    s->bankRows[layer][nb] |= 1ull << ty;
     s->tileBank[layer][ty][tx] = (uint8_t)nb;
 }
 
 #define GL_SAME 128
-static struct { uint32_t gen; uint16_t entry, pos; } sGlSame[GL_SAME];
+// (sa3-3ds: each one's texels and colours kept too, the copies made from
+// these: reading them back from the texture was most of a copy's time)
+static struct { uint32_t gen; uint16_t entry, use; } sGlSame[GL_SAME];
+static uint32_t sGlSameBuf[GL_SAME][32] __attribute__((aligned(32)));
 static uint32_t sGlSameGen = 1;
 static void GlBgTile(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int ty)
 {
@@ -346,22 +362,30 @@ static void GlBgTile(GlSet *s, BgCache *c, int layer, uint16_t *tex, int tx, int
         // tile data changed since, isn't the same picture; 0xFFFF: also a
         // tile outside VRAM, Decode)
         bool fresh = !(c->todo[ty][tx >> 5] & (1u << (tx & 31))) && e != 0xFFFF;
+        int slot = -1;
         for (int n = 0; n < 8 && fresh; n++, h = (h + 1) & (GL_SAME - 1)) {
-            if (sGlSame[h].gen != sGlSameGen) { // (not yet: written below, then noted here)
-                sGlSame[h].gen = sGlSameGen;
-                sGlSame[h].entry = e;
-                sGlSame[h].pos = (uint16_t)(ty * 64 + tx);
+            if (sGlSame[h].gen != sGlSameGen) { // (not yet: made below, then kept here)
+                slot = (int)h;
                 break;
             }
             if (sGlSame[h].entry == e) {
-                int sy = sGlSame[h].pos >> 6, sx = sGlSame[h].pos & 63;
-                GlNoteTile(s, c, layer, tx, ty, e, s->tileUse[layer][sy][sx]);
-                memcpy(GlTile(tex, tx, ty), GlTile(tex, sx, sy), 32 * sizeof(uint32_t));
+                GlNoteTile(s, c, layer, tx, ty, e, sGlSame[h].use);
+                memcpy(GlTile(tex, tx, ty), sGlSameBuf[h], sizeof(sGlSameBuf[h]));
                 GlTouch(y0, y0 + 8);
                 return;
             }
         }
-        GlNoteTile(s, c, layer, tx, ty, e, GlMakeIdx(&c->idx[y0 * BGC_STRIDE + x0], c->color256 ? s->tab256 : s->tab16, buf32));
+        uint32_t *out = slot >= 0 ? sGlSameBuf[slot] : buf32;
+        unsigned use = GlMakeIdx(&c->idx[y0 * BGC_STRIDE + x0], c->color256 ? s->tab256 : s->tab16, out);
+        GlNoteTile(s, c, layer, tx, ty, e, use);
+        if (slot >= 0) {
+            sGlSame[slot].gen = sGlSameGen;
+            sGlSame[slot].entry = e;
+            sGlSame[slot].use = (uint16_t)use;
+        }
+        memcpy(GlTile(tex, tx, ty), out, sizeof(buf32));
+        GlTouch(y0, y0 + 8);
+        return;
     } else {
         const uint16_t *px = &c->px[y0 * BGC_STRIDE + x0];
         for (int r = 0; r < 8; r++, px += BGC_STRIDE) {
@@ -645,7 +669,12 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
             if (!ch)
                 continue;
             bool spreadK = k < 0 ? spread : spreadable && bankSpread[k];
-            for (int ty = 0; ty < c->tilesH; ty++)
+            // (sa3-3ds: a bank's rows only: bankRows)
+            uint64_t rows = k < 0 ? ~0ull : s->bankRows[b][k];
+            if (c->tilesH < 64)
+                rows &= (1ull << c->tilesH) - 1;
+            for (; rows; rows &= rows - 1) {
+                int ty = __builtin_ctzll(rows);
                 for (int w = 0; w * 32 < c->tilesW; w++) {
                     uint32_t m = k < 0 ? ~0u : s->bankTiles[b][k][ty][w];
                     if (!m)
@@ -660,6 +689,7 @@ static unsigned GlSetPalette(GlSet *s, const GpuList *l, const uint16_t *base, i
                         anySpread |= spreadK;
                     }
                 }
+            }
         }
         if (anySpread)
             s->palAny[b] = true;
