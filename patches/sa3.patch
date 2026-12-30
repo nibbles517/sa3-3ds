@@ -2458,10 +2458,138 @@ index c5b7e816..ed03f4bd 100644
                      }
                  } break;
 diff --git a/src/game/sa3/chao_map.c b/src/game/sa3/chao_map.c
-index d8925815..97f2bd3f 100644
+index d8925815..11f95d35 100644
 --- a/src/game/sa3/chao_map.c
 +++ b/src/game/sa3/chao_map.c
-@@ -124,6 +124,13 @@ void sub_802304C(ChaoMap *chaomap)
+@@ -44,6 +44,127 @@ extern u8 gUnknown_080CEECC[10];
+ extern u8 gUnknown_080D0410[NUM_COURSE_ZONES][10][2];
+ extern const u16 sChaoIATilesInfo[6][2];
+ 
++#if PLATFORM_3DS
++// sa3-3ds: the framed view (400x240): every zone at once, not a list to
++// scroll: the header at the top left; zones 1-3 under it on the left, the
++// "ZONE n" labels left of their panels; zones 4-7 on the right, the labels
++// right of them. Too wide by 12 pixels side by side, so each label overlaps
++// its panel's outer edge by 7 (2 between the columns). The game's maps are
++// drawn as ever (BG0's at screen block 7, the list's at 14-15); each frame
++// they're copied into maps of the screen's own layout, 512x256 (map x the
++// screen's: blocks 26-27 the header (BG0), 28-29 the panels (BG1, a pixel
++// off so both columns line up with its tiles), 30-31 the labels (BG3, its
++// tiles from BG1's)), and the sprites moved to match (Port_ChaoMapSprites).
++#define PCM_HEADER_SB 26
++#define PCM_PANELS_SB 28
++#define PCM_LABELS_SB 30
++#define PCM_LEFT_DX (-97) // (the panels' sprites, the left column's: from GBA x 42 to screen x 25)
++#define PCM_RIGHT_DX 79 // (... the right one's: to screen x 201)
++#define PCM_RIGHT_DY (-3 * 48) // (zones 4-7 at zones 1-4's rows)
++extern void Port_VramWritten(const void *dst, uint32_t bytes);
++
++static void Port_ChaoMapWide(void)
++{
++    gDispCnt |= DISPCNT_BG3_ON;
++    gBgCntRegs[0] = BGCNT_CHARBASE(0) | BGCNT_SCREENBASE(PCM_HEADER_SB) | BGCNT_16COLOR | BGCNT_TXT512x256 | BGCNT_PRIORITY(0);
++    gBgCntRegs[1] = BGCNT_CHARBASE(1) | BGCNT_SCREENBASE(PCM_PANELS_SB) | BGCNT_16COLOR | BGCNT_TXT512x256 | BGCNT_PRIORITY(2);
++    gBgCntRegs[3] = BGCNT_CHARBASE(1) | BGCNT_SCREENBASE(PCM_LABELS_SB) | BGCNT_16COLOR | BGCNT_TXT512x256 | BGCNT_PRIORITY(1);
++    PORT_FRAMED_BG(0, PORT_FRAME_WRAP);
++    PORT_FRAMED_BG(1, PORT_FRAME_WRAP);
++    PORT_FRAMED_BG(3, PORT_FRAME_WRAP);
++}
++
++// (a 512x256 map's entry: two screen blocks side by side)
++static u16 *Port_Map512(int sb, int col, int row)
++{
++    return (u16 *)BG_SCREEN_ADDR(sb + (col >> 5)) + row * 32 + (col & 31);
++}
++
++static void Port_MapPut(u16 *e, u16 v)
++{
++    if (*e != v) {
++        *e = v;
++        Port_VramWritten(e, 2);
++    }
++}
++
++static void Port_ChaoMapBuild(void)
++{
++    const u16 *header = BG_SCREEN_ADDR(7); // (32x32)
++    const u16 *list = BG_SCREEN_ADDR(14); // (32x64: rows 32 on in block 15)
++    u16 blank0 = header[31 * 32], blank1 = list[0];
++    for (int row = 0; row < 32; row++)
++        for (int col = 0; col < 64; col++) {
++            Port_MapPut(Port_Map512(PCM_HEADER_SB, col, row), col < 32 ? header[row * 32 + col] : blank0);
++            Port_MapPut(Port_Map512(PCM_PANELS_SB, col, row), blank1);
++            Port_MapPut(Port_Map512(PCM_LABELS_SB, col, row), blank1);
++        }
++    for (int zone = 0; zone < NUM_COURSE_ZONES; zone++) {
++        int left = zone < 3, drow = 4 + 6 * (left ? zone : zone - 3);
++        for (int r = 0; r < 6; r++) {
++            const u16 *src = &list[(4 + 6 * zone + r) * 32];
++            for (int i = 0; i < 22; i++) // (the panel: columns 5-26, to 3-24 or 25-46)
++                Port_MapPut(Port_Map512(PCM_PANELS_SB, (left ? 3 : 25) + i, drow + r), src[5 + i]);
++            for (int i = 0; i < 4; i++) // (the label: columns 1-4, to 0-3 or 46-49)
++                Port_MapPut(Port_Map512(PCM_LABELS_SB, (left ? 0 : 46) + i, drow + r), src[1 + i]);
++        }
++    }
++    // (map x the screen's x (the panels' one more), map y its y: the GBA
++    // screen's at (80, 40) in it)
++    gBgScrollRegs[0][0] = 84; // (the header's left edge, GBA x 4, at the screen's)
++    gBgScrollRegs[0][1] = 40;
++    gBgScrollRegs[1][0] = 81;
++    gBgScrollRegs[1][1] = 40;
++    gBgScrollRegs[3][0] = 80;
++    gBgScrollRegs[3][1] = 40;
++}
++
++static void Port_ChaoMapSprites(ChaoMap *chaomap)
++{
++    static Vec2_16 sMore[7 * 10];
++    short margin = gPortSprMarginX;
++    unsigned char outside = gPortHudOutside;
++    gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++    gPortHudOutside = 1;
++    for (int k = 0; k < 6; k++) {
++        Sprite *s = &chaomap->spritesC8[k];
++        int n = 0;
++        for (int i = 0; i < 7 * 10; i++) {
++            ChaoMapPos *p = &chaomap->positions[i];
++            if (p->unk0 == 0 || p->unk1 != k)
++                continue;
++            int zone = i / 10, left = zone < 3;
++            s16 x = p->unk4 + (left ? PCM_LEFT_DX : PCM_RIGHT_DX);
++            s16 y = p->unk6 + p->unk2 - 40 + (left ? 0 : PCM_RIGHT_DY);
++            if (n == 0) {
++                s->x = x;
++                s->y = y;
++            } else {
++                sMore[n - 1].x = x;
++                sMore[n - 1].y = y;
++            }
++            n++;
++        }
++        UpdateSpriteAnimation(s);
++        if (n != 0)
++            DisplaySprite(s);
++        if (n > 1)
++            DisplaySprites(s, sMore, (u16)(n - 1));
++    }
++    for (int zone = 0; zone < 7; zone++) {
++        if (GetBit(LOADED_SAVE->collectedEmeralds, zone)) {
++            Sprite *s = &chaomap->sprites488[zone];
++            int left = zone < 3;
++            s->x = 120 + (left ? PCM_LEFT_DX : PCM_RIGHT_DX);
++            s->y = zone * 0x30 + 0x38 - 40 + (left ? 0 : PCM_RIGHT_DY);
++            DisplaySprite(s);
++        }
++    }
++    gPortSprMarginX = margin;
++    gPortHudOutside = outside;
++}
++#endif
++
+ void sub_802304C(ChaoMap *chaomap)
+ {
+     u16 notificationTilemapIndices[6]
+@@ -124,6 +245,15 @@ void sub_802304C(ChaoMap *chaomap)
      bg->scrollX = 0;
      bg->scrollY = 0;
      DrawBackground(bg);
@@ -2471,10 +2599,30 @@ index d8925815..97f2bd3f 100644
 +    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
 +    PORT_FRAMED_BG(1, PORT_FRAME_CLIP);
 +    PORT_FRAMED_BG(2, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_MIRROR));
++    if (gPortFramedView)
++        Port_ChaoMapWide();
 +#endif
  }
  
  void ChaoMap_InitSprites(ChaoMap *chaomap)
+@@ -365,6 +495,17 @@ void CreateChaoMap(void)
+ 
+ void Task_ChaoMap(void)
+ {
++#if PLATFORM_3DS
++    if (gPortFramedView) { // (sa3-3ds: every zone shown: nothing to scroll)
++        if (SELECT_BUTTON & gPressedKeys) {
++            ChaoMap_DestroySprites();
++            return;
++        }
++        Port_ChaoMapBuild();
++        Port_ChaoMapSprites(TASK_DATA(gCurTask));
++        return;
++    }
++#endif
+     if (DPAD_VERTICAL & gInput) {
+         sub_8023354();
+     }
 diff --git a/src/game/sa3/character_select.c b/src/game/sa3/character_select.c
 index 3a027120..3011de80 100644
 --- a/src/game/sa3/character_select.c
@@ -8469,7 +8617,7 @@ index 58284367..cbcb7343 100644
 -PlayerSpriteInfo gUnknown_03001B00 = {};
 +PlayerSpriteInfo gUnknown_03001B00[4] = {}; // sa3-3ds: one per player (was one, so the partner overwrote what follows)
 diff --git a/src/sprite.c b/src/sprite.c
-index 01961e2c..3cdf1aca 100644
+index 01961e2c..0503abe2 100644
 --- a/src/sprite.c
 +++ b/src/sprite.c
 @@ -11,6 +11,33 @@
@@ -8562,19 +8710,20 @@ index 01961e2c..3cdf1aca 100644
  
          if (sprite->frameFlags & SPRITE_FLAG_MASK_17) {
              x -= gSpriteOffset.x;
-@@ -995,7 +1048,11 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -995,7 +1048,12 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  
          centerOffsetX = x - sprite->x;
          centerOffsetY = y - sprite->y;
 +#if PLATFORM_3DS
-+        if (x + sprWidth >= 0 && x <= DISPLAY_WIDTH && y + sprHeight >= -PORT_SPR_MARGIN_Y && y <= DISPLAY_HEIGHT + PORT_SPR_MARGIN_Y) {
++        if (x + sprWidth >= -PORT_SPR_MARGIN_X && x <= DISPLAY_WIDTH + PORT_SPR_MARGIN_X && y + sprHeight >= -PORT_SPR_MARGIN_Y
++            && y <= DISPLAY_HEIGHT + PORT_SPR_MARGIN_Y) {
 +#else
          if (x + sprWidth >= 0 && x <= DISPLAY_WIDTH && y + sprHeight >= 0 && y <= DISPLAY_HEIGHT) {
 +#endif
              for (subframe = 0; subframe < sprDims->numSubframes; ++subframe) {
                  const u16 *oamData = gRefSpriteTables->oamData[sprite->anim];
                  OamData *oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
-@@ -1077,6 +1134,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
+@@ -1077,6 +1135,7 @@ void DisplaySprites(Sprite *sprite, Vec2_16 *positions, u8 numPositions)
  //
  // This behavior is used by the Pause Menu, whereby all existing OAM values get put to
  // the end of the OAM buffer, while the pause menu itself gets put to the beginning.
@@ -8582,7 +8731,7 @@ index 01961e2c..3cdf1aca 100644
  OamData *OamMalloc(u8 order)
  {
      OamData *result;
-@@ -1100,6 +1158,10 @@ OamData *OamMalloc(u8 order)
+@@ -1100,6 +1159,10 @@ OamData *OamMalloc(u8 order)
  
          gOamFreeIndex++;
          result = &gOamMallocBuffer[gOamFreeIndex - 1];
@@ -8593,7 +8742,7 @@ index 01961e2c..3cdf1aca 100644
      }
  
      return result;
-@@ -1123,6 +1185,11 @@ void ProcessOamBuffers(void)
+@@ -1123,6 +1186,11 @@ void ProcessOamBuffers(void)
              byteArray += index;
              newI = i++;
              *byteArray = newI;
