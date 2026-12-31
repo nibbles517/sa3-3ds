@@ -52,7 +52,8 @@ static int sOy = 0, sFramed = 0;
 #ifndef PPU_INSTANCE_B // (sa3-3ds: ppu_b.c, the second core's copy of this renderer: these are shared)
 uint8_t gPortFramedBg[5];
 uint16_t gPortFramedBgCnt[5]; // (... for the background while its BGxCNT is this, the sprites while BG0CNT is: port_view.h)
-int16_t gPortFramedBgCopy[4][3]; // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
+int16_t gPortFramedBgCopy[4][3];
+int16_t gPortFramedBgClipAbove[4]; // (sa3-3ds: port_view.h) // (... flags [0]: port_view.h PORT_FRAME_SHIFT: from column [1] on, the line moved [2] columns right; PORT_FRAME_RCLAMP: its right edge carried on)
 int16_t gPortFramedAffineSplit[2];
 unsigned char gPortFramedBg2LinesOn; // (view.c: the Special Stage's floor lines, gPortFramedBg2Lines)
 // (sa3-3ds: view.c's: the framed view's fill past the GBA screen; weak, for
@@ -1626,6 +1627,15 @@ static int FramedMode(int b)
     return gPortFramedBg[b];
 }
 
+// sa3-3ds: ... a text background's mode sideways on its GBA line gl
+// (gPortFramedBgClipAbove: not shown past the sides on the lines before)
+static int FramedHm(int b, int gl, int hm)
+{
+    if (gPortFramedBgClipAbove[b] && gl < gPortFramedBgClipAbove[b] && R16(0x08 + b * 2) == gPortFramedBgCnt[b])
+        return PORT_FRAME_CLIP;
+    return hm;
+}
+
 // ... a text background's line moved right from a column on, or its right
 // edge carried on (gPortFramedBgCopy), after its modes: returns whether it
 // has an opaque pixel
@@ -1705,6 +1715,7 @@ static int FramedTextBg(int b, int line)
         default: break; // (PORT_FRAME_WRAP: the map's)
         }
     }
+    hm = FramedHm(b, gy, hm);
     if (hm == PORT_FRAME_WRAP) {
         sLastSrc = sBg[b];
         sWantPtr = 1;
@@ -2113,6 +2124,8 @@ int Ppu_ListLine(int line)
             glNow[b] = FramedGl(b, line, rectOn);
             int prev = sListPrevGl[b];
             contig[b] = !firstLine && ((glNow[b] == GL_NONE && prev == GL_NONE) || (glNow[b] != GL_NONE && prev != GL_NONE && glNow[b] == prev + 1));
+            if (gPortFramedBgClipAbove[b] && glNow[b] == gPortFramedBgClipAbove[b])
+                contig[b] = 0; // (sa3-3ds: its mode sideways changes there)
             framedContig &= contig[b];
             sListPrevGl[b] = glNow[b];
         }
@@ -2471,7 +2484,7 @@ int Ppu_ListLine(int line)
                 sClear[b] = 0;
                 continue;
             }
-            hm = rectOn ? PORT_FRAME_CLIP : (FramedMode(b) & 15);
+            hm = rectOn ? PORT_FRAME_CLIP : FramedHm(b, gl, FramedMode(b) & 15);
             if (hm == PORT_FRAME_STRETCH) {
                 // (sa3-3ds: the GBA screen's part as its cache's pieces, drawn
                 // stretched over the whole screen: gpulist.h, stretchBg)

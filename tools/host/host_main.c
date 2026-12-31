@@ -27,6 +27,7 @@
 //   <frame> wide <0|1>         the wide view wanted (as X): from the next area on
 //   <frame> size <0|1|2>       the Settings' screen size (the 3DS's, Fit, the GBA's): from the next area on
 //   <frame> actclear           the act clear results (in an act)
+//   <frame> unlock <0-3>       the screen telling what's unlocked (1 the Sound Test, after the ending)
 //   <frame> quit
 
 #include <stdarg.h>
@@ -42,7 +43,7 @@
 const int Backend_Version8_UpdateRepoIfMissing = 1;
 
 enum { CMD_CHEAT, CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME,
-    CMD_INTRO, CMD_WARP, CMD_TRS, CMD_RECTIME, CMD_SIZE, CMD_ACTCLEAR };
+    CMD_INTRO, CMD_WARP, CMD_TRS, CMD_RECTIME, CMD_SIZE, CMD_ACTCLEAR, CMD_UNLOCK };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
@@ -132,6 +133,9 @@ static void LoadScript(const char *path)
             c->type = CMD_OAM;
         } else if (strcmp(what, "regs") == 0) {
             c->type = CMD_REGS;
+        } else if (strcmp(what, "unlock") == 0) { // (unlock <0-3>: the screen telling what was unlocked, sub_80AB120)
+            c->type = CMD_UNLOCK;
+            c->frames = (uint32_t)atoi(arg);
         } else if (strcmp(what, "actclear") == 0) { // (actclear: the act clear results, as an act's goal starts them)
             c->type = CMD_ACTCLEAR;
         } else if (strcmp(what, "size") == 0) { // (size 0/1/2: the Settings' screen size, the 3DS's, Fit, the GBA's)
@@ -321,6 +325,10 @@ void Backend_EndFrame(void)
         case CMD_CHEAT: {
             extern int gPortCheats;
             gPortCheats = (int)c->frames;
+        } break;
+        case CMD_UNLOCK: {
+            extern void HostDebug_Unlock(int n);
+            HostDebug_Unlock((int)c->frames);
         } break;
         case CMD_ACTCLEAR: {
             extern void sub_8053284(int, int, int, int);

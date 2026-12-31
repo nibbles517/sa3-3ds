@@ -99,6 +99,10 @@ extern uint16_t gPortFramedBgCnt[5]; // ([4]: the sprites' mode, while BG0CNT is
 #define PORT_FRAME_SHIFT  1
 #define PORT_FRAME_RCLAMP 2
 extern int16_t gPortFramedBgCopy[4][3];
+// sa3-3ds: ... a text background not shown past the GBA screen's sides on its
+// GBA lines before this one (0: none; applies while its BGxCNT is the one its
+// mode was set with)
+extern int16_t gPortFramedBgClipAbove[4];
 // ... an affine background (BG2, BG3) as the hardware draws it but, on the
 // game's lines before this one, mirrored sideways at the GBA screen's edges
 extern int16_t gPortFramedAffineSplit[2];

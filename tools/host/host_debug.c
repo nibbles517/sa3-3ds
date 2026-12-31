@@ -312,3 +312,14 @@ void HostDebug_RecordTime(int stage, int frames)
     gPlayers[PLAYER_2].charFlags.character = 1;
     sub_8000538((u16)stage);
 }
+
+// The screen telling what was unlocked (sub_80AB120: 1 the Sound Test, 2 ...), as the ending starts it
+extern void sub_80AB120(u8 param0);
+void HostDebug_Unlock(int n)
+{
+    TasksDestroyAll();
+    PAUSE_BACKGROUNDS_QUEUE();
+    gBgSpritesCount = 0;
+    PAUSE_GRAPHICS_QUEUE();
+    sub_80AB120((u8)n);
+}
