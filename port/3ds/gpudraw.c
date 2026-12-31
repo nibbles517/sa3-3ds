@@ -1560,7 +1560,9 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 
     for (int n = 0; n < quadCount; n++) {
         const GpuQuad *q = &quads[order[n]];
-        const float px = gGlEye != 0.0f ? pxBase + gGlEye * GlDepth(q->key) * sx : pxBase;
+        // (sa3-3ds: a whole number of pixels: a sprite at a fraction of one was
+        // sampled between its texels (pieces seamed, the HUD's digits torn))
+        const float px = gGlEye != 0.0f ? pxBase + roundf(gGlEye * GlDepth(q->key) * sx) : pxBase;
         // Cut to the list's area (sprites can reach past it); sa3-3ds: a
         // zoomed one (gpulist.h: zoom) to the zoom's part, drawn zoom times
         // as big from zoomDst (its texels the cut's: each zoom x zoom pixels)
