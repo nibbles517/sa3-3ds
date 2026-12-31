@@ -3568,6 +3568,19 @@ index 16ef24f6..d894d1af 100644
      s->y = I(strc94_B->unk24);
      DisplaySprite(s);
  }
+diff --git a/src/game/sa3/enemies/clam.c b/src/game/sa3/enemies/clam.c
+index b9ba69fe..9e25e1a4 100644
+--- a/src/game/sa3/enemies/clam.c
++++ b/src/game/sa3/enemies/clam.c
+@@ -327,7 +327,7 @@ bool32 sub_8064420(ClamProj *proj)
+         return TRUE;
+     }
+ 
+-    if ((screenX < 0 || screenX > 240) || (screenY < 0 || screenY > 160)) {
++    if ((screenX < 0 || screenX > DISPLAY_WIDTH) || (screenY < 0 || screenY > DISPLAY_HEIGHT)) { // (sa3-3ds: the screen's, not the GBA's: a clam low on the wide screen had its shots removed at once)
+         return TRUE;
+     }
+ 
 diff --git a/src/game/sa3/enemies/enemy_unknown_code.c b/src/game/sa3/enemies/enemy_unknown_code.c
 index ddefda97..eca1a78e 100644
 --- a/src/game/sa3/enemies/enemy_unknown_code.c
@@ -7455,7 +7468,7 @@ index b47e73d7..d28a6048 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..887aaec6 100644
+index 314b5e5f..bebd3997 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -7498,7 +7511,22 @@ index 314b5e5f..887aaec6 100644
              sub_8003DF0(MUS_TIME_ATTACK_CLEAR_2);
          } else {
              sub_8003DF0(MUS_TIME_ATTACK_CLEAR_1);
-@@ -8563,6 +8585,15 @@ void Player_nullsub_800EAA8(Player *p) { }
+@@ -4213,7 +4235,14 @@ void Player_800913C(Player *p)
+ 
+     sub_8016E50(p);
+     sub_8016D30(p);
++#if PLATFORM_3DS
++    // (sa3-3ds: held 48 lines below the screen's bottom, not the GBA's (208
++    // is still on the wide screen, where the falling player stayed, crawling
++    // down by a frame's gravity each frame))
++    if (I(p->qWorldY) - gCamera.y > DISPLAY_HEIGHT + 48) {
++#else
+     if (I(p->qWorldY) - gCamera.y > 0xD0) {
++#endif
+         p->qSpeedAirY = 0;
+     }
+ 
+@@ -8563,6 +8592,15 @@ void Player_nullsub_800EAA8(Player *p) { }
  void Player_800EAAC(Player *p)
  {
      if (--p->idleAndCamCounter <= 0) {
@@ -7514,7 +7542,7 @@ index 314b5e5f..887aaec6 100644
          if (p->charFlags.someIndex == 1) {
              sub_8056120(gStageData.nextMapIndex);
          }
-@@ -9484,8 +9515,11 @@ void sub_800FABC(Player *p)
+@@ -9484,8 +9522,11 @@ void sub_800FABC(Player *p)
              var_r0 = gCamera.x + 8;
              goto block_15;
          }
@@ -7528,7 +7556,7 @@ index 314b5e5f..887aaec6 100644
          block_15:
              p->qWorldX = var_r0 << 8;
          }
-@@ -9494,7 +9528,7 @@ void sub_800FABC(Player *p)
+@@ -9494,7 +9535,7 @@ void sub_800FABC(Player *p)
              p->qWorldY = Q(gCamera.y + 8);
              return;
          }
@@ -7537,7 +7565,7 @@ index 314b5e5f..887aaec6 100644
              p->qWorldY = Q(gCamera.y + DISPLAY_HEIGHT);
          }
      }
-@@ -12895,6 +12929,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
+@@ -12895,6 +12936,15 @@ void Player_RollingAnimateAndDisplayLimbs(s16 playerID)
      if (!(p->charFlags.character == CREAM || p->charFlags.character == TAILS)) {
          return;
      }
@@ -7553,7 +7581,7 @@ index 314b5e5f..887aaec6 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -13439,9 +13482,64 @@ void Player_8014550(Player *p)
+@@ -13439,9 +13489,64 @@ void Player_8014550(Player *p)
      }
  }
  
@@ -7618,7 +7646,7 @@ index 314b5e5f..887aaec6 100644
          if (p->charFlags.anim0 != 0x66) {
              if (p->framesInvulnerable > 0) {
                  p->framesInvulnerable--;
-@@ -14011,6 +14109,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14116,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -7676,7 +7704,7 @@ index 314b5e5f..887aaec6 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14169,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14176,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -7685,7 +7713,7 @@ index 314b5e5f..887aaec6 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22562,22 @@ void Task_801FCD8()
+@@ -22411,12 +22569,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -7710,7 +7738,7 @@ index 314b5e5f..887aaec6 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22658,22 @@ void Task_801FED0()
+@@ -22497,12 +22665,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -7735,7 +7763,7 @@ index 314b5e5f..887aaec6 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22740,22 @@ void Task_8020038(void)
+@@ -22569,12 +22747,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  
