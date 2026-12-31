@@ -1218,12 +1218,14 @@ static int GlAlphaRuns(const GpuList *l, int blend, const uint8_t *alpha, int n,
 // depths they stood apart); the players and objects (sprites, 1) at the
 // screen; the HUD (sprites, 0) out of it.
 float gGlEye;
+const float gGlDepthBgDefault[4] = { 0.15f, 0.15f, 0.7f, 1.0f };
+const float gGlDepthObjDefault[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
+float gGlDepthBg[4] = { 0.15f, 0.15f, 0.7f, 1.0f };   // (main.c's 3D menu, with debug.txt: changed there)
+float gGlDepthObj[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
 static inline float GlDepth(uint16_t key)
 {
-    static const float bg[4] = { 0.15f, 0.15f, 0.7f, 1.0f };
-    static const float obj[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
     int prio = (key >> 8) & 3;
-    return (key & 128) ? bg[prio] : obj[prio];
+    return (key & 128) ? gGlDepthBg[prio] : gGlDepthObj[prio];
 }
 
 static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,

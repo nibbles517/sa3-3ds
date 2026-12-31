@@ -639,7 +639,11 @@ static C3D_RenderTarget *sTargetBot;
 static C3D_RenderTarget *sTargetTopR;
 static int s3D;
 static float sEye; // (each eye's move at the deepest layer, in pixels: the slider's)
-#define EYE_MAX 5.0f
+#define EYE_MAX_DEFAULT 5.0f
+static float sEyeMax = EYE_MAX_DEFAULT; // (the 3D menu's strength, with debug.txt)
+static int sLastFrameListed; // (the last frame shown was drawn from its list: the 3D menu draws it again)
+static int sFreezeWanted;  // (with debug.txt: SELECT+X+Y, the game held and the 3D menu shown: FreezeMenu)
+static volatile int sSuspended; // in the Home Menu or asleep (or held by the 3D menu): no frames, and that's fine
 static C3D_Mtx sProjBot;
 static C3D_RenderTarget *sTarget; // (the game's screen's)
 static C3D_Mtx *sProj;
@@ -848,7 +852,7 @@ static void Stereo3DFollow(void)
 {
     float slider = osGet3DSliderState();
     int want = sGpu && sTargetTopR != NULL && sScreen == GFX_TOP && slider > 0.0f;
-    sEye = want ? slider * EYE_MAX : 0.0f;
+    sEye = want ? slider * sEyeMax : 0.0f;
     if (want == s3D)
         return;
     GpuWaitForSwap();
@@ -903,6 +907,7 @@ static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int ou
         v0 = 0.5f / TEX_H; v1 = (h - 0.5f) / TEX_H;
     }
     TopBlank();
+    sLastFrameListed = 0;
     C3D_RenderTargetClear(sTarget, C3D_CLEAR_ALL, 0x000000FF, 0); // black borders
     C3D_FrameDrawOn(sTarget);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, sProj);
@@ -1081,6 +1086,7 @@ void Backend_PresentList(int width, int height)
     sJobW = outW;
     sJobH = outH;
     sListedLast = true;
+    sLastFrameListed = 1;
     if (sWorkerCore >= 0) // (on the worker, after its part of this frame: PresentJobTake)
         __atomic_store_n(&sPresentJob, 1, __ATOMIC_RELEASE);
     else {
@@ -1280,6 +1286,14 @@ uint16_t Backend_PollKeys(void)
         extern int gPortCheats;
         u32 held = hidKeysHeld();
         int cheat = 0;
+        // (sa3-3ds: SELECT+X+Y, with debug.txt: the game held at the frame's end, the 3D menu)
+        if (gPortDebug && (held & (KEY_SELECT | KEY_X | KEY_Y)) == (KEY_SELECT | KEY_X | KEY_Y)
+            && (down & (KEY_SELECT | KEY_X | KEY_Y))) {
+            sFreezeWanted = 1;
+            down &= ~(u32)(KEY_SELECT | KEY_X | KEY_Y);
+        }
+        if (gPortDebug && (held & KEY_SELECT))
+            down &= ~(u32)(KEY_X | KEY_Y); // (on the way to it: not the view's or the zoom's)
         if ((held & KEY_L) && gPortDebug) { // (sa3-3ds: with debug.txt only)
             if (down & KEY_X) cheat |= 1;
             if (down & KEY_Y) cheat |= 2;
@@ -1580,6 +1594,8 @@ static void Shutdown(void)
     gfxExit();
 }
 
+static void FreezeMenu(void);
+
 void Backend_EndFrame(void)
 {
     FlushSave();
@@ -1601,6 +1617,106 @@ void Backend_EndFrame(void)
         Shutdown();
         exit(0);
     }
+    if (sFreezeWanted)
+        FreezeMenu();
+}
+
+// sa3-3ds: the 3D menu (debug.txt: SELECT+X+Y): the game held on its last
+// frame, drawn again each refresh with the depths being changed, the menu on
+// the status text's screen. Up and Down choose, Left and Right change (Y and
+// X: by ten steps), SELECT the one chosen back to its default, B, START or
+// SELECT+X+Y again: on with the game. The values kept till the game's
+// closed, and logged.
+static void FreezeMenu(void)
+{
+    static const char *const names[9] = { "Strength (px)", "BG prio 0", "BG prio 1", "BG prio 2", "BG prio 3",
+                                          "Sprite prio 0", "Sprite prio 1", "Sprite prio 2", "Sprite prio 3" };
+    int sel = 0, redraw = 1;
+    sFreezeWanted = 0;
+    PresentJobWait();
+    sSuspended = 1; // (the watchdog: no frames meanwhile, and that's fine)
+    consoleSelect(&sConsole);
+    consoleClear();
+    hidSetRepeatParameters(18, 4);
+    // (the keys of SELECT+X+Y let go first)
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (!(hidKeysHeld() & (KEY_SELECT | KEY_X | KEY_Y)))
+            break;
+        gspWaitForVBlank();
+    }
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 down = hidKeysDown(), rep = hidKeysDownRepeat(), held = hidKeysHeld();
+        if ((down & (KEY_B | KEY_START))
+            || ((held & (KEY_SELECT | KEY_X | KEY_Y)) == (KEY_SELECT | KEY_X | KEY_Y) && (down & (KEY_SELECT | KEY_X | KEY_Y))))
+            break;
+        if (rep & KEY_DOWN) { sel = (sel + 1) % 9; redraw = 1; }
+        if (rep & KEY_UP) { sel = (sel + 8) % 9; redraw = 1; }
+        float *v = sel == 0 ? &sEyeMax : sel <= 4 ? &gGlDepthBg[sel - 1] : &gGlDepthObj[sel - 5];
+        float step = sel == 0 ? 0.5f : 0.05f;
+        int steps = ((rep & KEY_RIGHT) ? 1 : 0) - ((rep & KEY_LEFT) ? 1 : 0) + ((rep & KEY_X) ? 10 : 0) - ((rep & KEY_Y) ? 10 : 0);
+        if (steps && !(held & KEY_SELECT)) {
+            *v += step * (float)steps;
+            if (sel == 0)
+                *v = *v < 0.0f ? 0.0f : *v > 20.0f ? 20.0f : *v;
+            else
+                *v = *v < -3.0f ? -3.0f : *v > 3.0f ? 3.0f : *v;
+            *v = roundf(*v / step) * step; // (no float drift)
+            redraw = 1;
+        }
+        if ((down & KEY_SELECT) && !(held & (KEY_X | KEY_Y))) {
+            *v = sel == 0 ? EYE_MAX_DEFAULT : sel <= 4 ? gGlDepthBgDefault[sel - 1] : gGlDepthObjDefault[sel - 5];
+            redraw = 1;
+        }
+        float slider = osGet3DSliderState();
+        Stereo3DFollow();
+        static float lastSlider = -1.0f;
+        if (slider != lastSlider) {
+            lastSlider = slider;
+            redraw = 1;
+        }
+        if (redraw) {
+            redraw = 0;
+            printf("\x1b[1;1H\x1b[0m\x1b[1m3D depths (game held)\x1b[0m                  \n\n");
+            printf("3D slider %3d%%  %s                \n", (int)(slider * 100.0f + 0.5f),
+                   !sLastFrameListed ? "(this frame: flat)" : s3D ? "(3D on)" : "(slider down: flat)");
+            printf("Depth: + behind the screen, - out\n");
+            printf("Moved per eye: depth x strength x slider\n\n");
+            for (int i = 0; i < 9; i++) {
+                float val = i == 0 ? sEyeMax : i <= 4 ? gGlDepthBg[i - 1] : gGlDepthObj[i - 5];
+                float px = i == 0 ? sEye : roundf(sEye * val);
+                printf("%s%c %-14s %6.2f   %+5.1f px\x1b[0m   \n", i == sel ? "\x1b[33m" : "", i == sel ? '>' : ' ',
+                       names[i], (double)val, (double)px);
+                if (i == 0 || i == 4)
+                    printf("\n");
+            }
+            printf("\nUp/Down: choose  Left/Right: change\n");
+            printf("Y/X: by ten  SELECT: default\n");
+            printf("B, START or SELECT+X+Y: carry on\n");
+            // (the frame again, with these depths)
+            if (sLastFrameListed && sGpu) {
+                PresentJobRun();
+                PresentJobEnd();
+            }
+        }
+        gspWaitForVBlank();
+    }
+    Backend_Log("3D depths: strength %.2f, BG %.2f %.2f %.2f %.2f, sprites %.2f %.2f %.2f %.2f", (double)sEyeMax,
+                (double)gGlDepthBg[0], (double)gGlDepthBg[1], (double)gGlDepthBg[2], (double)gGlDepthBg[3],
+                (double)gGlDepthObj[0], (double)gGlDepthObj[1], (double)gGlDepthObj[2], (double)gGlDepthObj[3]);
+    // (the keys let go before the game has them again; the status text back)
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (!(hidKeysHeld() & (KEY_SELECT | KEY_X | KEY_Y | KEY_B | KEY_START)))
+            break;
+        gspWaitForVBlank();
+    }
+    consoleClear();
+    ResetStatusShown();
+    PrintStatus();
+    sSuspended = 0;
+    sDeadline = 0; // (the pacing from now)
 }
 
 static LightLock sLogLock;
@@ -1674,7 +1790,6 @@ void Backend_Log(const char *fmt, ...)
 // quit, since HOME can't work while the main thread is stuck.
 
 static volatile int sWatchdogRun = 1;
-static volatile int sSuspended; // in the Home Menu or asleep: no frames, and that's fine
 static aptHookCookie sAptHook;
 
 static void OnApt(APT_HookType hook, void *param)

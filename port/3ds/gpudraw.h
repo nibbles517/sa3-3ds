@@ -21,6 +21,8 @@ void GpuDraw_List(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, i
 // depth (GlDepth: the GBA priority's; behind the screen positive), 0 for the
 // flat picture
 extern float gGlEye;
+extern float gGlDepthBg[4], gGlDepthObj[4]; // (each priority's depth: backgrounds', sprites')
+extern const float gGlDepthBgDefault[4], gGlDepthObjDefault[4];
 void GpuDraw_ListAgain(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, int w, int h);
 
 // The meter (port.log): the time writing the textures took since the last
