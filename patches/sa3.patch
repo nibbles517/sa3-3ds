@@ -208,10 +208,10 @@ index 49251a54..3e5f1678 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b5..0f56b05d 100644
+index 25cbe5b5..b099e363 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,76 @@
+@@ -44,6 +44,77 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -244,6 +244,7 @@ index 25cbe5b5..0f56b05d 100644
 +#define PORT_FRAME_CLAMP  2
 +#define PORT_FRAME_REPEAT 3
 +#define PORT_FRAME_MIRROR 4
++#define PORT_FRAME_STRETCH 5 // (sa3-3ds: the GBA screen's part stretched over the whole screen: port_view.h)
 +#define PORT_FRAME_HV(h, v) ((h) | ((v) << 4)) // (text backgrounds: sideways, up and down)
 +extern unsigned short gPortFramedBgCnt[5];
 +extern short gPortFramedBgCopy[4][3]; // (text backgrounds, after the modes: flags [0], the column [1] and distance [2] below)
@@ -288,7 +289,7 @@ index 25cbe5b5..0f56b05d 100644
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +125,7 @@
+@@ -55,7 +126,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -297,7 +298,7 @@ index 25cbe5b5..0f56b05d 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +203,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +204,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -313,7 +314,7 @@ index 25cbe5b5..0f56b05d 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +223,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +224,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -8125,7 +8126,7 @@ index 010379a4..b5561493 100644
  END_NONMATCH
  
 diff --git a/src/game/sa3/title_screen.c b/src/game/sa3/title_screen.c
-index ee63ff8f..7e613010 100644
+index ee63ff8f..110d8eb0 100644
 --- a/src/game/sa3/title_screen.c
 +++ b/src/game/sa3/title_screen.c
 @@ -209,6 +209,9 @@ void sub_808A4EC(TitleScreenSA3 *title)
@@ -8133,7 +8134,7 @@ index ee63ff8f..7e613010 100644
      bg0->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(0);
      DrawBackground(bg0);
 +#if PLATFORM_3DS
-+    PORT_FRAMED_BG(0, PORT_FRAME_MIRROR); // (sa3-3ds: the framed view: the swirl mirrored at its edges)
++    PORT_FRAMED_BG(0, PORT_FRAME_STRETCH); // (sa3-3ds: the framed view: the swirl stretched over the whole screen; the logo, the "3" and the text their own size)
 +#endif
  
      gDispCnt |= DISPCNT_BG1_ON;

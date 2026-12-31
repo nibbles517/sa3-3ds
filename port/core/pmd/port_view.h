@@ -84,6 +84,7 @@ extern uint8_t gPortTitleView;
 #define PORT_FRAME_CLAMP  2 // its edge pixels carried on (text backgrounds)
 #define PORT_FRAME_REPEAT 3 // the GBA screen's part of it repeated (text backgrounds)
 #define PORT_FRAME_MIRROR 4 // the GBA screen's part of it mirrored at its edges (text backgrounds)
+#define PORT_FRAME_STRETCH 5 // sa3-3ds: the GBA screen's part of it stretched over the whole wide screen, both ways (text backgrounds; its up-and-down mode unused)
 // (text backgrounds: low 4 bits sideways, high 4 bits up and down; 0 there: the same)
 #define PORT_FRAME_HV(h, v) ((h) | ((v) << 4))
 extern uint8_t gPortFramedBg[5];

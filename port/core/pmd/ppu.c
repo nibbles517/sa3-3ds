@@ -1652,6 +1652,17 @@ static int FramedCopy(int b, int any)
     return any;
 }
 
+// sa3-3ds: the framed view, PORT_FRAME_STRETCH: the GBA line shown on game
+// line `line` (screen line line + sOy of sViewH): the one whose part of the
+// screen's height takes in that line's middle
+static int StretchLine(int line)
+{
+    int y = line + sOy;
+    if (y < 0) y = 0;
+    if (y >= sViewH) y = sViewH - 1;
+    return ((2 * y + 1) * GBA_H) / (2 * sViewH);
+}
+
 // sa3-3ds: the framed view: a text background's line (game line `line`) as
 // its modes have it past the GBA screen's edges (PORT_FRAME_*: low 4 bits
 // sideways, high 4 bits up and down, 0 there: as sideways). Returns whether
@@ -1662,6 +1673,24 @@ static int FramedTextBg(int b, int line)
     int hm = mode & 15, vm = mode >> 4;
     int gy = line;
     uint16_t *out = sBg[b];
+    if (hm == PORT_FRAME_STRETCH) {
+        // (sa3-3ds: the GBA screen's 240x160 over the whole screen: each
+        // screen pixel the GBA's whose part takes in its middle, as the
+        // GPU's nearest texel)
+        static uint16_t src[W];
+        sWantPtr = 0;
+        int any = RenderTextBg(b, StretchLine(line), src);
+        if (any)
+            for (int x = 0; x < sW; x++)
+                out[x] = src[sOx + ((2 * x + 1) * GBA_W) / (2 * sW)];
+        else
+            for (int x = 0; x < sW; x++)
+                out[x] = TRANSPARENT;
+        sBgSrc[b] = out;
+        sBgMask[b] = any ? ALL_GROUPS : 0;
+        sBgFull[b] = 0;
+        return any;
+    }
     if (vm == 0)
         vm = hm;
     if (line < 0 || line >= GBA_H) {
@@ -2028,6 +2057,8 @@ static unsigned AffSample(int bg, int32_t fx, int32_t fy)
 // `line` (its mode up and down: FramedTextBg), GL_NONE: none
 static int FramedGl(int b, int line, int rectOn)
 {
+    if (!rectOn && (FramedMode(b) & 15) == PORT_FRAME_STRETCH)
+        return StretchLine(line); // (sa3-3ds)
     if (line >= 0 && line < GBA_H)
         return line;
     if (rectOn)
@@ -2083,6 +2114,8 @@ int Ppu_ListLine(int line)
             glNow[b] = FramedGl(b, line, rectOn);
             int prev = sListPrevGl[b];
             contig[b] = !firstLine && ((glNow[b] == GL_NONE && prev == GL_NONE) || (glNow[b] != GL_NONE && prev != GL_NONE && glNow[b] == prev + 1));
+            if (!rectOn && (FramedMode(b) & 15) == PORT_FRAME_STRETCH)
+                contig[b] = 0; // (sa3-3ds: stretched: each line its own, its pixels resampled)
             framedContig &= contig[b];
             sListPrevGl[b] = glNow[b];
         }
@@ -2505,7 +2538,11 @@ int Ppu_ListLine(int line)
         for (int k = 0; k < pn; k++)
             pk[k] = k == descAt ? PK_DESC : (sideAt >= 0 && k >= sideAt) ? PK_SIDE : PK_STRIP;
         int wPx = sDesc.have ? sDesc.c->tilesW * 8 : 0;
-        if (copyF) {
+        if (hm == PORT_FRAME_STRETCH) { // (sa3-3ds: stretched: the renderer's pixels, FramedTextBg)
+            pn = 1;
+            pa[0] = 0; pb[0] = sW; pk[0] = PK_PIX;
+        }
+        else if (copyF) {
             // (sa3-3ds: the framed view's line moved, or its right edge
             // carried on, as FramedCopy: its cache's piece moved, or its
             // column stretched; else the renderer's pixels)
@@ -2539,7 +2576,7 @@ int Ppu_ListLine(int line)
                 }
             }
         }
-        if (hm != PORT_FRAME_WRAP && !copyF) {
+        if (hm != PORT_FRAME_WRAP && hm != PORT_FRAME_STRETCH && !copyF) {
             int L = sOx, R = sOx + GBA_W;
             // the middle: one piece of the cache all along it (mirrored or
             // repeated from it), else the renderer's pixels to the sides
