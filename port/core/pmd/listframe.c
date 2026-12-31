@@ -331,3 +331,20 @@ void Port_GpuListDrawSoftware(uint16_t *dst, int stride)
 {
     GpuList_Draw(&gGpuList, dst, stride);
 }
+
+// sa3-3ds: the host's look at the 3DS's 3D picture (SA3HOST_3D): an eye's,
+// each layer moved by eye times its depth (as gpudraw.c's GlDepth), rounded
+void Port_GpuListDrawEye(uint16_t *dst, int stride, float eye)
+{
+    static GpuQuad q[GPU_MAX_QUADS];
+    static const float bg[4] = { -0.6f, 0.0f, 0.55f, 1.0f };
+    int n = gGpuList.quadCount;
+    memcpy(q, gGpuList.quads, (size_t)n * sizeof(q[0]));
+    for (int i = 0; i < n; i++) {
+        int prio = (q[i].key >> 8) & 3;
+        float d = (q[i].key & 128) ? bg[prio] : bg[prio] - 0.3f;
+        float m = eye * d;
+        q[i].dx = (int16_t)(q[i].dx + (int)(m < 0 ? m - 0.5f : m + 0.5f));
+    }
+    GpuList_DrawQuads(&gGpuList, q, n, dst, stride);
+}

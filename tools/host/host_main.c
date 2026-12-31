@@ -232,7 +232,20 @@ void Backend_PresentList(int width, int height)
     static uint16_t pic[400 * 240];
     if (HostGpuSim)
         HostGpuSim(width, height);
-    Port_GpuListDrawSoftware(pic, width);
+    if (getenv("SA3HOST_3D")) { // (sa3-3ds: the 3DS's 3D picture, as red and cyan: the eyes' move this, 5 the slider's top)
+        extern void Port_GpuListDrawEye(uint16_t *dst, int stride, float eye);
+        static uint16_t picR[400 * 240];
+        float e = (float)atof(getenv("SA3HOST_3D"));
+        Port_GpuListDrawEye(pic, width, -e);
+        Port_GpuListDrawEye(picR, width, e);
+        for (int i = 0; i < width * height; i++) {
+            int l = pic[i], r = picR[i];
+            int gl = ((l & 31) * 3 + ((l >> 5) & 31) * 6 + ((l >> 10) & 31)) / 10;
+            int gr = ((r & 31) * 3 + ((r >> 5) & 31) * 6 + ((r >> 10) & 31)) / 10;
+            pic[i] = (uint16_t)(gl | (gr << 5) | (gr << 10));
+        }
+    } else
+        Port_GpuListDrawSoftware(pic, width);
     Backend_Present(pic, width, height);
 }
 

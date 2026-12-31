@@ -1208,11 +1208,26 @@ static int GlAlphaRuns(const GpuList *l, int blend, const uint8_t *alpha, int n,
     return runs;
 }
 
+// sa3-3ds: the 3D picture (gpudraw.h: gGlEye), as M2's 3D Classics: a layer's
+// depth by its GBA priority, the backmost background (3) furthest in, the
+// one in front (0: the HUD's sprites) out of the screen; a sprite a little in
+// front of the backgrounds of its priority. The stages: the far backdrop (3)
+// deep, the level's back layer (2) behind the screen, its front layer and the
+// players (1) at it, the HUD (0) out.
+float gGlEye;
+static inline float GlDepth(uint16_t key)
+{
+    static const float bg[4] = { -0.6f, 0.0f, 0.55f, 1.0f };
+    int prio = (key >> 8) & 3;
+    return (key & 128) ? bg[prio] : bg[prio] - 0.3f;
+}
+
 static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,
                         int quadCount, unsigned level, int fx, int fy, int fw, int fh)
 {
     const float sx = (float)fw / sGlFrameW, sy = (float)fh / sGlFrameH;
     const float px = fx + sGlOx * sx, py = fy + sGlOy * sy;
+    const float pxBase = px; // (sa3-3ds: each quad's moved by its depth for the eye: gGlEye)
     C3D_Tex *texs[9] = { &sGlBg[0], &sGlBg[1], &sGlBg[2], &sGlBg[3], &sGlStrip, &sGlObj, &sGlAff[0], &sGlAff[1], &sGlObj };
     // (sa3-3ds: the second texture set's (GlSet; a band's: sGlMap); the strips and planes: the one)
     C3D_Tex *texsB[9] = { &sGlBg1[0], &sGlBg1[1], &sGlBg1[2], &sGlBg1[3], &sGlStrip, &sGlObj1, &sGlAff[0], &sGlAff[1], &sGlObj1 };
@@ -1545,6 +1560,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 
     for (int n = 0; n < quadCount; n++) {
         const GpuQuad *q = &quads[order[n]];
+        const float px = gGlEye != 0.0f ? pxBase + gGlEye * GlDepth(q->key) * sx : pxBase;
         // Cut to the list's area (sprites can reach past it); sa3-3ds: a
         // zoomed one (gpulist.h: zoom) to the zoom's part, drawn zoom times
         // as big from zoomDst (its texels the cut's: each zoom x zoom pixels)
@@ -1838,8 +1854,14 @@ static void GpuDrawCanvas(C3D_RenderTarget *target, const C3D_Mtx *proj, const G
 
 void GpuDraw_List(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, int w, int h)
 {
+    GpuListUpload(&gGpuList);
+    GpuDraw_ListAgain(target, proj, x, y, w, h);
+}
+
+// sa3-3ds: the same list drawn again (the 3D picture's other eye): its textures already sent
+void GpuDraw_ListAgain(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, int w, int h)
+{
     const GpuList *l = &gGpuList;
-    GpuListUpload(l);
     sGlFrameW = l->w;
     sGlFrameH = l->h;
     sGlOx = sGlOy = 0;

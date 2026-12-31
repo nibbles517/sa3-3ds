@@ -632,6 +632,14 @@ static C3D_Mtx sProjTop;
 // view.c), the top one black then; the status text back on the bottom one
 // when it's on the top again (GPU video only)
 static C3D_RenderTarget *sTargetBot;
+// sa3-3ds: the 3D picture, while the 3D slider's up (the game on the top
+// screen): the right eye's drawn too, each layer moved by its depth
+// (gpudraw.c: GlDepth), the sprites and backgrounds of a frame not drawn
+// from its list both as the left eye's
+static C3D_RenderTarget *sTargetTopR;
+static int s3D;
+static float sEye; // (each eye's move at the deepest layer, in pixels: the slider's)
+#define EYE_MAX 5.0f
 static C3D_Mtx sProjBot;
 static C3D_RenderTarget *sTarget; // (the game's screen's)
 static C3D_Mtx *sProj;
@@ -673,6 +681,7 @@ static void GpuInit(void)
     }
     sTargetTop = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     sTargetBot = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    sTargetTopR = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     sShaderDvlb = DVLB_ParseFile(sPresentShader, PRESENT_SHADER_SIZE);
     sStage = linearAlloc(TEX_W * TEX_H * 2);
     if (sTargetTop == NULL || sTargetBot == NULL || sShaderDvlb == NULL || sStage == NULL || !C3D_TexInitVRAM(&sTex, TEX_W, TEX_H, GPU_RGB565)) {
@@ -686,6 +695,8 @@ static void GpuInit(void)
     C3D_TexSetWrap(&sTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     C3D_RenderTargetSetOutput(sTargetTop, GFX_TOP, GFX_LEFT, SCREEN_TRANSFER_FLAGS);
     C3D_RenderTargetSetOutput(sTargetBot, GFX_BOTTOM, GFX_LEFT, SCREEN_TRANSFER_FLAGS); // (drawn only while the game's there)
+    if (sTargetTopR)
+        C3D_RenderTargetSetOutput(sTargetTopR, GFX_TOP, GFX_RIGHT, SCREEN_TRANSFER_FLAGS); // (only in 3D)
 
     shaderProgramInit(&sShader);
     shaderProgramSetVsh(&sShader, &sShaderDvlb->DVLE[0]);
@@ -832,6 +843,25 @@ static void ScreenFollow(void)
     PrintStatus();
 }
 
+// sa3-3ds: the 3D picture on or off as the slider goes (between frames, as ScreenFollow)
+static void Stereo3DFollow(void)
+{
+    float slider = osGet3DSliderState();
+    int want = sGpu && sTargetTopR != NULL && sScreen == GFX_TOP && slider > 0.0f;
+    sEye = want ? slider * EYE_MAX : 0.0f;
+    if (want == s3D)
+        return;
+    GpuWaitForSwap();
+    {
+        u64 giveUp = svcGetSystemTick() + SYSCLOCK_ARM11 / 30;
+        while (gspIsPresentPending(GFX_TOP) && svcGetSystemTick() < giveUp)
+            gspWaitForAnyEvent();
+    }
+    gfxSet3D(want != 0);
+    s3D = want;
+    PrintStatus();
+}
+
 // The status text back on the bottom screen (a crash's or the watchdog's)
 static void ConsoleBack(void)
 {
@@ -895,6 +925,16 @@ static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int ou
     C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v1, 0.0f, 0.0f);
     C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u1, v1, 0.0f, 0.0f);
     C3D_ImmDrawEnd();
+    if (s3D) { // (sa3-3ds: no layers here: the right eye's the same, flat)
+        C3D_RenderTargetClear(sTargetTopR, C3D_CLEAR_ALL, 0x000000FF, 0);
+        C3D_FrameDrawOn(sTargetTopR);
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v0, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(u1, v0, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v1, 0.0f, 0.0f);
+        C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u1, v1, 0.0f, 0.0f);
+        C3D_ImmDrawEnd();
+    }
     sCopiedTo = gfxGetFramebuffer(sScreen, GFX_LEFT, NULL, NULL);
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the picture was flushed)
 }
@@ -938,6 +978,7 @@ void Backend_DrawStart(void)
     Part(T_GAME);
     PresentJobWait(); // (the last frame's list drawn: its textures and the caches free)
     ScreenFollow(); // (sa3-3ds: the game's screen, Settings' choice)
+    Stereo3DFollow(); // (... and the 3D slider)
     Part(T_JOBWAIT);
     sDrawStartTick = sMarkTick;
 }
@@ -1057,7 +1098,14 @@ static void PresentJobRun(void)
     sListGpuWait += svcGetSystemTick() - w0;
     u64 w1 = svcGetSystemTick();
     TopBlank();
-    GpuDraw_List(sTarget, sProj, sJobOx, sJobOy, sJobW, sJobH);
+    if (s3D) { // (sa3-3ds: the two eyes', each layer moved by its depth: behind the screen apart, in front crossed)
+        gGlEye = -sEye;
+        GpuDraw_List(sTarget, sProj, sJobOx, sJobOy, sJobW, sJobH);
+        gGlEye = sEye;
+        GpuDraw_ListAgain(sTargetTopR, sProj, sJobOx, sJobOy, sJobW, sJobH);
+        gGlEye = 0.0f;
+    } else
+        GpuDraw_List(sTarget, sProj, sJobOx, sJobOy, sJobW, sJobH);
     u64 w2 = svcGetSystemTick();
     sListCmds += w2 - w1; // (the textures' part: taken off, the meter)
     sPresentEndPending = 1;
@@ -1177,7 +1225,7 @@ static void PrintStatus(void)
     StLine(0, "");
     StLine(0, "Picture: %dx%d %s", Port_DisplayWidth(), Port_DisplayHeight(),
            (sScaled && Port_DisplayWidth() * 3 / 2 <= TOP_W) ? "1.5x" : "1:1 ");
-    StLine(0, "Video  : %s", !sGpu ? "CPU" : sGpuDraw ? "GPU (drawing)" : "GPU");
+    StLine(0, "Video  : %s%s", !sGpu ? "CPU" : sGpuDraw ? "GPU (drawing)" : "GPU", s3D ? ", 3D" : "");
     if (sWorkerCore < 0)
         StLine(0, "Sound  : main core");
     else
