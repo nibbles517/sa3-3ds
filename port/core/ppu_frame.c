@@ -985,7 +985,7 @@ void Ppu_DrawFramePmd(uint16_t *out)
     // (the letterboxed wide view: the game's lines in the middle, the lines
     // above and below black but for sprites wholly there: view.c)
     int bars = gPortWideView && gPortLetterbox;
-    int outW = framed ? DISPLAY_WIDTH_MAX : DISPLAY_WIDTH;
+    int outW = framed ? DISPLAY_WIDTH_VIEW : DISPLAY_WIDTH; // (sa3-3ds: the wide view's: 400, or Fit's 320)
     int outH = (framed || bars) ? DISPLAY_HEIGHT_MAX : DISPLAY_HEIGHT;
     int oy = bars ? (outH + 160) / 2 - DISPLAY_HEIGHT : !framed ? 0 : (gPortFramedOy >= 0) ? gPortFramedOy : (outH - DISPLAY_HEIGHT) / 2;
     gPortScreenW = outW;

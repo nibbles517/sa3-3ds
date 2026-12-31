@@ -208,10 +208,10 @@ index 49251a54..3e5f1678 100644
  
  // Basically identical to Strc_8E2EF8C, just a couple more bytes (post 0x0C)
 diff --git a/include/gba/defines.h b/include/gba/defines.h
-index 25cbe5b5..b099e363 100644
+index 25cbe5b5..1b8189fb 100644
 --- a/include/gba/defines.h
 +++ b/include/gba/defines.h
-@@ -44,6 +44,77 @@
+@@ -44,6 +44,80 @@
  // PSP: Use GBA-native resolution, SDL scales to 480x272
  #define DISPLAY_WIDTH  240
  #define DISPLAY_HEIGHT 160
@@ -226,7 +226,7 @@ index 25cbe5b5..b099e363 100644
 +extern unsigned char gPortFramedView; // (a GBA-sized screen drawn in the middle of the wide one: view.c)
 +extern unsigned char gPortLetterbox;  // (the wide view at 400x160, black above and below but for the HUD: view.c)
 +extern unsigned char gPortHudOutside; // (DisplaySprite keeps sprites up to 40 lines past the game's: view.c)
-+#define PORT_SPR_MARGIN_Y (gPortHudOutside ? 40 : 0)
++#define PORT_SPR_MARGIN_Y (gPortHudOutside ? (gPortHudOutside > 1 ? 80 : 40) : 0) // (sa3-3ds: 2: 80, Fit's Chao map)
 +// (DisplaySprite keeps sprites this far past the screen's sides: the framed
 +// view's, shown past the GBA screen's with PORT_FRAMED_OBJ(PORT_FRAME_WRAP))
 +extern short gPortSprMarginX;
@@ -285,11 +285,14 @@ index 25cbe5b5..b099e363 100644
 +#define DISPLAY_WIDTH      gPortDisplayWidth
 +#define DISPLAY_HEIGHT     gPortDisplayHeight
 +#define DISPLAY_WIDTH_MAX  400
++// (sa3-3ds: the wide view's width now: DISPLAY_WIDTH_MAX, or Fit's 320 (view.c))
++extern int gPortViewW;
++#define DISPLAY_WIDTH_VIEW gPortViewW
 +#define DISPLAY_HEIGHT_MAX 240
  #elif defined(__PS2__)
  // Runs at 60fps with the "fast draw"
  #define DISPLAY_WIDTH  320
-@@ -55,7 +126,7 @@
+@@ -55,7 +129,7 @@
  
  // NOTE: We shouldn't consider WIDESCREEN_HACK a permanent thing.
  //       This hack should best be removed once there's a "native" platform layer.
@@ -298,7 +301,7 @@ index 25cbe5b5..b099e363 100644
  #undef VRAM_SIZE
  #define VRAM_SIZE (0x18000 + (0x800 * (12)))
  #define WIDESCREEN_HACK TRUE
-@@ -133,6 +204,15 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -133,6 +207,15 @@ extern uint8_t OAM[OAM_SIZE];
  #define OBJ_VRAM_TOTAL_SIZE    (VRAM_SIZE - BG_VRAM_SIZE)
  #endif
  
@@ -314,7 +317,7 @@ index 25cbe5b5..b099e363 100644
  #define DISPLAY_CENTER_X (DISPLAY_WIDTH / 2)
  #define DISPLAY_CENTER_Y (DISPLAY_HEIGHT / 2)
  
-@@ -144,7 +224,13 @@ extern uint8_t OAM[OAM_SIZE];
+@@ -144,7 +227,13 @@ extern uint8_t OAM[OAM_SIZE];
  typedef uint32_t winreg_t;
  #else
  #define WIN_REG_SIZE 2
@@ -1150,7 +1153,7 @@ index 8e7aa2ca..2dbce53a 100644
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/code_0_0.c b/src/code_0_0.c
-index 55027065..e0e51a2c 100644
+index 55027065..74976ca0 100644
 --- a/src/code_0_0.c
 +++ b/src/code_0_0.c
 @@ -836,6 +836,17 @@ void sub_8001D58(VoidFn voidFn, u16 color)
@@ -1250,7 +1253,7 @@ index 55027065..e0e51a2c 100644
 +
 +// sa3-3ds: the Settings' screen size (options_menu.c: 0 the 3DS's, 1 Fit,
 +// 2 the GBA's), kept in a block of its own after the Altar records' (not
-+// reset by Delete Game Data), read with the save. Fit changes nothing yet.
++// reset by Delete Game Data), read with the save.
 +#define PORT_SETTINGS_AT    0x10100
 +#define PORT_SETTINGS_MAGIC 0x53503353 // "S3PS"
 +typedef struct {
@@ -1286,14 +1289,14 @@ index 55027065..e0e51a2c 100644
 +    memcpy(FLASH_BASE + PORT_SETTINGS_AT, &b, sizeof(b));
 +}
 +
-+// The view the screen size asks for (Fit: none yet, the view left as it is)
++// The view the screen size asks for: the 3DS's 400x240, Fit's 320x240 (the
++// same scenes wide or framed), the GBA's 240x160
 +void Port_ScreenSizeApply(void)
 +{
 +    extern void Port_SetWideViewWanted(int wide);
-+    if (gPortScreenSize == 0)
-+        Port_SetWideViewWanted(TRUE);
-+    else if (gPortScreenSize == 2)
-+        Port_SetWideViewWanted(FALSE);
++    extern void Port_SetFitView(int fit);
++    Port_SetFitView(gPortScreenSize == 1);
++    Port_SetWideViewWanted(gPortScreenSize != 2);
 +}
 +
 +static void Port_ScreenSizeLoad(void)
@@ -1469,10 +1472,10 @@ index 32caf61c..38534d1b 100644
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
 diff --git a/src/game/code_1_3.c b/src/game/code_1_3.c
-index 18e60482..232df720 100644
+index 18e60482..d8426983 100644
 --- a/src/game/code_1_3.c
 +++ b/src/game/code_1_3.c
-@@ -22,6 +22,61 @@
+@@ -22,6 +22,65 @@
  #include "constants/songs.h"
  #include "constants/tilemaps.h"
  
@@ -1497,6 +1500,10 @@ index 18e60482..232df720 100644
 +// only for the results' own sprites.
 +#define ACT_RES_OX ((DISPLAY_WIDTH - 240) / 2)
 +#define ACT_RES_OY ((DISPLAY_HEIGHT - 160) / 2)
++// (the time's ring and its sparkle: drawn with the results' offset
++// (PortActResults_Display), from the wide screen's middle: right of it by
++// the offset; in Fit, the screen's middle)
++#define PORT_ACT_RING_X (DISPLAY_WIDTH_VIEW != DISPLAY_WIDTH_MAX ? DISPLAY_CENTER_X - ACT_RES_OX : DISPLAY_CENTER_X)
 +static void PortActResults_Display(Sprite *s)
 +{
 +    int ox = gPortSceneOffsetX, oy = gPortSceneOffsetY;
@@ -1534,7 +1541,7 @@ index 18e60482..232df720 100644
  /* TODO: Cleanup declarations and *possibly* split this module.
           (but not before documenting what all this is!) */
  
-@@ -257,6 +312,9 @@ void sub_8053128(s16 character1, s16 character2)
+@@ -257,6 +316,9 @@ void sub_8053128(s16 character1, s16 character2)
      Strc_220_sub_8053128 *strc220;
      ScreenFade *fade;
  
@@ -1544,7 +1551,7 @@ index 18e60482..232df720 100644
      strc220 = TASK_DATA(TaskCreate(Task_220_8053904, sizeof(Strc_220_sub_8053128), 0x100U, 0U, NULL));
  
      if (character1 == CREAM) {
-@@ -564,6 +622,33 @@ void Task_220_805374C(void)
+@@ -564,6 +626,33 @@ void Task_220_805374C(void)
      gBgScrollRegs[0][0] = (strc->unk176 >> 4) & 0xFF;
      gBgScrollRegs[0][1] = (strc->unk178 >> 4) & 0xFF;
  
@@ -1578,7 +1585,7 @@ index 18e60482..232df720 100644
      for (line = 0; line < 160; line++, ioData++) {
          diff = ABS(line - strc->unk166);
  
-@@ -582,6 +667,7 @@ void Task_220_805374C(void)
+@@ -582,6 +671,7 @@ void Task_220_805374C(void)
          ioData->bg2x_l = ((u32)(strc->data160[diff] * strc->unk164) / 4) + (strc->unk168 * 0x10);
          ioData->bg2y_l = (s16)var_r4;
      }
@@ -1586,7 +1593,7 @@ index 18e60482..232df720 100644
  }
  
  void Task_220_8053904(void)
-@@ -985,6 +1071,9 @@ void Task_220_80543F8(void)
+@@ -985,6 +1075,9 @@ void Task_220_80543F8(void)
      strc->unk174 = 0x10;
  
      if (++strc->unk16C >= 60) {
@@ -1596,7 +1603,7 @@ index 18e60482..232df720 100644
          sub_8000414(gStageData.currentLevel);
          if (gStageData.zone != 6) {
              StageIntro_ShowZoneName(gStageData.zone + 1, 0U, 0U);
-@@ -1055,6 +1144,22 @@ static inline void Strc274_SetWindowRange()
+@@ -1055,6 +1148,22 @@ static inline void Strc274_SetWindowRange()
  {
      Strc_274_8053284 *strc = TASK_DATA(gCurTask);
      gWinRegs[WINREG_WIN0H] = WIN_RANGE(strc->unk6, strc->unk8);
@@ -1619,7 +1626,7 @@ index 18e60482..232df720 100644
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(strc->unk7, strc->unk9);
  }
  
-@@ -1073,7 +1178,7 @@ void sub_80545E0(u8 paramA, u8 paramB)
+@@ -1073,7 +1182,7 @@ void sub_80545E0(u8 paramA, u8 paramB)
      strc->fade->bldAlpha = 0;
      strc->someXA = 0x12C;
      strc->someX0 = 80;
@@ -1628,7 +1635,7 @@ index 18e60482..232df720 100644
      strc->paramA = paramA;
      strc->paramB = paramB;
      Task_274_80548E0(strc);
-@@ -1090,8 +1195,8 @@ void Task_274_8054678()
+@@ -1090,8 +1199,8 @@ void Task_274_8054678()
          gWinRegs[5] = 0x1F;
          strc->unk6 = 0;
          strc->unk7 = 0;
@@ -1639,7 +1646,7 @@ index 18e60482..232df720 100644
  
          Strc274_SetWindowRange();
  
-@@ -1517,14 +1622,19 @@ void Task_2A4_8054EB8(void)
+@@ -1517,14 +1626,19 @@ void Task_2A4_8054EB8(void)
      if (UpdateScreenFade(&strc->fade) != SCREEN_FADE_RUNNING) {
          strc->unk28C = 0;
          strc->unk28D = 0;
@@ -1661,7 +1668,7 @@ index 18e60482..232df720 100644
          gCurTask->main = Task_2A4_8054F5C;
      }
  }
-@@ -1535,8 +1645,7 @@ void Task_2A4_8054F5C(void)
+@@ -1535,8 +1649,7 @@ void Task_2A4_8054F5C(void)
  
      strc->unk28D += 4;
      strc->unk28F -= 4;
@@ -1671,7 +1678,7 @@ index 18e60482..232df720 100644
  
      if (strc->unk28D >= 68) {
          gWinRegs[4] = 0x3000;
-@@ -1575,8 +1684,7 @@ void Task_2A4_8055048(void)
+@@ -1575,8 +1688,7 @@ void Task_2A4_8055048(void)
      strc->unk28F -= 2;
      strc->unk294 -= 2;
  
@@ -1681,7 +1688,7 @@ index 18e60482..232df720 100644
  
      Task_2A4_8055CA8();
  
-@@ -1648,29 +1756,36 @@ void Task_2A4_80551C8(void)
+@@ -1648,29 +1760,36 @@ void Task_2A4_80551C8(void)
      }
  }
  
@@ -1723,7 +1730,7 @@ index 18e60482..232df720 100644
  
              gCurTask->main = Task_2A4_80564D0;
          }
-@@ -1689,8 +1804,7 @@ void Task_2A4_80552C8(void)
+@@ -1689,8 +1808,7 @@ void Task_2A4_80552C8(void)
  
      strc->unk28D += 4;
      strc->unk28F -= 4;
@@ -1733,7 +1740,31 @@ index 18e60482..232df720 100644
  
      if ((u32)strc->unk28D >= (u32)strc->unk28F) {
          gWinRegs[4] = 0x10;
-@@ -2117,7 +2231,7 @@ void sub_8055614(Strc_2A4_8053284 *strc)
+@@ -2084,7 +2202,11 @@ void sub_8055614(Strc_2A4_8053284 *strc)
+     s->oamFlags = 0x80;
+     s->frameFlags = 0;
+     s->animCursor = 0;
++#if PLATFORM_3DS
++    s->x = PORT_ACT_RING_X;
++#else
+     s->x = DISPLAY_CENTER_X;
++#endif
+     s->y = -16;
+     s->qAnimDelay = 0;
+     s->prevVariant = -1;
+@@ -2099,7 +2221,11 @@ void sub_8055614(Strc_2A4_8053284 *strc)
+     s->oamFlags = 0x80;
+     s->frameFlags = 0x40000;
+     s->animCursor = 0;
++#if PLATFORM_3DS
++    s->x = PORT_ACT_RING_X;
++#else
+     s->x = DISPLAY_CENTER_X;
++#endif
+     s->y = -16;
+     s->qAnimDelay = 0;
+     s->prevVariant = -1;
+@@ -2117,7 +2243,7 @@ void sub_8055614(Strc_2A4_8053284 *strc)
          }
  
          for (rank = 0; rank < 5; rank++) {
@@ -1742,7 +1773,7 @@ index 18e60482..232df720 100644
                  break;
              }
          }
-@@ -2138,6 +2252,9 @@ void sub_8055614(Strc_2A4_8053284 *strc)
+@@ -2138,6 +2264,9 @@ void sub_8055614(Strc_2A4_8053284 *strc)
      }
  }
  
@@ -1752,7 +1783,7 @@ index 18e60482..232df720 100644
  void Task_2A4_8055CA8(void)
  {
      Strc_2A4_8053284 *strc = TASK_DATA(gCurTask);
-@@ -2175,6 +2292,10 @@ void sub_2A4_8055D44(void)
+@@ -2175,6 +2304,10 @@ void sub_2A4_8055D44(void)
      }
  }
  
@@ -1763,7 +1794,7 @@ index 18e60482..232df720 100644
  void Task_10_8055DA8(void)
  {
      Strc_10_8055DA8 *strc = TASK_DATA(gCurTask);
-@@ -2302,6 +2423,10 @@ void sub_805602C(void)
+@@ -2302,6 +2435,10 @@ void sub_805602C(void)
      gBgSpritesCount = 0;
      PAUSE_GRAPHICS_QUEUE();
  
@@ -1774,7 +1805,7 @@ index 18e60482..232df720 100644
      TaskCreate(Task_8056A20, 0U, 0x100U, 0U, NULL);
      gStageData.unk4 = 6;
  }
-@@ -2549,6 +2674,9 @@ void Task_2A4_8056538(void)
+@@ -2549,6 +2686,9 @@ void Task_2A4_8056538(void)
      }
  }
  
@@ -1784,7 +1815,7 @@ index 18e60482..232df720 100644
  void sub_8056564(void)
  {
      Strc_2A4_8053284 *strc = TASK_DATA(gCurTask);
-@@ -2600,6 +2728,10 @@ void sub_8056620(void)
+@@ -2600,6 +2740,10 @@ void sub_8056620(void)
      }
  }
  
@@ -1795,7 +1826,7 @@ index 18e60482..232df720 100644
  void Task_64_8056660(void)
  {
      Strc_64_8056090 *strc = TASK_DATA(gCurTask);
-@@ -2766,11 +2898,44 @@ void Task_10_8056984(void)
+@@ -2766,11 +2910,44 @@ void Task_10_8056984(void)
      }
  }
  
@@ -2697,10 +2728,10 @@ index c5b7e816..ed03f4bd 100644
                      }
                  } break;
 diff --git a/src/game/sa3/chao_map.c b/src/game/sa3/chao_map.c
-index d8925815..734d781b 100644
+index d8925815..69c39855 100644
 --- a/src/game/sa3/chao_map.c
 +++ b/src/game/sa3/chao_map.c
-@@ -44,6 +44,139 @@ extern u8 gUnknown_080CEECC[10];
+@@ -44,6 +44,187 @@ extern u8 gUnknown_080CEECC[10];
  extern u8 gUnknown_080D0410[NUM_COURSE_ZONES][10][2];
  extern const u16 sChaoIATilesInfo[6][2];
  
@@ -2727,6 +2758,10 @@ index d8925815..734d781b 100644
 +#define PCM_ROW(zone) (4 + 6 * ((zone) < 3 ? (zone) : (zone) - 3))
 +#define PCM_RIGHT_DY (-3 * 48) // (zones 4-7 at zones 1-4's rows)
 +extern void Port_VramWritten(const void *dst, uint32_t bytes);
++// (Fit's framed view (320x240): the GBA's list to scroll, at the screen's
++// top, its panels carried on to the screen's bottom: 80 lines more of it)
++#define PCM_FIT (gPortFramedView && DISPLAY_WIDTH_VIEW != DISPLAY_WIDTH_MAX)
++#define PCM_FIT_LINES (DISPLAY_HEIGHT_MAX - 160)
 +
 +static void Port_ChaoMapWide(void)
 +{
@@ -2786,6 +2821,50 @@ index d8925815..734d781b 100644
 +    gBgScrollRegs[3][1] = 40;
 +}
 +
++// The list's chao (positions from..to-1, 10 a zone) and the emeralds, as
++// sub_8023440 draws them (the GBA's list, scrolled by unk4)
++static void Port_ChaoMapDraw(ChaoMap *chaomap, int from, int to)
++{
++    static Vec2_16 sMore[70]; // (more than the game's 40 of positions1B8: 6 zones' chao)
++    Vec2_16 *more = sMore;
++    if (to > 70)
++        to = 70;
++    for (int k = 0; k < 6; k++) {
++        Sprite *s = &chaomap->spritesC8[k];
++        Vec2_16 *first = more;
++        int n = 0;
++        for (int i = from; i < to; i++) {
++            ChaoMapPos *p = &chaomap->positions[i];
++            if (p->unk0 == 0 || p->unk1 != k)
++                continue;
++            s16 y = (s16)((p->unk6 + p->unk2) - chaomap->unk4);
++            if (n == 0) {
++                s->x = p->unk4;
++                s->y = y;
++            } else {
++                more->x = p->unk4;
++                more->y = y;
++                more++;
++            }
++            n++;
++        }
++        UpdateSpriteAnimation(s);
++        if (n != 0)
++            DisplaySprite(s);
++        if (n > 1)
++            DisplaySprites(s, first, (u16)(n - 1));
++        else
++            more = first;
++    }
++    for (int zone = 0; zone < 7; zone++) {
++        if (GetBit(LOADED_SAVE->collectedEmeralds, zone)) {
++            Sprite *s = &chaomap->sprites488[zone];
++            s->y = (s16)((zone * 0x30) - ((u16)chaomap->unk4 - 0x38));
++            DisplaySprite(s);
++        }
++    }
++}
++
 +static int Port_ChaoMapDx(int zone)
 +{
 +    static const s8 sDx[3] = { PCM_LEFT_DX, PCM_RIGHT_DX, PCM_LAST_DX };
@@ -2797,7 +2876,7 @@ index d8925815..734d781b 100644
 +    static Vec2_16 sMore[7 * 10];
 +    short margin = gPortSprMarginX;
 +    unsigned char outside = gPortHudOutside;
-+    gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++    gPortSprMarginX = (DISPLAY_WIDTH_VIEW - 240) / 2;
 +    gPortHudOutside = 1;
 +    for (int k = 0; k < 6; k++) {
 +        Sprite *s = &chaomap->spritesC8[k];
@@ -2840,7 +2919,7 @@ index d8925815..734d781b 100644
  void sub_802304C(ChaoMap *chaomap)
  {
      u16 notificationTilemapIndices[6]
-@@ -124,6 +257,15 @@ void sub_802304C(ChaoMap *chaomap)
+@@ -124,6 +305,19 @@ void sub_802304C(ChaoMap *chaomap)
      bg->scrollX = 0;
      bg->scrollY = 0;
      DrawBackground(bg);
@@ -2850,18 +2929,72 @@ index d8925815..734d781b 100644
 +    PORT_FRAMED_BG(0, PORT_FRAME_CLIP);
 +    PORT_FRAMED_BG(1, PORT_FRAME_CLIP);
 +    PORT_FRAMED_BG(2, PORT_FRAME_HV(PORT_FRAME_WRAP, PORT_FRAME_MIRROR));
-+    if (gPortFramedView)
++    if (PCM_FIT) {
++        gPortFramedOy = 0;
++        PORT_FRAMED_BG(1, PORT_FRAME_HV(PORT_FRAME_CLIP, PORT_FRAME_WRAP));
++        PORT_FRAMED_OBJ(PORT_FRAME_WRAP); // (the chao and emeralds of the panels under the GBA screen's)
++    } else if (gPortFramedView)
 +        Port_ChaoMapWide();
 +#endif
  }
  
  void ChaoMap_InitSprites(ChaoMap *chaomap)
-@@ -365,6 +507,17 @@ void CreateChaoMap(void)
+@@ -224,6 +418,17 @@ void sub_8023354(void)
+         chaomap->unk0 = --chaomap->unk2;
+     }
+ 
++#if PLATFORM_3DS
++    // (sa3-3ds: Fit: 80 lines more shown: as far down 80 lines sooner)
++    if ((DPAD_DOWN & gInput) && (chaomap->unk0 < (PCM_FIT ? 3 : 5))) {
++        chaomap->unk2++;
++    }
++
++    chaomap->unk6 = (chaomap->unk2 * 0x30);
++    if (chaomap->unk6 > (PCM_FIT ? 0xD4 - PCM_FIT_LINES : 0xD4)) {
++        chaomap->unk6 = (PCM_FIT ? 0xD4 - PCM_FIT_LINES : 0xD4);
++    }
++#else
+     if ((DPAD_DOWN & gInput) && (chaomap->unk0 < 5)) {
+         chaomap->unk2++;
+     }
+@@ -232,6 +437,7 @@ void sub_8023354(void)
+     if (chaomap->unk6 > 0xD4) {
+         chaomap->unk6 = 0xD4;
+     }
++#endif
+ 
+     gCurTask->main = Task_80233C8;
+ }
+@@ -281,6 +487,23 @@ NONMATCH("asm/non_matching/game/sa3/chao_map__sub_8023440.inc", void sub_8023440
+ 
+     var_r4 = var_r1 * 10;
+     var_r2 = (var_r1 + 4) * 10;
++#if PLATFORM_3DS
++    {
++        // (sa3-3ds: Fit: the zones the screen shows, from where it's
++        // scrolled to (6 of them: 240 lines), their sprites kept 80 lines
++        // under the GBA screen's)
++        unsigned char portOutside = gPortHudOutside;
++        if (PCM_FIT) {
++            var_r1 = (s16)(chaomap->unk4 / 0x30);
++            var_r4 = var_r1 * 10;
++            var_r2 = (var_r1 + 6) * 10;
++            gPortHudOutside = 2;
++        }
++        Port_ChaoMapDraw(chaomap, var_r4, var_r2);
++        gPortHudOutside = portOutside;
++        return;
++    }
++#endif
+ 
+     if (var_r2 > 70) {
+         var_r2 = 70;
+@@ -365,6 +588,17 @@ void CreateChaoMap(void)
  
  void Task_ChaoMap(void)
  {
 +#if PLATFORM_3DS
-+    if (gPortFramedView) { // (sa3-3ds: every zone shown: nothing to scroll)
++    if (gPortFramedView && !PCM_FIT) { // (sa3-3ds: every zone shown: nothing to scroll)
 +        if (SELECT_BUTTON & gPressedKeys) {
 +            ChaoMap_DestroySprites();
 +            return;
@@ -3163,7 +3296,7 @@ index 8bfa36d0..077f3494 100644
              chara = gPlayers[PLAYER_1].charFlags.character;
              if (var_r8 != chara) {
 diff --git a/src/game/sa3/cutscenes/credits_related.c b/src/game/sa3/cutscenes/credits_related.c
-index 77c1491b..8e6cae50 100644
+index 77c1491b..c5015019 100644
 --- a/src/game/sa3/cutscenes/credits_related.c
 +++ b/src/game/sa3/cutscenes/credits_related.c
 @@ -726,6 +726,15 @@ u8 *sub_80A45B4(u8 *param0, u8 *vram)
@@ -3174,7 +3307,7 @@ index 77c1491b..8e6cae50 100644
 +#if PLATFORM_3DS
 +// sa3-3ds: past the wide screen's left side, not the GBA's (the scene's
 +// sprites are shown past the GBA screen's sides there: sub_80A6EBC)
-+#define RUN_OFF_X (40 + (DISPLAY_WIDTH_MAX - 240) / 2)
++#define RUN_OFF_X (40 + (DISPLAY_WIDTH_VIEW - 240) / 2)
 +#else
 +#define RUN_OFF_X 40
 +#endif
@@ -3218,7 +3351,7 @@ index 77c1491b..8e6cae50 100644
 +{
 +    short margin = gPortSprMarginX;
 +    if (gPortFramedView) {
-+        gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++        gPortSprMarginX = (DISPLAY_WIDTH_VIEW - 240) / 2;
 +    }
 +    DisplaySprite(s);
 +    gPortSprMarginX = margin;
@@ -3283,7 +3416,7 @@ index 77c1491b..8e6cae50 100644
 +
 +            s->x = I(strc12C->unkC.x) - param1->x - 24 - 60 * k;
 +            s->y = I(strc12C->unkC.y) - 3;
-+            gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++            gPortSprMarginX = (DISPLAY_WIDTH_VIEW - 240) / 2;
 +            DisplaySprite(s);
 +            gPortSprMarginX = 0;
 +        }
@@ -3420,7 +3553,7 @@ index 157ba262..9d6829d3 100644
      Sprite *temp_r6 = (Sprite *)&strc9C->sprC;
      Sprite *var_r5;
 diff --git a/src/game/sa3/cutscenes/opening.c b/src/game/sa3/cutscenes/opening.c
-index 16ef24f6..d894d1af 100644
+index 16ef24f6..f836ab7a 100644
 --- a/src/game/sa3/cutscenes/opening.c
 +++ b/src/game/sa3/cutscenes/opening.c
 @@ -14,6 +14,7 @@
@@ -3696,7 +3829,7 @@ index 16ef24f6..d894d1af 100644
 +        // (... and the names and portraits, moved towards the sides
 +        // (sub_80A4598), shown past the GBA screen's)
 +        PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
-+        gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++        gPortSprMarginX = (DISPLAY_WIDTH_VIEW - 240) / 2;
 +#endif
      }
  }
@@ -5235,7 +5368,7 @@ index e362b626..2e9808c3 100644
  {
      // Unfinished (see #else block)
 diff --git a/src/game/sa3/main_menu.c b/src/game/sa3/main_menu.c
-index 5a6d5983..f436bb69 100644
+index 5a6d5983..335fb125 100644
 --- a/src/game/sa3/main_menu.c
 +++ b/src/game/sa3/main_menu.c
 @@ -13,6 +13,14 @@
@@ -5245,7 +5378,7 @@ index 5a6d5983..f436bb69 100644
 +#if PLATFORM_3DS
 +// sa3-3ds: the framed view: the menu's buttons 24 pixels further right
 +// (shown past the GBA screen's edge: main menu setup, PORT_FRAMED_OBJ)
-+#define MENU_PORT_DX (gPortFramedView ? 24 : 0)
++#define MENU_PORT_DX ((gPortFramedView && DISPLAY_WIDTH_VIEW == DISPLAY_WIDTH_MAX) ? 24 : 0) // (not in Fit's narrower view)
 +#else
 +#define MENU_PORT_DX 0
 +#endif
@@ -5765,7 +5898,7 @@ index b4d12b29..81de1f14 100644
      gHBlankCopyTarget = (void *)&REG_WIN0H;
      gHBlankCopySize = sizeof(winreg_t);
 diff --git a/src/game/sa3/options/options_menu.c b/src/game/sa3/options/options_menu.c
-index 86fd92c7..c1989e01 100644
+index 86fd92c7..3b4b3230 100644
 --- a/src/game/sa3/options/options_menu.c
 +++ b/src/game/sa3/options/options_menu.c
 @@ -119,6 +119,197 @@ extern s32 gUnknown_080D6ED4[3];
@@ -5774,7 +5907,7 @@ index 86fd92c7..c1989e01 100644
  
 +#if PLATFORM_3DS
 +// sa3-3ds: the screen size, above the first option: L and R choose the 3DS's
-+// size, Fit or the GBA's (saved at once: code_0_0.c, gPortScreenSize; the view
++// size (400x240), Fit (320x240) or the GBA's (saved at once: code_0_0.c, gPortScreenSize; the view
 +// changed as the menu is left, TaskDestructor_Options). Drawn here: a white
 +// pill as the header's, in its palette (6), 128x16 from four 32x16 sprites.
 +extern u8 gPortScreenSize;
@@ -6393,7 +6526,7 @@ index 7431b434..52797850 100644
      s->x = I(trs->unk30) + 25;
      s->y = I(trs->unk34);
 diff --git a/src/game/sa3/special_stage.c b/src/game/sa3/special_stage.c
-index be31742c..ce574a46 100644
+index be31742c..f3ff1caf 100644
 --- a/src/game/sa3/special_stage.c
 +++ b/src/game/sa3/special_stage.c
 @@ -1,3 +1,4 @@
@@ -6672,7 +6805,7 @@ index be31742c..ce574a46 100644
 +            // popping in at its edges
 +            short margin = gPortSprMarginX;
 +            unsigned char outside = gPortHudOutside;
-+            gPortSprMarginX = (DISPLAY_WIDTH_MAX - 240) / 2;
++            gPortSprMarginX = (DISPLAY_WIDTH_VIEW - 240) / 2;
 +            gPortHudOutside = 1;
 +            DisplaySprite(s);
 +            gPortSprMarginX = margin;

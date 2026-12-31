@@ -22,6 +22,10 @@
 
 int gPortDisplayWidth = 240, gPortDisplayHeight = 160;
 unsigned char gPortWideView;
+// The wide view's width: the 3DS top screen's 400, or Fit's 320 (the
+// Settings' screen size: code_0_0.c), drawn in the middle of the screen with
+// black at its sides. The framed view's picture is centered in it.
+int gPortViewW = DISPLAY_WIDTH_MAX;
 // The letterboxed wide view: 400x168 (the game's lines, ending where the
 // GBA's 160 would end centred, line 200; the wide view's 240 drawn with black
 // above and below them, but for the stage's HUD there:
@@ -84,7 +88,7 @@ static void SetView(bool8 wide)
     gPortFramedZoom = 0;
     gPortFramedFill = 0;
     gPortFramedBg2LinesOn = 0;
-    gPortDisplayWidth = wide ? DISPLAY_WIDTH_MAX : 240;
+    gPortDisplayWidth = wide ? gPortViewW : 240;
     gPortDisplayHeight = wide ? DISPLAY_HEIGHT_MAX : 160;
     gPortSceneOffsetX = gPortSceneOffsetY = 0;
     Port_ClearWin0X();
@@ -143,5 +147,6 @@ bool Port_ToggleWideView(void)
 }
 
 bool Port_WideViewWanted(void) { return sWideWanted; }
+void Port_SetFitView(int fit) { gPortViewW = fit ? 320 : DISPLAY_WIDTH_MAX; } // (from the next area on, as Port_SetWideViewWanted)
 void Port_SetWideViewWanted(int wide) { sWideWanted = wide ? TRUE : FALSE; } // (from the next area on: the Settings' screen size, code_0_0.c)
 bool Port_WideViewOn(void) { return gPortWideView != 0 || gPortFramedView != 0; }
