@@ -1731,7 +1731,7 @@ index 91ce0526..a659a129 100644
          }
      }
 diff --git a/src/game/sa3/bosses/boss_5.c b/src/game/sa3/bosses/boss_5.c
-index 0a889920..5ddc5154 100644
+index 0a889920..9c544cae 100644
 --- a/src/game/sa3/bosses/boss_5.c
 +++ b/src/game/sa3/bosses/boss_5.c
 @@ -16,6 +16,19 @@
@@ -1764,7 +1764,19 @@ index 0a889920..5ddc5154 100644
  
          sub_802B6D0(0, 0x200);
      }
-@@ -1400,4 +1416,7 @@ void sub_8073608(EggChaserBoss *boss)
+@@ -1204,7 +1220,11 @@ void Task_48_80731DC(void)
+     platform->unk12 -= 1;
+ 
+     screenY = I(platform->qWorldY) - gCamera.y;
++#if PLATFORM_3DS
++    if ((screenY < -160) || screenY > DISPLAY_HEIGHT + 40) { // (sa3-3ds: 40 below the screen's bottom, not the GBA's: a falling platform vanished on the wide screen)
++#else
+     if ((screenY < -160) || screenY > 200) {
++#endif
+         TaskDestroy(gCurTask);
+         return;
+     }
+@@ -1400,4 +1420,7 @@ void sub_8073608(EggChaserBoss *boss)
          gCamera.minY = temp_r2 - 180;
      }
      gCamera.maxY = I(boss->qWorldY) + 20;
