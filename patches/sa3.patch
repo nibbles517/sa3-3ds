@@ -1305,7 +1305,7 @@ index 32caf61c..38534d1b 100644
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
 diff --git a/src/game/code_1_3.c b/src/game/code_1_3.c
-index 18e60482..aafd9826 100644
+index 18e60482..7c8f197d 100644
 --- a/src/game/code_1_3.c
 +++ b/src/game/code_1_3.c
 @@ -22,6 +22,61 @@
@@ -1631,6 +1631,40 @@ index 18e60482..aafd9826 100644
  void Task_64_8056660(void)
  {
      Strc_64_8056090 *strc = TASK_DATA(gCurTask);
+@@ -2766,11 +2898,33 @@ void Task_10_8056984(void)
+     }
+ }
+ 
++#if PLATFORM_3DS
++// sa3-3ds: a zone hub's ring to Route 99: the rest a frame later, as
++// sub_8056120's warps do (Task_10_8056A58), so the fade's last, all-white
++// frame is shown; at once, the scene change kept the one before it (not
++// quite white) on screen a few frames (Port_HoldFrame), and then the white:
++// a flash
++static void Port_Task_FadeHubEnd(void)
++{
++    TasksDestroyAll();
++    PAUSE_BACKGROUNDS_QUEUE();
++    gBgSpritesCount = 0;
++    PAUSE_GRAPHICS_QUEUE();
++
++    gStageData.warpId = 1;
++    sub_8003D04(gStageData.zone);
++}
++#endif
++
+ void Task_Fade_80569B4(void)
+ {
+     ScreenFade *fade = TASK_DATA(gCurTask);
+     if (UpdateScreenFade(fade) != SCREEN_FADE_RUNNING) {
+         sub_8003D2C();
++#if PLATFORM_3DS
++        gCurTask->main = Port_Task_FadeHubEnd;
++        return;
++#endif
+ 
+         TasksDestroyAll();
+         PAUSE_BACKGROUNDS_QUEUE();
 diff --git a/src/game/gTask_03001CFC.c b/src/game/gTask_03001CFC.c
 index af6a7c8e..04a2ff90 100644
 --- a/src/game/gTask_03001CFC.c
@@ -7098,7 +7132,7 @@ index ebcd6e16..acb41225 100644
  void sub_805178C(s32 camX, s32 camY)
  {
 diff --git a/src/game/sa3/stage/intro.c b/src/game/sa3/stage/intro.c
-index b47e73d7..4f1b4204 100644
+index b47e73d7..d28a6048 100644
 --- a/src/game/sa3/stage/intro.c
 +++ b/src/game/sa3/stage/intro.c
 @@ -13,6 +13,7 @@
@@ -7257,7 +7291,7 @@ index b47e73d7..4f1b4204 100644
      s->frameFlags = (gNextFreeAffineIndex++ | 0x60);
      UpdateSpriteAnimation(s);
  
-@@ -405,14 +508,18 @@ void Task_70_8057054(void)
+@@ -405,14 +508,26 @@ void Task_70_8057054(void)
      Background *bg;
      Sprite *s;
  
@@ -7269,7 +7303,15 @@ index b47e73d7..4f1b4204 100644
      strc70->unk2 -= 8;
 -    if (strc70->unk1 < 68) {
 +    if (strc70->unk1 < STRIP_TOP) {
++#if PLATFORM_3DS
++        // (sa3-3ds: the wide view's white closing from the screen's 240
++        // lines: a bottom at 160, the GBA screen's, would be taken for the
++        // screen's bottom (ppu.c, WinBottom), the lower part white again for a
++        // frame: a line short instead)
++        gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, (strc70->unk2 == 160 && DISPLAY_HEIGHT > 160) ? 159 : strc70->unk2);
++#else
          gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, strc70->unk2);
++#endif
          return;
      }
 -    strc70->unk1 = 68;
@@ -7279,7 +7321,7 @@ index b47e73d7..4f1b4204 100644
      gWinRegs[WINREG_WIN1V] = WIN_RANGE(strc70->unk1, strc70->unk2);
      zone = gStageData.zone;
      bg = &strc70->bg;
-@@ -438,8 +545,14 @@ void Task_70_8057054(void)
+@@ -438,8 +553,14 @@ void Task_70_8057054(void)
  
      gDispCnt |= DISPCNT_BG0_ON;
      gBgCntRegs[0] = BGCNT_SCREENBASE(20) | BGCNT_CHARBASE(2) | BGCNT_PRIORITY(0);
@@ -7295,7 +7337,7 @@ index b47e73d7..4f1b4204 100644
      DmaCopy16(3, &Palette_unknown_354[7 * PALETTE_LEN_4BPP], &gBgPalette[7 * PALETTE_LEN_4BPP],
                ((9 * PALETTE_LEN_4BPP) * sizeof(ColorRaw)));
      gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES;
-@@ -457,13 +570,14 @@ void Task_70_8057054(void)
+@@ -457,13 +578,14 @@ void Task_70_8057054(void)
      s->animSpeed = 0x10;
      s->palId = 0;
      s->frameFlags = 0;
@@ -7311,7 +7353,7 @@ index b47e73d7..4f1b4204 100644
      gBldRegs.bldAlpha = 0;
      gBldRegs.bldY = 0x10;
      gCurTask->main = Task_70_8057F7C;
-@@ -520,7 +634,7 @@ void Task_170_805732C()
+@@ -520,7 +642,7 @@ void Task_170_805732C()
  
      s = strc170->sprites20;
      strc170->unkA++;
@@ -7320,7 +7362,7 @@ index b47e73d7..4f1b4204 100644
      if (strc170->unkA > 8U) {
          if (strc170->unkC != 0) {
              strc170->unkC -= 0x10;
-@@ -614,13 +728,13 @@ void Task_170_80573AC()
+@@ -614,13 +736,13 @@ void Task_170_80573AC()
      strc170->unk10 += strc170->unk18;
      strc170->unk14 += strc170->unk1C;
      var_r5 = I(strc170->unk10);
@@ -7339,7 +7381,7 @@ index b47e73d7..4f1b4204 100644
      }
  
      var_r5 = var_r5 - gUnknown_080D1D7C[strc170->unk4][1];
-@@ -693,7 +807,7 @@ void Task_170_80575F0()
+@@ -693,7 +815,7 @@ void Task_170_80575F0()
  
          s = &strc170->sprite138;
          s->x = 200 - temp_r5;
@@ -7348,7 +7390,7 @@ index b47e73d7..4f1b4204 100644
          s->frameFlags = 0;
          UpdateSpriteAnimation(s);
          DisplaySprite(s);
-@@ -767,6 +881,22 @@ void sub_8057848(void)
+@@ -767,6 +889,22 @@ void sub_8057848(void)
      if (y > DISPLAY_HEIGHT) {
          y = DISPLAY_HEIGHT;
      }
@@ -7371,7 +7413,7 @@ index b47e73d7..4f1b4204 100644
      gWinRegs[WINREG_WIN0H] = WIN_RANGE(0, DISPLAY_WIDTH);
      gWinRegs[WINREG_WIN0V] = WIN_RANGE(x, y);
      gWinRegs[WINREG_WIN1H] = WIN_RANGE(0, DISPLAY_WIDTH);
-@@ -857,6 +987,9 @@ void StageIntro_ShowZoneName(u16 arg0, u16 arg1, u8 arg2)
+@@ -857,6 +995,9 @@ void StageIntro_ShowZoneName(u16 arg0, u16 arg1, u8 arg2)
      s32 sp4;
      StageIntro_84 *strc84;
  
@@ -7381,7 +7423,7 @@ index b47e73d7..4f1b4204 100644
      gDispCnt = 0x1040;
      strc84 = TASK_DATA(TaskCreate(Task_84_8057B70, sizeof(StageIntro_84), 0x2100U, 0U, TaskDestructor_84_80580EC));
      strc84->unk0 = arg2;
-@@ -925,7 +1058,7 @@ void Task_84_8057B70()
+@@ -925,7 +1066,7 @@ void Task_84_8057B70()
  
      gBgCntRegs[0] = 0x140B;
      gBgScrollRegs[0][0] = 0;
@@ -7390,7 +7432,7 @@ index b47e73d7..4f1b4204 100644
      bg = &strc84->bg;
      bg->graphics.dest = BG_CHAR_ADDR(2);
      bg->graphics.anim = 0;
-@@ -1008,12 +1141,21 @@ void Task_84_8057DEC()
+@@ -1008,12 +1149,21 @@ void Task_84_8057DEC()
      strc84->unkC += 8;
      strc84->unk10 -= 8;
      if (strc84->unkC < 68) {

@@ -32,8 +32,13 @@ void HostDebug_StartEnding(int which)
 
 // What a zone's warp to Route 99 does (code_1_3.c's Task_Fade_80569B4)
 extern void sub_8003D04(u8 zone);
+extern void sub_8056168(void);
 void HostDebug_StartWarpHub(int zone)
 {
+    if (zone < 0) { // (-1: with the fade a zone hub's warp ring starts: sub_800EAEC)
+        sub_8056168();
+        return;
+    }
     sub_8003D2C();
     TasksDestroyAll();
     PAUSE_BACKGROUNDS_QUEUE();

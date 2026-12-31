@@ -16,6 +16,7 @@
 //   <frame> ending <0|1>       the cutscene before the credits (1: true ending)
 //   <frame> warphub <zone>     to Route 99 (the zone warps' hub) from zone 0-6, as
 //                              a zone's warp to it does (needs a stage running)
+//                              (-1: as a zone hub's ring does, its fade first)
 //   <frame> newgame            the opening shown when a new save is made
 //   <frame> intro              the game's intro (as after a Game Over)
 //   <frame> bossclear          the scene after a boss (as its goal ring starts it)
