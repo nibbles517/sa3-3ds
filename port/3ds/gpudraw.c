@@ -1211,15 +1211,19 @@ static int GlAlphaRuns(const GpuList *l, int blend, const uint8_t *alpha, int n,
 // sa3-3ds: the 3D picture (gpudraw.h: gGlEye), as M2's 3D Classics: a layer's
 // depth by its GBA priority, the backmost background (3) furthest in, the
 // one in front (0: the HUD's sprites) out of the screen; a sprite a little in
-// front of the backgrounds of its priority. The stages: the far backdrop (3)
-// deep, the level's back layer (2) behind the screen, its front layer and the
-// players (1) at it, the HUD (0) out.
+// front of the backgrounds of its priority. The stages (their layers'
+// priorities): the backdrop (BG0 and BG3: 2) deep; the level's two layers
+// (BG1: 0, BG2: 1) at one depth, just behind the screen (a loop's halves are
+// one on each, the players passing between them: at their priorities'
+// depths they stood apart); the players and objects (sprites, 1) at the
+// screen; the HUD (sprites, 0) out of it.
 float gGlEye;
 static inline float GlDepth(uint16_t key)
 {
-    static const float bg[4] = { -0.6f, 0.0f, 0.55f, 1.0f };
+    static const float bg[4] = { 0.15f, 0.15f, 0.7f, 1.0f };
+    static const float obj[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
     int prio = (key >> 8) & 3;
-    return (key & 128) ? bg[prio] : bg[prio] - 0.3f;
+    return (key & 128) ? bg[prio] : obj[prio];
 }
 
 static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const GpuList *l, const GpuQuad *quads,

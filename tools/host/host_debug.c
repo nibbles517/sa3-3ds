@@ -223,8 +223,8 @@ void HostDebug_PrintOam(void)
         u16 *o = (u16 *)&((u8 *)OAM)[i * 8];
         if ((o[0] & 0x300) == 0x200)
             continue;
-        printf("oam %3d y %3d affine %d shape %d x %3d size %d tile %4d whole %d\n", i, o[0] & 0xFF, (o[0] >> 8) & 3,
-               o[0] >> 14, o[1] & 0x1FF, o[1] >> 14, o[2] & 0x3FF, gPortOamY[i]);
+        printf("oam %3d y %3d affine %d shape %d x %3d size %d tile %4d prio %d whole %d\n", i, o[0] & 0xFF, (o[0] >> 8) & 3,
+               o[0] >> 14, o[1] & 0x1FF, o[1] >> 14, o[2] & 0x3FF, (o[2] >> 10) & 3, gPortOamY[i]);
     }
 }
 
