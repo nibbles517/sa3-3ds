@@ -40,7 +40,7 @@
 const int Backend_Version8_UpdateRepoIfMissing = 1;
 
 enum { CMD_CHEAT, CMD_PRESS, CMD_SHOT, CMD_DUMP, CMD_QUIT, CMD_SPSTAGE, CMD_STAGE, CMD_ENTITIES, CMD_MOVE, CMD_WIDE, CMD_OAM, CMD_ENDING, CMD_BOSSCLEAR, CMD_WARPHUB, CMD_REGS, CMD_NEWGAME,
-    CMD_INTRO, CMD_WARP, CMD_TRS };
+    CMD_INTRO, CMD_WARP, CMD_TRS, CMD_RECTIME };
 
 void HostDebug_StartSpecialStage(int zone); // host_debug.c
 void HostDebug_StartEnding(int which);
@@ -157,6 +157,9 @@ static void LoadScript(const char *path)
         } else if (strcmp(what, "warp") == 0) {
             c->type = CMD_WARP;
             c->frames = (uint32_t)atoi(arg);
+        } else if (strcmp(what, "rectime") == 0) { // (rectime <stage> <frames>: a Time Attack finish recorded)
+            c->type = CMD_RECTIME;
+            c->frames = (uint32_t)atoi(arg) * 100000u + (uint32_t)(got >= 4 ? n : 0);
         } else if (strcmp(what, "records") == 0) { // (the time records screen: 1 Time Attack, 2 Boss Time Attack)
             c->type = CMD_TRS;
             c->frames = (uint32_t)atoi(arg);
@@ -338,6 +341,10 @@ void Backend_EndFrame(void)
         case CMD_TRS:
             HostDebug_StartTimeRecord((int)c->frames);
             break;
+        case CMD_RECTIME: {
+            extern void HostDebug_RecordTime(int stage, int frames);
+            HostDebug_RecordTime((int)(c->frames / 100000u), (int)(c->frames % 100000u));
+        } break;
         case CMD_NEWGAME:
             HostDebug_StartNewGameOpening();
             break;

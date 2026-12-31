@@ -298,3 +298,14 @@ void HostDebug_WeakBoss(void) // (each boss, 400 frames after it is made: its la
         sub_807F434(TASK_DATA(t));
     }
 }
+
+// A Time Attack finish recorded as the game does it (game.c, sub_8000538):
+// stage <stage>'s time <frames>, Sonic and Tails
+extern void sub_8000538(u16 stageId);
+void HostDebug_RecordTime(int stage, int frames)
+{
+    gStageData.levelTimer = frames;
+    gPlayers[PLAYER_1].charFlags.character = 0;
+    gPlayers[PLAYER_2].charFlags.character = 1;
+    sub_8000538((u16)stage);
+}

@@ -1149,7 +1149,7 @@ index 8e7aa2ca..2dbce53a 100644
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/code_0_0.c b/src/code_0_0.c
-index 55027065..e41abbd9 100644
+index 55027065..91125933 100644
 --- a/src/code_0_0.c
 +++ b/src/code_0_0.c
 @@ -836,6 +836,17 @@ void sub_8001D58(VoidFn voidFn, u16 color)
@@ -1170,7 +1170,94 @@ index 55027065..e41abbd9 100644
  
      t = TaskCreate(Task_8000918, sizeof(SaveManager), 0x1000, 0, NULL);
      mgr = TASK_DATA(t);
-@@ -946,6 +957,15 @@ void Task_8001FB0(void)
+@@ -851,8 +862,86 @@ void sub_8001DDC(u32 playerId)
+     ValidateSaveSector(&gSaveSectorData, playerId);
+ }
+ 
++#if PLATFORM_3DS
++#include <stddef.h>
++#include <string.h>
++#include "constants/characters.h"
++// sa3-3ds: Boss Time Attack's Altar Emerald records (gPortFinalBossRecords,
++// game.c), which the save's table has no room for, kept past the end of the
++// 512 Kbit chip's sectors in the save image (port/core/platform.c keeps and
++// writes 128 KiB of FLASH_BASE to the save file): a small block of its own
++#define PORT_FINAL_RECORDS_AT    0x10000
++#define PORT_FINAL_RECORDS_MAGIC 0x45413353 // "S3AE"
++typedef struct {
++    u32 magic;
++    u16 version;
++    u16 count;
++    TimeRecord records[5];
++    u32 checksum;
++} PortFinalRecordsBlock;
++
++static u32 Port_FinalRecordsSum(const PortFinalRecordsBlock *b)
++{
++    const u8 *p = (const u8 *)b;
++    u32 sum = 0x1234;
++    u32 i;
++    for (i = 0; i < offsetof(PortFinalRecordsBlock, checksum); i++)
++        sum = sum * 31 + p[i];
++    return sum;
++}
++
++void Port_FinalRecordsStore(void)
++{
++    PortFinalRecordsBlock b;
++    if (gFlags & FLAGS_NO_FLASH_MEMORY)
++        return;
++    memset(&b, 0, sizeof(b));
++    b.magic = PORT_FINAL_RECORDS_MAGIC;
++    b.version = 1;
++    b.count = 5;
++    memcpy(b.records, gPortFinalBossRecords, sizeof(b.records));
++    b.checksum = Port_FinalRecordsSum(&b);
++    memcpy(FLASH_BASE + PORT_FINAL_RECORDS_AT, &b, sizeof(b));
++}
++
++static void Port_FinalRecordsReset(void)
++{
++    s16 i;
++    for (i = 0; i < 5; i++) {
++        gPortFinalBossRecords[i].character1 = PLAYERCHAR_NONE;
++        gPortFinalBossRecords[i].character2 = PLAYERCHAR_NONE;
++        gPortFinalBossRecords[i].time = MAX_COURSE_TIME;
++    }
++}
++
++static void Port_FinalRecordsLoad(void)
++{
++    PortFinalRecordsBlock b;
++    s16 i;
++    if (gFlags & FLAGS_NO_FLASH_MEMORY)
++        return;
++    memcpy(&b, FLASH_BASE + PORT_FINAL_RECORDS_AT, sizeof(b));
++    if (b.magic != PORT_FINAL_RECORDS_MAGIC || b.version != 1 || b.count != 5 || b.checksum != Port_FinalRecordsSum(&b)) {
++        Port_FinalRecordsReset();
++        return;
++    }
++    for (i = 0; i < 5; i++) {
++        gPortFinalBossRecords[i] = b.records[i];
++        if (gPortFinalBossRecords[i].character1 >= NUM_CHARACTERS)
++            gPortFinalBossRecords[i].character1 = PLAYERCHAR_NONE;
++        if (gPortFinalBossRecords[i].character2 >= NUM_CHARACTERS)
++            gPortFinalBossRecords[i].character2 = PLAYERCHAR_NONE;
++    }
++}
++#endif
++
+ void sub_8001E0C()
+ {
++#if PLATFORM_3DS
++    // (sa3-3ds: Delete Game Data: Altar Emerald's records too)
++    Port_FinalRecordsReset();
++    Port_FinalRecordsStore();
++#endif
+     if (!(gFlags & FLAGS_NO_FLASH_MEMORY)) {
+         s16 i;
+ 
+@@ -946,6 +1035,15 @@ void Task_8001FB0(void)
  
      TaskDestroy(gCurTask);
  
@@ -1186,6 +1273,16 @@ index 55027065..e41abbd9 100644
      func();
  }
  
+@@ -976,6 +1074,9 @@ s16 sub_8002024(void)
+     SaveSectorData *sector = &gSaveSectorData;
+     s16 sectorId;
+ 
++#if PLATFORM_3DS
++    Port_FinalRecordsLoad(); // (sa3-3ds: as the save is read)
++#endif
+     sectorId = sub_8001B60();
+     if (sectorId < 0) {
+         return -1;
 diff --git a/src/core.c b/src/core.c
 index 32caf61c..38534d1b 100644
 --- a/src/core.c
@@ -1686,7 +1783,7 @@ index af6a7c8e..04a2ff90 100644
          arg0->s.x = arg2;
          arg0->s.y = (s16)arg3;
 diff --git a/src/game/game.c b/src/game/game.c
-index 91ce0526..a659a129 100644
+index 91ce0526..fec00511 100644
 --- a/src/game/game.c
 +++ b/src/game/game.c
 @@ -35,6 +35,9 @@ void sub_802616C(u8 param0);
@@ -1699,7 +1796,7 @@ index 91ce0526..a659a129 100644
  
  void GameInit(void)
  {
-@@ -290,20 +293,20 @@ NONMATCH("asm/non_matching/engine/sub_8000538.inc", void sub_8000538(u16 stageId
+@@ -290,26 +293,38 @@ NONMATCH("asm/non_matching/engine/sub_8000538.inc", void sub_8000538(u16 stageId
      }
  
      for (var_r6 = 0; var_r6 < 5; var_r6++) {
@@ -1726,10 +1823,28 @@ index 91ce0526..a659a129 100644
 -            LOADED_SAVE->timeRecords.table[zone][var_r5][rank].time = stageId;
 +            PORT_TIME_RECORDS(zone, var_r5)[rank].character1 = gPlayers[PLAYER_1].charFlags.character;
 +            PORT_TIME_RECORDS(zone, var_r5)[rank].character2 = gPlayers[PLAYER_2].charFlags.character;
++#if PORTABLE
++            // (sa3-3ds: the act's time (the assembly's stored levelTimer); the
++            // decomp's C stored the stage's number, a record of a few frames)
++            PORT_TIME_RECORDS(zone, var_r5)[rank].time = levelTimer;
++#else
 +            PORT_TIME_RECORDS(zone, var_r5)[rank].time = stageId;
++#endif
              break;
          }
      }
+ 
+     sub_802616C(60);
+ 
++#if PLATFORM_3DS
++    if (zone >= NUM_COURSE_ZONES) {
++        extern void Port_FinalRecordsStore(void); // (sa3-3ds: Altar Emerald's, kept beside the save: code_0_0.c)
++        Port_FinalRecordsStore();
++    }
++#endif
+     if (((CURRENT_GAME_MODE != GAME_MODE_MP_STORY_COOP) || (gStageData.playerIndex == 0))) {
+         if (sub_80020F0()) {
+             sub_8001FD4();
 diff --git a/src/game/sa3/bosses/boss_5.c b/src/game/sa3/bosses/boss_5.c
 index 0a889920..9c544cae 100644
 --- a/src/game/sa3/bosses/boss_5.c
@@ -5604,7 +5719,7 @@ index 86fd92c7..9e2f7982 100644
  
  u32 sub_808BFA0(OptionsMenu *options)
 diff --git a/src/game/sa3/options/time_record_screen.c b/src/game/sa3/options/time_record_screen.c
-index 7431b434..a15e40c3 100644
+index 7431b434..52797850 100644
 --- a/src/game/sa3/options/time_record_screen.c
 +++ b/src/game/sa3/options/time_record_screen.c
 @@ -7,6 +7,12 @@
@@ -5811,7 +5926,7 @@ index 7431b434..a15e40c3 100644
                  s = &trs->spr194[1 + sp8[var_r4]];
                  if ((var_r4 == 1) || (var_r4 == 3)) {
                      var_r8 += 1;
-@@ -1351,8 +1401,8 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
+@@ -1351,13 +1401,17 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
  
      sp4 = (language == 0) ? 0 : 1;
      for (var_sb = 0; var_sb < 5; var_sb++) {
@@ -5822,7 +5937,16 @@ index 7431b434..a15e40c3 100644
          if (temp_r0 < NUM_CHARACTERS) {
              temp_r2 = &trs->spr34C[temp_r0];
              temp_r4 = ((s32)trs->unk78[var_sb].x >> 8) + 0x20;
-@@ -1371,7 +1421,7 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
+             temp_r2->x = (s16)temp_r4;
++#if PORTABLE
++            temp_r5 = &trs->unk78[var_sb].y; // (sa3-3ds: the row's (the assembly's 8 bytes a row); the C's went 4 rows on a row: the 2nd record's names on the 5th)
++#else
+             temp_r5 = &trs->unk78[0].y + (var_sb * 8);
++#endif
+             temp_r2->y = (s16)((s32)*temp_r5 >> 8);
+             temp_r2->frameFlags &= ~0x80;
+             DisplaySprite(temp_r2);
+@@ -1371,7 +1425,7 @@ NONMATCH("asm/non_matching/game/sa3/options/trs__sub_80960B8.inc", void sub_8096
              temp_r2->frameFlags &= ~0x80;
              DisplaySprite(temp_r2);
  
@@ -5831,7 +5955,7 @@ index 7431b434..a15e40c3 100644
              temp_r2->x = temp_r4_2 + 0x10;
              temp_r2->y = (s16)((s32)*temp_r5 >> 8);
              temp_r2->frameFlags &= ~0x80;
-@@ -1797,8 +1847,45 @@ void sub_8096790(TimeRecordScreen *trs)
+@@ -1797,8 +1851,45 @@ void sub_8096790(TimeRecordScreen *trs)
      DisplaySprite(s);
  }
  
