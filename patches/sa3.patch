@@ -1898,7 +1898,7 @@ index af6a7c8e..04a2ff90 100644
          arg0->s.x = arg2;
          arg0->s.y = (s16)arg3;
 diff --git a/src/game/game.c b/src/game/game.c
-index 91ce0526..fec00511 100644
+index 91ce0526..b8016baa 100644
 --- a/src/game/game.c
 +++ b/src/game/game.c
 @@ -35,6 +35,9 @@ void sub_802616C(u8 param0);
@@ -1911,7 +1911,20 @@ index 91ce0526..fec00511 100644
  
  void GameInit(void)
  {
-@@ -290,26 +293,38 @@ NONMATCH("asm/non_matching/engine/sub_8000538.inc", void sub_8000538(u16 stageId
+@@ -86,6 +89,12 @@ void Task_8000284(void)
+     gBgScrollRegs[2][1] = 0;
+     gStageData.timer = 0;
+     SetDefaultDisplaySettings();
++#if PORTABLE
++    extern int gPortDebug;
++    if (!gPortDebug) // (sa3-3ds: as released, as the GBA's: the opening, Sonic and Tails running off, then the title)
++        CreateGameIntroState(1);
++    else
++#endif
+ #if (!PLATFORM_GBA || DEBUG)
+     // REG_KEYINPUT = KEYS_MASK ^ input, so we need to invert here to create the editor on SELECT.
+     if (!(REG_KEYINPUT & SELECT_BUTTON)) {
+@@ -290,26 +299,38 @@ NONMATCH("asm/non_matching/engine/sub_8000538.inc", void sub_8000538(u16 stageId
      }
  
      for (var_r6 = 0; var_r6 < 5; var_r6++) {
@@ -8453,7 +8466,7 @@ index b47e73d7..d28a6048 100644
      // TODO: These are probably macros, because of gFlags getting set
      //       to the same value twice.
 diff --git a/src/game/sa3/stage/player.c b/src/game/sa3/stage/player.c
-index 314b5e5f..bebd3997 100644
+index 314b5e5f..9a4af311 100644
 --- a/src/game/sa3/stage/player.c
 +++ b/src/game/sa3/stage/player.c
 @@ -1786,8 +1786,25 @@ void Player_8005E80(Player *p)
@@ -8566,7 +8579,7 @@ index 314b5e5f..bebd3997 100644
      if (p->moveState & MOVESTATE_1000000) {
          return;
      }
-@@ -13439,9 +13489,64 @@ void Player_8014550(Player *p)
+@@ -13439,9 +13489,69 @@ void Player_8014550(Player *p)
      }
  }
  
@@ -8582,8 +8595,13 @@ index 314b5e5f..bebd3997 100644
 +static int gPortCheatBoost;
 +static int gPortCheatMoon;
 +void Port_TestRingUpdate(void); // (final_zone_ring.c: testing, to go later)
++extern int gPortDebug; // (platform.c: debug.txt there: the cheats and the test ring; neither as released)
 +static void Port_StageCheats(Player *p)
 +{
++    if (!gPortDebug) {
++        gPortCheats = 0;
++        return;
++    }
 +    Port_TestRingUpdate();
 +    if (p != &gPlayers[gStageData.playerIndex])
 +        return;
@@ -8631,7 +8649,7 @@ index 314b5e5f..bebd3997 100644
          if (p->charFlags.anim0 != 0x66) {
              if (p->framesInvulnerable > 0) {
                  p->framesInvulnerable--;
-@@ -14011,6 +14116,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14011,6 +14121,57 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
      camUnk10 = cam->minY;
      camUnk14 = cam->maxY;
  
@@ -8689,7 +8707,7 @@ index 314b5e5f..bebd3997 100644
      var_r0_2 = Q(cam->minX + 12);
      if (qWorldX >= var_r0_2) {
          temp_r1 = Q(cam->maxX) - Q(11) - 1;
-@@ -14020,6 +14176,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
+@@ -14020,6 +14181,8 @@ NONMATCH("asm/non_matching/game/stage/player__sub_8015064.inc", s16 sub_8015064(
          }
      }
  
@@ -8698,7 +8716,7 @@ index 314b5e5f..bebd3997 100644
      var_r0_3 = Q(camUnk10);
      if (qWorldY >= var_r0_3) {
          temp_r1_2 = Q(camUnk14) - 1;
-@@ -22411,12 +22569,22 @@ void Task_801FCD8()
+@@ -22411,12 +22574,22 @@ void Task_801FCD8()
          cheese->player->unk54--;
      }
  
@@ -8723,7 +8741,7 @@ index 314b5e5f..bebd3997 100644
          cheese->moveState &= 0xFFFB;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22497,12 +22665,22 @@ void Task_801FED0()
+@@ -22497,12 +22670,22 @@ void Task_801FED0()
          cheese->player->unk54--;
      }
  
@@ -8748,7 +8766,7 @@ index 314b5e5f..bebd3997 100644
          cheese->moveState &= 0xFFF9;
          sub_801ECAC(cheese->unk54);
      }
-@@ -22569,12 +22747,22 @@ void Task_8020038(void)
+@@ -22569,12 +22752,22 @@ void Task_8020038(void)
          cheese->player->unk54--;
      }
  

@@ -638,6 +638,8 @@ static C3D_Mtx *sProj;
 static gfxScreen_t sScreen = GFX_TOP;
 static int sScrW = 400;     // (its width)
 static int sTopBlank;       // (frames the top screen is still to be cleared on: both its buffers)
+static gfxScreen_t sConsScreen = GFX_BOTTOM; // (the status text's: the top one while the game's on the bottom, with debug.txt)
+extern int gPortDebug;      // (platform.c: debug.txt there: the log, the status text, the test keys and cheats)
 extern uint8_t gPortScreenBottom;
 extern int gPortScreenDim;  // (view.c: 0-16, the whole picture darkened: Settings' screen switch)
 static DVLB_s *sShaderDvlb;
@@ -812,12 +814,19 @@ static void ScreenFollow(void)
         sTarget = sTargetBot;
         sProj = &sProjBot;
         sScrW = 320;
-        sTopBlank = 2;
+        if (gPortDebug) { // (the status text on the top screen meanwhile: single-buffered there, cleared)
+            consoleInit(GFX_TOP, &sConsole);
+            sConsScreen = GFX_TOP;
+            ResetStatusShown();
+        } else
+            sTopBlank = 2;
     } else {
         sTarget = sTargetTop;
         sProj = &sProjTop;
         sScrW = 400;
+        gfxSetDoubleBuffering(GFX_TOP, true); // (the GPU's again)
         consoleInit(GFX_BOTTOM, &sConsole); // (single-buffered again, cleared: the status drawn again)
+        sConsScreen = GFX_BOTTOM;
         ResetStatusShown();
     }
     PrintStatus();
@@ -832,7 +841,9 @@ static void ConsoleBack(void)
     sTarget = sTargetTop;
     sProj = &sProjTop;
     sScrW = 400;
+    gfxSetDoubleBuffering(GFX_TOP, true);
     consoleInit(GFX_BOTTOM, &sConsole);
+    sConsScreen = GFX_BOTTOM;
 }
 
 static bool sListedLast; // (the last frame was drawn from its list: GPU Drawing's state left)
@@ -1103,7 +1114,7 @@ static void StLine(int attr, const char *fmt, ...)
 
 static void StatusTick(void)
 {
-    if (!sStDirty || sScreen == GFX_BOTTOM) // (sa3-3ds: the game's there: drawn when it's left)
+    if (!sStDirty || !gPortDebug || sScreen == sConsScreen) // (sa3-3ds: with debug.txt only; not over the game)
         return;
     static const char *const attrs[4] = { "\x1b[0m", "\x1b[0m\x1b[1m", "\x1b[0m\x1b[31m", "\x1b[0m\x1b[33m" };
     int budget = ST_PER_FRAME, minCol = ST_COLS, maxCol = -1, left = 0;
@@ -1141,8 +1152,8 @@ static void StatusTick(void)
     sStDirty = left;
     if (maxCol >= minCol) { // (the bottom screen's framebuffer is in columns: 8 of them a character)
         u16 w, h;
-        uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &w, &h);
-        // (w: the column's height in pixels (240), h: the screen's width (320))
+        uint8_t *fb = gfxGetFramebuffer(sConsScreen, GFX_LEFT, &w, &h);
+        // (w: the column's height in pixels (240), h: the screen's width (320, the top's 400))
         FlushRange(fb + (size_t)minCol * 8 * w * 2, (u32)(maxCol - minCol + 1) * 8 * w * 2);
     }
 }
@@ -1221,7 +1232,7 @@ uint16_t Backend_PollKeys(void)
         extern int gPortCheats;
         u32 held = hidKeysHeld();
         int cheat = 0;
-        if (held & KEY_L) {
+        if ((held & KEY_L) && gPortDebug) { // (sa3-3ds: with debug.txt only)
             if (down & KEY_X) cheat |= 1;
             if (down & KEY_Y) cheat |= 2;
             if ((held & KEY_R) && (down & (KEY_L | KEY_R))) cheat |= 4;
@@ -1235,11 +1246,11 @@ uint16_t Backend_PollKeys(void)
         ClearTop();
         PrintStatus();
     }
-    if (down & KEY_X) {
+    if ((down & KEY_X) && gPortDebug) { // (sa3-3ds: testing only; Settings' screen size otherwise)
         Port_ToggleWideView(); // (from the next area on: view.c)
         PrintStatus();
     }
-    if (down & KEY_TOUCH) {
+    if ((down & KEY_TOUCH) && gPortDebug) { // (sa3-3ds: the test switch and dumps, with debug.txt only)
         touchPosition t;
         hidTouchRead(&t);
         if (t.px < 80 && t.py >= 180) { // the bottom-left corner: the test switch
@@ -1258,7 +1269,7 @@ uint16_t Backend_PollKeys(void)
     uint16_t k = 0;
     if (h & KEY_A) k |= PORT_KEY_A;
     if (h & KEY_B) k |= PORT_KEY_B;
-    if ((h & KEY_SELECT) && !(h & KEY_L)) k |= PORT_KEY_SELECT; // (L+SELECT: the moon jump cheat's)
+    if ((h & KEY_SELECT) && !((h & KEY_L) && gPortDebug)) k |= PORT_KEY_SELECT; // (L+SELECT: the moon jump cheat's)
     if (h & KEY_START) k |= PORT_KEY_START;
     if (h & KEY_RIGHT) k |= PORT_KEY_RIGHT; // (KEY_RIGHT etc. cover the D-pad and the Circle Pad)
     if (h & KEY_LEFT) k |= PORT_KEY_LEFT;
@@ -1984,6 +1995,7 @@ int main(int argc, char **argv)
     mkdir("sdmc:/3ds", 0777);
     mkdir(DATA_DIR, 0777);
     FILE *flag = fopen(DEBUG_FLAG, "r");
+    gPortDebug = flag != NULL; // (sa3-3ds: without it, as released: no log, status text, test keys or cheats)
     if (flag) {
         fclose(flag);
         sLogFd = open(LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);

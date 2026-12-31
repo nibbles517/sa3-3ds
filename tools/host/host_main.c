@@ -552,6 +552,10 @@ int main(int argc, char **argv)
     if (getenv("SA3HOST_LIST"))
         sListMode = atoi(getenv("SA3HOST_LIST"));
     {
+        extern int gPortDebug; // (sa3-3ds: SA3HOST_RELEASE: as the 3DS without debug.txt)
+        gPortDebug = getenv("SA3HOST_RELEASE") == NULL;
+    }
+    {
         extern int gPortListFrameLog;
         gPortListFrameLog = getenv("SA3HOST_LISTFRAMES") != NULL;
     }

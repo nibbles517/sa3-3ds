@@ -201,6 +201,9 @@ static void WorkerFrame(void *arg)
 // the costliest. A task function's time includes what it calls.
 
 int gPortTaskTiming;
+// sa3-3ds: debug.txt there (the 3DS's main.c; the host: on unless SA3HOST_RELEASE): the log, the status text,
+// the test keys and cheats, Route 99's test ring, the boot straight to the title screen; without it, as released
+int gPortDebug = 1;
 int gPortCheats; // (sa3-3ds: the backend's testing cheats, pressed this frame: player.c, Port_StageCheats)
 uint64_t gPortGameTicks[GT_COUNT]; // (the BIOS's copies and decompression, DMA now: wherever called)
 #define TIMED(k, call) do { uint64_t (*tk_)(void) = gPortTaskTiming ? gPpuTicks : NULL; uint64_t t0_ = tk_ ? tk_() : 0; call; if (tk_) gPortGameTicks[k] += tk_() - t0_; } while (0)
