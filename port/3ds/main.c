@@ -1679,10 +1679,17 @@ static aptHookCookie sAptHook;
 
 static void OnApt(APT_HookType hook, void *param)
 {
-    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP)
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
         sSuspended = 1;
-    else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+        // (sa3-3ds: an Old 3DS's system core given back while the game's away, as pmd-red-3ds does: the HOME
+        // Menu and what's opened from it slowed otherwise; the worker has nothing to do meanwhile)
+        if (sWorkerCore == 1)
+            APT_SetAppCpuTimeLimit(5);
+    } else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
+        if (sWorkerCore == 1)
+            APT_SetAppCpuTimeLimit(75);
         sSuspended = 0;
+    }
 }
 
 static void Watchdog(void *arg)
