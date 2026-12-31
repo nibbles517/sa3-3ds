@@ -130,6 +130,7 @@ void GpuList_Begin(int w, int h)
     l->backdrop1 = 0;
     l->palSrc[0] = l->palSrc[1] = NULL;
     l->zoom = 0;
+    l->stretchBg = 0;
     l->decorOn = 0;
     gGpuListPal = 0;
     for (int b = 0; b < 5; b++) {
@@ -609,6 +610,15 @@ void GpuList_ObjTiles(const uint8_t *objVram)
         gGpuObjTileChanged[t] = gGpuList.frame;
         t++;
     }
+}
+
+// sa3-3ds: a stretched background (gpulist.h: stretchBg): the first of the
+// n pixels whose middles are at or past its texel k of m: the pixel X shows
+// texel floor((2X + 1) * m / 2n), as the GPU's nearest texel
+static int StretchFirst(int k, int n, int m)
+{
+    int a = 2 * k * n - m, b = 2 * m;
+    return a >= 0 ? (a + b - 1) / b : -((-a) / b);
 }
 
 // Whether sprite rectangles a and b (quads of the sprite texture) have a
@@ -1214,6 +1224,43 @@ void GpuList_DrawQuads(const GpuList *l, const GpuQuad *quads, int count, uint16
         // not where it changed nothing, a black edge over black: that can't
         // be drawn this way, and looks no better.)
         const int zm = GpuQuadZoomed(l, q) ? l->zoom : 1;
+        if (GpuQuadStretched(l, q)) {
+            // (sa3-3ds: a stretched background's (gpulist.h: stretchBg): each
+            // texel over the pixels whose middles it is under, as the GPU's)
+            const int sx0 = l->stretchSrc[0], sy0 = l->stretchSrc[1];
+            const int sw = l->stretchSrc[2] - sx0, sh = l->stretchSrc[3] - sy0;
+            for (int j = 0; j < q->h; j++) {
+                int y = q->dy + j;
+                if (y < sy0 || y >= sy0 + sh)
+                    continue;
+                int ty = q->sy + ((q->flags & GQ_VFLIP) ? q->h - 1 - j : j);
+                int Y0 = StretchFirst(y - sy0, l->h, sh), Y1 = StretchFirst(y - sy0 + 1, l->h, sh);
+                for (int i = 0; i < q->w; i++) {
+                    int x = q->dx + i;
+                    if (x < sx0 || x >= sx0 + sw)
+                        continue;
+                    uint16_t t = Texel(q->tex, q->sx + ((q->flags & GQ_STRETCH) ? 0 : (q->flags & GQ_HFLIP) ? q->w - 1 - i : i), ty,
+                                       l->palRaw[q->pal]);
+                    if (t & 0x8000)
+                        continue;
+                    int X0 = StretchFirst(x - sx0, l->w, sw), X1 = StretchFirst(x - sx0 + 1, l->w, sw);
+                    for (int Y = Y0; Y < Y1 && Y < l->h; Y++)
+                        for (int X = X0; X < X1 && X < l->w; X++) {
+                            uint16_t *d = dst + Y * stride;
+                            uint8_t *sec = second + Y * l->w;
+                            if ((q->flags & GQ_BLEND) && sec[X]) {
+                                d[X] = Blend(t, d[X], l->alphaEva[q->alpha], l->alphaEvb[q->alpha]);
+                                fadeMark[Y * l->w + X] = 0;
+                            } else {
+                                d[X] = t;
+                                fadeMark[Y * l->w + X] = l->hwFadeOn && !(q->flags & GQ_PREFADED);
+                            }
+                            sec[X] = (q->flags & GQ_SECOND) ? 1 : 0;
+                        }
+                }
+            }
+            continue;
+        }
         for (int j = 0; j < q->h; j++) {
             int y = q->dy + j;
             if (y < 0 || y >= l->h)

@@ -200,6 +200,12 @@ typedef struct {
     int zoom;
     int16_t zoomSrc[4], zoomDst[2];
     uint8_t zoomObj;
+    // sa3-3ds: the framed view's stretched backgrounds (PORT_FRAME_STRETCH,
+    // bit n: BGn): their rectangles (all in stretchSrc, the GBA screen's
+    // part) drawn over the whole list, each pixel the texel under its
+    // middle (as the renderer's FramedTextBg); 0: none
+    uint8_t stretchBg;
+    int16_t stretchSrc[4];
     // sa3-3ds: the framed view's picture frame (gPortFramedDecor) around
     // the picture decor (x0, y0, x1, y1), drawn last, as it is (its colours
     // decorC, from the outside in, already faded as the screen); decorOn 0: none
@@ -207,6 +213,13 @@ typedef struct {
     int16_t decor[4];
     uint16_t decorC[5];
 } GpuList;
+
+// sa3-3ds: whether a rectangle is a stretched background's (the list's
+// stretchBg: its key, GpuKeyBg's, says its layer)
+static inline int GpuQuadStretched(const GpuList *l, const GpuQuad *q)
+{
+    return l->stretchBg && q->tex <= GTEX_STRIP && (q->key & 0xFC) == 0x80 && ((l->stretchBg >> (q->key & 3)) & 1);
+}
 
 // sa3-3ds: whether a rectangle is zoomed (the list's zoom)
 static inline int GpuQuadZoomed(const GpuList *l, const GpuQuad *q)

@@ -1549,15 +1549,21 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         // zoomed one (gpulist.h: zoom) to the zoom's part, drawn zoom times
         // as big from zoomDst (its texels the cut's: each zoom x zoom pixels)
         const int zm = GpuQuadZoomed(l, q) ? l->zoom : 1;
-        const int ax0 = zm > 1 ? l->zoomSrc[0] : 0, ay0 = zm > 1 ? l->zoomSrc[1] : 0;
-        const int ax1 = zm > 1 ? l->zoomSrc[2] : l->w, ay1 = zm > 1 ? l->zoomSrc[3] : l->h;
+        // (sa3-3ds: a stretched background's (gpulist.h: stretchBg): cut to
+        // the GBA screen's part, drawn over the whole list)
+        const int st = GpuQuadStretched(l, q);
+        const int ax0 = st ? l->stretchSrc[0] : zm > 1 ? l->zoomSrc[0] : 0, ay0 = st ? l->stretchSrc[1] : zm > 1 ? l->zoomSrc[1] : 0;
+        const int ax1 = st ? l->stretchSrc[2] : zm > 1 ? l->zoomSrc[2] : l->w, ay1 = st ? l->stretchSrc[3] : zm > 1 ? l->zoomSrc[3] : l->h;
+        const float stX = st ? (float)l->w / (float)(ax1 - ax0) : 1.0f, stY = st ? (float)l->h / (float)(ay1 - ay0) : 1.0f;
         int dx0 = q->dx, dy0 = q->dy, dx1 = q->dx + q->w, dy1 = q->dy + q->h;
         int cx0 = dx0 < ax0 ? ax0 : dx0, cy0 = dy0 < ay0 ? ay0 : dy0;
         int cx1 = dx1 > ax1 ? ax1 : dx1, cy1 = dy1 > ay1 ? ay1 : dy1;
         if (cx0 >= cx1 || cy0 >= cy1)
             continue;
-#define GL_ZX(c) (zm > 1 ? l->zoomDst[0] + ((c) - ax0) * zm : (c))
-#define GL_ZY(c) (zm > 1 ? l->zoomDst[1] + ((c) - ay0) * zm : (c))
+#define GL_ZX(c) (st ? (int)((float)((c) - ax0) * stX + 0.5f) : zm > 1 ? l->zoomDst[0] + ((c) - ax0) * zm : (c))
+#define GL_ZY(c) (st ? (int)((float)((c) - ay0) * stY + 0.5f) : zm > 1 ? l->zoomDst[1] + ((c) - ay0) * zm : (c))
+#define GL_FX(c) (st ? (float)((c) - ax0) * stX : (float)GL_ZX(c))
+#define GL_FY(c) (st ? (float)((c) - ay0) * stY : (float)GL_ZY(c))
         if (q->tex == GTEX_OBJAFF) {
             // sa3-3ds: a rotated sprite: the part of its cut rectangle whose
             // pixels read its picture (half a texel more all round: clear
@@ -1674,7 +1680,7 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         batchBox[bn][0] = (int16_t)ox0; batchBox[bn][1] = (int16_t)oy0;
         batchBox[bn][2] = (int16_t)ox1; batchBox[bn][3] = (int16_t)oy1;
         GlRect *r = &batch[bn++];
-        r->x0 = px + GL_ZX(cx0) * sx; r->y0 = py + GL_ZY(cy0) * sy; r->x1 = px + GL_ZX(cx1) * sx; r->y1 = py + GL_ZY(cy1) * sy;
+        r->x0 = px + GL_FX(cx0) * sx; r->y0 = py + GL_FY(cy0) * sy; r->x1 = px + GL_FX(cx1) * sx; r->y1 = py + GL_FY(cy1) * sy;
         if (q->tex >= GTEX_AFF2) {
             // (sa3-3ds: the plane's point at the cut rectangle's corners (its
             // pixels sampled at their centres, as the GBA at their corners:
@@ -1712,6 +1718,8 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
 #undef GL_BIND
 #undef GL_ZX
 #undef GL_ZY
+#undef GL_FX
+#undef GL_FY
 
     // sa3-3ds: the GBA's fade, where the stencil's bit 1 says: each channel
     // times mul / 256 (the blending's constant colour), plus add (the
