@@ -35,8 +35,11 @@ extern void sub_8003D04(u8 zone);
 extern void sub_8056168(void);
 void HostDebug_StartWarpHub(int zone)
 {
-    if (zone < 0) { // (-1: with the fade a zone hub's warp ring starts: sub_800EAEC)
+    if (zone < 0) { // (-1: with the fade a zone hub's warp ring starts: sub_800EAEC; -2: two of them, as
+                    //  when both players reach the ring)
         sub_8056168();
+        if (zone == -2)
+            sub_8056168();
         return;
     }
     sub_8003D2C();

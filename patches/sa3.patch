@@ -1469,7 +1469,7 @@ index 32caf61c..38534d1b 100644
              for (offset = 0; graphics->size > 0; offset += COPY_CHUNK_SIZE) {
                  if (graphics->size > COPY_CHUNK_SIZE) {
 diff --git a/src/game/code_1_3.c b/src/game/code_1_3.c
-index 18e60482..7c8f197d 100644
+index 18e60482..232df720 100644
 --- a/src/game/code_1_3.c
 +++ b/src/game/code_1_3.c
 @@ -22,6 +22,61 @@
@@ -1795,7 +1795,7 @@ index 18e60482..7c8f197d 100644
  void Task_64_8056660(void)
  {
      Strc_64_8056090 *strc = TASK_DATA(gCurTask);
-@@ -2766,11 +2898,33 @@ void Task_10_8056984(void)
+@@ -2766,11 +2898,44 @@ void Task_10_8056984(void)
      }
  }
  
@@ -1805,8 +1805,14 @@ index 18e60482..7c8f197d 100644
 +// frame is shown; at once, the scene change kept the one before it (not
 +// quite white) on screen a few frames (Port_HoldFrame), and then the white:
 +// a flash
++// (the players gone, the warp to come: a ring's other fade ending meanwhile
++// (both players reached it: two) does nothing, to be destroyed with the rest;
++// its sub_8003D2C again destroyed the players' tasks a second time: a crash)
++static bool8 sPortHubWarpPending;
++
 +static void Port_Task_FadeHubEnd(void)
 +{
++    sPortHubWarpPending = FALSE;
 +    TasksDestroyAll();
 +    PAUSE_BACKGROUNDS_QUEUE();
 +    gBgSpritesCount = 0;
@@ -1821,6 +1827,11 @@ index 18e60482..7c8f197d 100644
  {
      ScreenFade *fade = TASK_DATA(gCurTask);
      if (UpdateScreenFade(fade) != SCREEN_FADE_RUNNING) {
++#if PLATFORM_3DS
++        if (sPortHubWarpPending)
++            return;
++        sPortHubWarpPending = TRUE;
++#endif
          sub_8003D2C();
 +#if PLATFORM_3DS
 +        gCurTask->main = Port_Task_FadeHubEnd;
