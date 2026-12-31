@@ -408,8 +408,28 @@ void Backend_QueueAudio(const int16_t *stereo, int count, int rate)
     fwrite(stereo, 4, (size_t)count, sWav);
     sWavFrames += (uint32_t)count;
 }
-bool Backend_LoadSave(uint8_t *data, uint32_t size) { (void)data; (void)size; return false; }
-void Backend_StoreSave(const uint8_t *data, uint32_t size) { (void)data; (void)size; }
+// (SA3HOST_SAVE: a save file to load at start and write when the game saves;
+// without it, every run starts with an empty chip)
+bool Backend_LoadSave(uint8_t *data, uint32_t size)
+{
+    const char *path = getenv("SA3HOST_SAVE");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (!f)
+        return false;
+    size_t n = fread(data, 1, size, f);
+    fclose(f);
+    return n == size;
+}
+void Backend_StoreSave(const uint8_t *data, uint32_t size)
+{
+    const char *path = getenv("SA3HOST_SAVE");
+    FILE *f = path ? fopen(path, "wb") : NULL;
+    if (!f)
+        return;
+    fwrite(data, 1, size, f);
+    fclose(f);
+    fprintf(stderr, "save: written\n");
+}
 
 void Backend_Log(const char *fmt, ...)
 {
@@ -503,5 +523,9 @@ int main(int argc, char **argv)
     if (argc > 2)
         sOutDir = argv[2];
     mkdir(sOutDir, 0777);
+    {
+        extern int gPortNoSaveChip; // (no save file: no chip, as the recorded runs were made)
+        gPortNoSaveChip = getenv("SA3HOST_SAVE") == NULL;
+    }
     Port_Main();
 }

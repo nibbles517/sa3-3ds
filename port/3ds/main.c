@@ -1290,6 +1290,8 @@ bool Backend_LoadSave(uint8_t *data, uint32_t size)
 {
     FILE *f = fopen(SAVE_PATH, "rb");
     if (!f)
+        f = fopen(SAVE_TMP_PATH, "rb"); // (cut off between FlushSave's remove and rename)
+    if (!f)
         return false;
     size_t n = fread(data, 1, size, f);
     fclose(f);

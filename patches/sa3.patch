@@ -5511,6 +5511,53 @@ index 5a6d5983..f436bb69 100644
          temp_r2_2->y = (s16)((s32)menu->unk38[1].y >> 8);
          temp_r2_2->oamFlags = 0xC0;
          temp_r2_2->animCursor = 0;
+diff --git a/src/game/sa3/options/language.c b/src/game/sa3/options/language.c
+index 1eed1665..6801cea0 100644
+--- a/src/game/sa3/options/language.c
++++ b/src/game/sa3/options/language.c
+@@ -80,6 +80,11 @@ void Options_Language(s16 highlitButton, u8 *vramBase, s16 *arg2, u8 *arg3)
+     lang->unk4C.y = -gBgScrollRegs[1][1];
+     lang->vram60 = vramBase;
+     lang->unk0 = LOADED_SAVE->language;
++#if PORTABLE
++    // (sa3-3ds: the first start's language choice passes no pointers (game.c,
++    // LaunchLanguageOptions): the GBA's writes to address 0 went nowhere)
++    if (lang->initArg2 != NULL)
++#endif
+     *lang->initArg2 = LOADED_SAVE->language;
+     lang->highlitButton = LOADED_SAVE->language;
+ 
+@@ -260,19 +265,30 @@ void Task_Options_Language_Init(void)
+             CreateNameEntryScreen(0);
+             TaskDestroy(gCurTask);
+             lang->unk8 = 1;
++#if PORTABLE
++            if (lang->initArg3 != NULL) // (sa3-3ds: as above)
++#endif
+             *lang->initArg3 = 0;
+             return;
+         }
+     }
+ 
+     if ((gBgScrollRegs[1][0] <= -200) && (lang->unk4C.x <= -gBgScrollRegs[1][0])) {
++#if PORTABLE
++        if (lang->initArg3 != NULL) // (sa3-3ds: as above)
++#endif
+         *lang->initArg3 = 0;
+         TaskDestroy(gCurTask);
+         return;
+     }
+ 
+     lang->unk4C.x = 0 - gBgScrollRegs[1][0];
++#if PORTABLE
++    // (sa3-3ds: as above; the GBA read a BIOS byte there, not 0: the choice movable)
++    if ((gBgScrollRegs[1][0] == 0) && (lang->initArg3 == NULL || *lang->initArg3 != 0) && (0xC0 & gRepeatedKeys)) {
++#else
+     if ((gBgScrollRegs[1][0] == 0) && (*lang->initArg3 != 0) && (0xC0 & gRepeatedKeys)) {
++#endif
+         m4aSongNumStart(SE_DPAD_SELECT);
+         if (0x40 & gRepeatedKeys) {
+             if (lang->highlitButton == 0) {
 diff --git a/src/game/sa3/options/name_entry_screen.c b/src/game/sa3/options/name_entry_screen.c
 index b4d12b29..81de1f14 100644
 --- a/src/game/sa3/options/name_entry_screen.c
@@ -8159,6 +8206,126 @@ index a7179b05..0e99887d 100644
      DmaCopy32(3, &water->wd.pal[16][0], BG_PLTT, BG_COPY_SIZE);
      DmaCopy32(3, paletteOBJ, OBJ_PLTT, OBJ_COPY_SIZE);
      gFlags |= (FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES);
+diff --git a/src/lib/agb_flash/agb_flash.c b/src/lib/agb_flash/agb_flash.c
+index 6d61edd3..c789efe1 100644
+--- a/src/lib/agb_flash/agb_flash.c
++++ b/src/lib/agb_flash/agb_flash.c
+@@ -103,11 +103,63 @@ u16 ReadFlashId(void)
+     return flashId;
+ }
+ 
++#if PORTABLE
++// sa3-3ds: the save chip, as memory: FLASH_BASE, a 512 Kbit chip's 16 sectors
++// of 4 KiB (the 512K chips' layout), which the port loads from and writes
++// back to the save file (port/core/platform.c: SaveInit, SaveTick)
++#include <string.h>
++#define PORT_FLASH_SECTOR_SIZE 0x1000
++#define PORT_FLASH_SECTORS     SECTORS_PER_BANK
++
++static u16 Port_ProgramFlashSector(u16 sectorNum, void *src)
++{
++    if (sectorNum >= PORT_FLASH_SECTORS)
++        return 0x80FF;
++    memcpy(FLASH_BASE + sectorNum * PORT_FLASH_SECTOR_SIZE, src, PORT_FLASH_SECTOR_SIZE);
++    return 0;
++}
++
++static u16 Port_EraseFlashSector(u16 sectorNum)
++{
++    if (sectorNum >= PORT_FLASH_SECTORS)
++        return 0x80FF;
++    memset(FLASH_BASE + sectorNum * PORT_FLASH_SECTOR_SIZE, 0xFF, PORT_FLASH_SECTOR_SIZE);
++    return 0;
++}
++
++static u16 Port_EraseFlashChip(void)
++{
++    memset(FLASH_BASE, 0xFF, PORT_FLASH_SECTORS * PORT_FLASH_SECTOR_SIZE);
++    return 0;
++}
++
++static const u16 sPortFlashMaxTime[15] = { 0 };
++static const struct FlashType sPortFlash = {
++    PORT_FLASH_SECTORS * PORT_FLASH_SECTOR_SIZE, { PORT_FLASH_SECTOR_SIZE, 12, PORT_FLASH_SECTORS, 0 }, { 3, 1 }, { { 0, 0 } },
++};
++
++// (IdentifyFlash's, either library version's: a chip found, so saves are
++// kept (the decomp's portable build had none: no chip))
++u16 Port_IdentifyFlash(void)
++{
++    extern int gPortNoSaveChip; // (port/core/platform.c: the PC test runner without a save file)
++    if (gPortNoSaveChip)
++        return 1;
++    ProgramFlashSector = Port_ProgramFlashSector;
++    EraseFlashChip = Port_EraseFlashChip;
++    EraseFlashSector = Port_EraseFlashSector;
++    WaitForFlashWrite = NULL;
++    gFlashMaxTime = sPortFlashMaxTime;
++    gFlash = &sPortFlash;
++    return 0;
++}
++#endif
++
+ #if AGBFLASH_USE_V126
+ u16 IdentifyFlash(void)
+ {
+ #if PORTABLE
+-    return TRUE;
++    return Port_IdentifyFlash(); // (sa3-3ds)
+ #endif
+     u16 result;
+     u16 flashId;
+@@ -252,6 +304,12 @@ void ReadFlash(u16 sectorNum, u32 offset, void *dest, u32 size)
+     u16 *funcDest;
+     void (*readFlash_Core)(u8 *, u8 *, u32);
+ 
++#if PORTABLE
++    // (sa3-3ds: from the memory, not code copied to the stack and run there)
++    memcpy(dest, FLASH_BASE + sectorNum * PORT_FLASH_SECTOR_SIZE + offset, size);
++    return;
++#endif
++
+     REG_WAITCNT = (REG_WAITCNT & ~WAITCNT_SRAM_MASK) | WAITCNT_SRAM_8;
+ 
+ #if !AGBFLASH_USE_V126
+@@ -303,6 +361,10 @@ u32 VerifyFlashSector(u16 sectorNum, u8 *src)
+     u16 size;
+     u32 (*verifyFlashSector_Core)(u8 *, u8 *, u32);
+ 
++#if PORTABLE
++    return VerifyFlashSector_Core(src, FLASH_BASE + sectorNum * PORT_FLASH_SECTOR_SIZE, PORT_FLASH_SECTOR_SIZE);
++#endif
++
+     REG_WAITCNT = (REG_WAITCNT & ~WAITCNT_SRAM_MASK) | WAITCNT_SRAM_8;
+ 
+ #if !AGBFLASH_USE_V126
+@@ -345,6 +407,10 @@ u32 VerifyFlashSectorNBytes(u16 sectorNum, u8 *src, u32 n)
+     u8 *tgt;
+     u32 (*verifyFlashSector_Core)(u8 *, u8 *, u32);
+ 
++#if PORTABLE
++    return VerifyFlashSector_Core(src, FLASH_BASE + sectorNum * PORT_FLASH_SECTOR_SIZE, n);
++#endif
++
+ #if !AGBFLASH_USE_V126
+     if (gFlash->romSize == FLASH_ROM_SIZE_1M) {
+         SwitchFlashBank(sectorNum / SECTORS_PER_BANK);
+diff --git a/src/lib/agb_flash/agb_flash_1m.c b/src/lib/agb_flash/agb_flash_1m.c
+index 55d816ee..2308ec9c 100644
+--- a/src/lib/agb_flash/agb_flash_1m.c
++++ b/src/lib/agb_flash/agb_flash_1m.c
+@@ -21,6 +21,11 @@ u16 IdentifyFlash(void)
+     u16 flashId;
+     const struct FlashSetupInfo *const *setupInfo;
+ 
++#if PORTABLE
++    extern u16 Port_IdentifyFlash(void); // (sa3-3ds: the save chip as memory: agb_flash.c)
++    return Port_IdentifyFlash();
++#endif
++
+     REG_WAITCNT = (REG_WAITCNT & ~WAITCNT_SRAM_MASK) | WAITCNT_SRAM_8;
+ 
+     flashId = ReadFlashId();
 diff --git a/src/lib/m4a/m4a.c b/src/lib/m4a/m4a.c
 index db161254..2716af7a 100644
 --- a/src/lib/m4a/m4a.c

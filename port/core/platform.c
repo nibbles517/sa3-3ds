@@ -81,9 +81,8 @@ void Port_Describe(char *buf, int size)
 // --- Saves --------------------------------------------------------------------
 //
 // The image is loaded at start and written back when it changed, checked
-// once a second. (sa3's portable build does not yet use flash at all:
-// IdentifyFlash reports no chip, so the game runs without saving, as the SDL
-// build does. This is ready for when it does.)
+// once a second. (The game's flash chip is this memory: agb_flash.c,
+// Port_IdentifyFlash; the decomp's own portable build had none.)
 
 // The save: the first 128 KiB of FLASH_BASE (a 1 Mbit chip; sa3 declares
 // FLASH_BASE as 16 banks, 2 MiB, which the first builds checked whole once a
@@ -119,6 +118,10 @@ static void SaveTick(void)
 }
 
 void Platform_StoreSaveFile(void) { Backend_StoreSave(FLASH_BASE, SAVE_SIZE); }
+
+// Set (before Port_Main) for no save chip at all, as the decomp's portable
+// build had: the PC test runner without a save file, its recorded runs made so
+int gPortNoSaveChip;
 
 // --- Sound --------------------------------------------------------------------
 //
