@@ -651,6 +651,7 @@ int gGpuObjMax = GPU_MAX_QUADS;
 
 // (the slot GpuList_Obj last gave pixels to make: GpuList_ObjForget)
 static int sObjLastMade = -1;
+int gGpuObjLastSlot = -1; // (sa3-3ds: the slot GpuList_Obj or GpuList_ObjAff last gave a quad)
 
 // The slot for a look of size class c (found, else a free one, else the one
 // shown longest ago, not this frame): its index, -1 none; *build: whether
@@ -715,6 +716,7 @@ uint16_t *GpuList_Obj(int x, int y, int w, int h, int flags, uint16_t key, uint3
         return NULL;
     }
     GpuObjSlot *s = &gGpuObjSlots[slot];
+    gGpuObjLastSlot = slot;
     if (s->used != l->frame)
         gGpuObjUsed[gGpuObjUsedN++] = (uint16_t)slot;
     s->used = l->frame;
@@ -762,6 +764,7 @@ uint16_t *GpuList_ObjAff(int x, int y, int bw, int bh, int flags, uint16_t key, 
         return NULL;
     }
     GpuObjSlot *s = &gGpuObjSlots[slot];
+    gGpuObjLastSlot = slot;
     if (s->used != l->frame)
         gGpuObjUsed[gGpuObjUsedN++] = (uint16_t)slot;
     s->used = l->frame;

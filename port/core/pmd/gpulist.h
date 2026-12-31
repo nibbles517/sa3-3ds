@@ -317,6 +317,7 @@ static inline void GpuObjAffPart(int size, int w, int h, int *x0, int *y0, int *
 // The pixels GpuList_Obj last asked for won't be made after all (the frame
 // isn't listed): its slot forgotten, so it isn't taken as made later
 void GpuList_ObjForget(void);
+extern int gGpuObjLastSlot; // (sa3-3ds: the slot GpuList_Obj or GpuList_ObjAff last gave a quad)
 static inline uint32_t GpuObjLook(unsigned tile, int shape, int size, int color256, unsigned bank, int oneD)
 {
     return 0x80000000u | (tile & 0x3FF) | ((unsigned)shape << 10) | ((unsigned)size << 12) | ((unsigned)color256 << 14)

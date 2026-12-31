@@ -5391,7 +5391,7 @@ index e362b626..2e9808c3 100644
  {
      // Unfinished (see #else block)
 diff --git a/src/game/sa3/main_menu.c b/src/game/sa3/main_menu.c
-index 5a6d5983..c24fcbf3 100644
+index 5a6d5983..481e860f 100644
 --- a/src/game/sa3/main_menu.c
 +++ b/src/game/sa3/main_menu.c
 @@ -13,6 +13,18 @@
@@ -5646,7 +5646,7 @@ index 5a6d5983..c24fcbf3 100644
 +        // (Fit's narrower view: as the GBA's, the stripes carried on to the left edge and the strip at the right
 +        // edge as far in from it as there, none of it wrapped round to the left)
 +        PORT_FRAMED_BG(0, PORT_FRAME_CLAMP);
-+        PORT_FRAMED_BG(1, PORT_FRAME_HV(PORT_FRAME_CLAMP, PORT_FRAME_WRAP));
++        PORT_FRAMED_BG(1, PORT_FRAME_HV(PORT_FRAME_CLIP, PORT_FRAME_WRAP)); // (its left edge's clear: as carried on)
 +        PORT_FRAMED_BG_EXTRA(1, PORT_FRAME_SHIFT, 176, (DISPLAY_WIDTH_VIEW - DISPLAY_WIDTH) / 2);
 +        PORT_FRAMED_BG(2, PORT_FRAME_WRAP); // (the circling words, past the GBA screen's left edge: MENU_FIT_DX)
 +    }

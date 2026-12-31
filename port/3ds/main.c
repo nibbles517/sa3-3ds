@@ -1401,26 +1401,73 @@ void Backend_StoreSave(const uint8_t *data, uint32_t size)
     sSaveDirty = 1;
 }
 
-static void FlushSave(void)
+static void WriteSave(const uint8_t *data, uint32_t size)
 {
-    if (!sSaveDirty)
-        return;
-    sSaveDirty = 0;
     // Write a new file and swap it in, so a power cut can't leave half a save.
     FILE *f = fopen(SAVE_TMP_PATH, "wb");
     if (!f) {
         Backend_Log("save: can't write %s", SAVE_TMP_PATH);
         return;
     }
-    size_t n = fwrite(sSaveData, 1, sSaveSize, f);
+    size_t n = fwrite(data, 1, size, f);
     fclose(f);
-    if (n != sSaveSize) {
+    if (n != size) {
         Backend_Log("save: short write");
         return;
     }
     remove(SAVE_PATH);
     rename(SAVE_TMP_PATH, SAVE_PATH);
     Backend_Log("save: written");
+}
+
+// sa3-3ds: written by a thread of its own, from a copy (the SD card took
+// 120-180 ms, the game held meanwhile: a hitch at each save, as Settings'
+// changes are kept)
+static uint8_t *sSaveCopy;
+static volatile int sSaveBusy; // (the thread writing sSaveCopy)
+static LightEvent sSaveEvent;
+static volatile int sSaveThreadOn;
+
+static void SaveWriter(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        LightEvent_Wait(&sSaveEvent);
+        if (!sSaveThreadOn)
+            break;
+        WriteSave(sSaveCopy, sSaveSize);
+        __atomic_store_n(&sSaveBusy, 0, __ATOMIC_RELEASE);
+    }
+}
+
+static void SaveWriterStart(void)
+{
+    LightEvent_Init(&sSaveEvent, RESET_ONESHOT);
+    sSaveCopy = malloc(128 * 1024);
+    sSaveThreadOn = sSaveCopy != NULL && threadCreate(SaveWriter, NULL, 16 * 1024, 0x3E, -2, true) != NULL;
+}
+
+static void SaveWait(void)
+{
+    while (__atomic_load_n(&sSaveBusy, __ATOMIC_ACQUIRE))
+        svcSleepThread(2 * 1000 * 1000LL);
+}
+
+static void FlushSave(void)
+{
+    if (!sSaveDirty)
+        return;
+    if (!sSaveThreadOn || sSaveSize > 128 * 1024) {
+        sSaveDirty = 0;
+        WriteSave(sSaveData, sSaveSize);
+        return;
+    }
+    if (__atomic_load_n(&sSaveBusy, __ATOMIC_ACQUIRE))
+        return; // (the last still being written: this one after it)
+    sSaveDirty = 0;
+    memcpy(sSaveCopy, sSaveData, sSaveSize);
+    __atomic_store_n(&sSaveBusy, 1, __ATOMIC_RELEASE);
+    LightEvent_Signal(&sSaveEvent);
 }
 
 // --- Frame dump ----------------------------------------------------------------------
@@ -1456,6 +1503,8 @@ void Backend_SaveDump(const void *data, uint32_t size)
 
 static void Shutdown(void)
 {
+    SaveWait(); // (sa3-3ds: the one being written finished, the last written here)
+    sSaveThreadOn = 0;
     FlushSave();
     if (sAudioOn) {
         ndspExit();
@@ -1954,6 +2003,7 @@ int main(int argc, char **argv)
             sLogWriterRun = 0;
     }
     threadOnException(CrashHandler, sCrashStack + sizeof(sCrashStack), WRITE_DATA_TO_HANDLER_STACK);
+    SaveWriterStart();
     GpuInit();
     WorkerInit();
     BuildScaleMaps();

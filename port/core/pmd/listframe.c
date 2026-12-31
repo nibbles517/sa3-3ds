@@ -7,6 +7,7 @@
 #include "gpulist.h"
 
 void Backend_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int gPortListFrameLog; // (sa3-3ds: the host's SA3HOST_LISTFRAMES: each listed frame's quads and strips logged)
 
 void Ppu_ListBegin(int w, int h)
 {
@@ -251,6 +252,8 @@ void Ppu_ListDone(int listOk, const uint16_t *out, int outW, int outH)
         sListStats.listed++;
         sListStats.quads += l->quadCount;
         sListStats.strips += l->stripRows;
+        if (gPortListFrameLog) // (the host's SA3HOST_LISTFRAMES: each frame's)
+            Backend_Log("gpu-list frame %lu: %d quads, %d strip rows", (unsigned long)sListStats.frames, l->quadCount, l->stripRows);
         if (gPortListMode == 2) {
             static uint16_t pic[SCREEN_W_MAX * SCREEN_H_MAX];
             GpuList_Draw(l, pic, outW);

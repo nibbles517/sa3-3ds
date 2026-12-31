@@ -551,6 +551,10 @@ int main(int argc, char **argv)
     }
     if (getenv("SA3HOST_LIST"))
         sListMode = atoi(getenv("SA3HOST_LIST"));
+    {
+        extern int gPortListFrameLog;
+        gPortListFrameLog = getenv("SA3HOST_LISTFRAMES") != NULL;
+    }
     // (1: the list's sprites described apart from its lines, as with the
     // 3DS's two cores (here after the lines, on this one): their merging)
     if (getenv("SA3HOST_OBJJOB")) {

@@ -1939,6 +1939,7 @@ static int sListSemi; // (the frame's sprites have semi-transparent ones: Ppu_Li
 // backgrounds in front of them (Ppu_ListObjects): their quads, and those backgrounds
 #define SEMI_MAX 16
 static uint16_t sObjBankOf[128]; // the listed sprites' palette banks (Ppu_ListObjects)
+static int16_t sObjSlotOf[128];  // (sa3-3ds: ... and slots: a blended one's copy known by what it's made of)
 static int sSemiN;
 static uint16_t sSemiQuad[SEMI_MAX];
 static uint8_t sSemiBgs[SEMI_MAX];
@@ -2562,7 +2563,7 @@ int Ppu_ListLine(int line)
             // (sa3-3ds: the framed view's line moved, or its right edge
             // carried on, as FramedCopy: its cache's piece moved, or its
             // column stretched; else the renderer's pixels)
-            if (!(pn == 1 && descAt == 0 && pa[0] <= 0 && pb[0] >= sW && hm == PORT_FRAME_WRAP)) {
+            if (!(pn == 1 && descAt == 0 && pa[0] <= 0 && pb[0] >= sW && (hm == PORT_FRAME_WRAP || hm == PORT_FRAME_CLIP))) {
                 pn = 1;
                 pa[0] = 0; pb[0] = sW; pk[0] = PK_PIX;
             }
@@ -2577,6 +2578,12 @@ int Ppu_ListLine(int line)
                 else {
                     pa[pn] = 0; pb[pn] = sW; pk[pn++] = PK_DESC;
                 }
+                if (hm == PORT_FRAME_CLIP) // (sa3-3ds: none of it past the GBA screen's sides, moved or not)
+                    for (int k = 0; k < pn; k++) {
+                        int by2 = pk[k] == PK_SHIFT ? -pd[k] : 0;
+                        if (pa[k] < sOx + by2) pa[k] = sOx + by2;
+                        if (pb[k] > R + by2) pb[k] = R + by2;
+                    }
                 if (copyF & PORT_FRAME_RCLAMP) {
                     for (int k = 0; k < pn; k++)
                         if (pb[k] > R)
@@ -2602,9 +2609,10 @@ int Ppu_ListLine(int line)
                 if (pb[k] > R) pb[k] = R;
             }
             if (hm != PORT_FRAME_CLIP) {
-                int kind = (whole && hm == PORT_FRAME_MIRROR) ? PK_MIRROR : (whole && hm == PORT_FRAME_REPEAT) ? PK_SHIFT : PK_PIX;
-                pa[pn] = 0; pb[pn] = L; pd[pn] = GBA_W; pk[pn++] = kind;
-                pa[pn] = R; pb[pn] = sW; pd[pn] = -GBA_W; pk[pn++] = kind;
+                int kind = (whole && hm == PORT_FRAME_MIRROR) ? PK_MIRROR : (whole && hm == PORT_FRAME_REPEAT) ? PK_SHIFT
+                         : (whole && hm == PORT_FRAME_CLAMP) ? PK_STRETCH : PK_PIX; // (sa3-3ds: an edge column carried on)
+                pa[pn] = 0; pb[pn] = L; pd[pn] = kind == PK_STRETCH ? L : GBA_W; pk[pn++] = kind;
+                pa[pn] = R; pb[pn] = sW; pd[pn] = kind == PK_STRETCH ? R - 1 : -GBA_W; pk[pn++] = kind;
             }
         }
         if (visA > 0 || visB < sW) // (the framed view's picture blank past the GBA screen)
@@ -2893,7 +2901,7 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                     goto objAffOld;
                 l->objBanks |= color256 ? 0xFFFF : (uint16_t)(1u << palBank);
                 if ((made || d != NULL) && (*gGpuObjCount) - 1 - firstQuad < 128)
-                    sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = bank;
+                    sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = bank, sObjSlotOf[(*gGpuObjCount) - 1 - firstQuad] = -1; // (a rotated one's quad: no slot's picture as such)
                 if (made)
                     continue;
                 if (d == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
@@ -2937,7 +2945,7 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                         uint16_t *pd2 = GpuList_Obj(x + px0, y + py0, pw, ph, flags, GpuKeyObj(prio, n),
                                                     0x20000000u | (ph2 & 0x1FFFFFFFu), changed, bank, &made);
                         if ((made || pd2 != NULL) && (*gGpuObjCount) - 1 - firstQuad < 128)
-                            sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = bank;
+                            sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = bank, sObjSlotOf[(*gGpuObjCount) - 1 - firstQuad] = -1;
                         if (made)
                             continue;
                         if (pd2 == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
@@ -2975,7 +2983,8 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         }
         l->objBanks |= color256 ? 0xFFFF : (uint16_t)(1u << palBank);
         if ((*gGpuObjCount) - 1 - firstQuad < 128 && (made || dst != NULL))
-            sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = color256 ? 0xFFFF : (uint16_t)palBank;
+            sObjBankOf[(*gGpuObjCount) - 1 - firstQuad] = color256 ? 0xFFFF : (uint16_t)palBank,
+            sObjSlotOf[(*gGpuObjCount) - 1 - firstQuad] = (int16_t)gGpuObjLastSlot;
         if (made)
             continue; // (its slot has it)
         if (dst == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
@@ -3020,6 +3029,12 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
         for (int j = firstQuad; j < objEnd; j++) {
             GpuQuad *b = &l->quads[j];
             uint16_t *dst = NULL;
+            // (sa3-3ds: the blended ones in front of it first: its copy known
+            // by what it's made of (its slot's picture, theirs and where they
+            // are from it), found again while they stay so (made and sent to
+            // the GPU each frame: the Settings' panels, as they fly in too)
+            static int16_t over[64];
+            int overN = 0, byLook = j - firstQuad < 128;
             for (int i = firstQuad; i < objEnd; i++) {
                 const GpuQuad *a = &l->quads[i];
                 if (i == j || !(a->flags & GQ_BLEND) || (b->key & 1023) < (a->key & 1023)
@@ -3028,15 +3043,47 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                 if (!(b->dx < a->dx + a->w && a->dx < b->dx + b->w && b->dy < a->dy + a->h && a->dy < b->dy + b->h)
                     || !GpuList_ObjOverlap(a, b))
                     continue;
-                if (dst == NULL) { // (its copy: a slot of its own, look by its place in front)
+                if (overN == 64) { byLook = 0; break; }
+                over[overN++] = (int16_t)i;
+                if (i - firstQuad >= 128 || sObjSlotOf[i - firstQuad] < 0)
+                    byLook = 0;
+            }
+            if (overN == 0)
+                continue;
+            if (byLook && sObjSlotOf[j - firstQuad] < 0)
+                byLook = 0;
+            uint32_t look = 0x40000000u | (b->key & 1023), changedC = l->frame;
+            gGpuObjCheck = 0;
+            if (byLook) {
+                uint32_t h1 = 2166136261u, h2 = 0x7F4A7C15u;
+#define CH(v) do { uint32_t v_ = (uint32_t)(v); h1 = (h1 ^ v_) * 16777619u; h2 = (h2 + v_) * 0xC2B2AE35u; h2 ^= h2 >> 15; } while (0)
+                const GpuObjSlot *sb = &gGpuObjSlots[sObjSlotOf[j - firstQuad]];
+                CH(sb->look); CH(sb->built); CH(b->sx | (b->sy << 16)); CH(b->w | (b->h << 8) | (b->flags << 16)); CH(sObjBankOf[j - firstQuad]);
+                for (int k = 0; k < overN; k++) {
+                    const GpuQuad *a = &l->quads[over[k]];
+                    const GpuObjSlot *sa = &gGpuObjSlots[sObjSlotOf[over[k] - firstQuad]];
+                    CH(sa->look); CH(sa->built); CH(a->w | (a->h << 8) | (a->flags << 16));
+                    CH((uint16_t)(a->dx - b->dx) | ((uint32_t)(uint16_t)(a->dy - b->dy) << 16)); CH(a->sx | (a->sy << 16)); CH(a->tex);
+                }
+#undef CH
+                look = 0x40000000u | (h1 & 0x3FFFFFFFu);
+                gGpuObjCheck = h2 | 1;
+                changedC = 0;
+            }
+            for (int k = 0; k < overN; k++) {
+                const GpuQuad *a = &l->quads[over[k]];
+                if (dst == NULL) { // (its copy: a slot of its own)
                     int made;
                     GpuQuad old = *b;
-                    dst = GpuList_Obj(b->dx, b->dy, b->w, b->h, b->flags, b->key, 0x40000000u | (b->key & 1023),
-                                      l->frame, sObjBankOf[j - firstQuad], &made);
-                    if (dst == NULL) { l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
+                    dst = GpuList_Obj(b->dx, b->dy, b->w, b->h, b->flags, b->key, look, changedC, sObjBankOf[j - firstQuad], &made);
+                    if (dst == NULL && !made) { gGpuObjCheck = 0; l->fallback = (*gGpuObjCount) >= gGpuObjMax ? GPU_WHY_FULL : GPU_WHY_OBJ_FULL; return 0; }
                     b->sx = l->quads[(*gGpuObjCount) - 1].sx; // (the quad drawn where it was, from the copy)
                     b->sy = l->quads[(*gGpuObjCount) - 1].sy;
                     (*gGpuObjCount)--;
+                    if (j - firstQuad < 128) // (its picture now the copy's: for those behind it)
+                        sObjSlotOf[j - firstQuad] = (int16_t)gGpuObjLastSlot;
+                    if (dst == NULL) // (made before: its slot has it)
+                        break;
                     for (int ty = 0; ty < b->h; ty++)
                         memcpy(&dst[ty * GPU_OBJ_W], &gGpuObj[old.sy + ty][old.sx], (size_t)b->w * 2);
                 }
@@ -3054,6 +3101,7 @@ int Ppu_ListObjectsRegs(int lines, const uint8_t *regs)
                 }
             }
         }
+    gGpuObjCheck = 0;
     return 1;
 #undef LR16
 }
