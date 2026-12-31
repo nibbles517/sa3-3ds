@@ -185,6 +185,7 @@ void Port_LoadRomData(void);
 // (some areas, while wanted; X toggles it: from the next area on).
 bool Port_ToggleWideView(void); // returns whether it is now wanted
 bool Port_WideViewWanted(void);
+void Port_SetWideViewWanted(int wide);
 bool Port_WideViewOn(void);
 
 extern const int Backend_Version8_UpdateRepoIfMissing;

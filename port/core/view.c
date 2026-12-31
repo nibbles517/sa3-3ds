@@ -143,4 +143,5 @@ bool Port_ToggleWideView(void)
 }
 
 bool Port_WideViewWanted(void) { return sWideWanted; }
+void Port_SetWideViewWanted(int wide) { sWideWanted = wide ? TRUE : FALSE; } // (from the next area on: the Settings' screen size, code_0_0.c)
 bool Port_WideViewOn(void) { return gPortWideView != 0 || gPortFramedView != 0; }
