@@ -8126,7 +8126,7 @@ index 010379a4..b5561493 100644
  END_NONMATCH
  
 diff --git a/src/game/sa3/title_screen.c b/src/game/sa3/title_screen.c
-index ee63ff8f..110d8eb0 100644
+index ee63ff8f..2bfe91ae 100644
 --- a/src/game/sa3/title_screen.c
 +++ b/src/game/sa3/title_screen.c
 @@ -209,6 +209,9 @@ void sub_808A4EC(TitleScreenSA3 *title)
@@ -8139,6 +8139,20 @@ index ee63ff8f..110d8eb0 100644
  
      gDispCnt |= DISPCNT_BG1_ON;
      gBgCntRegs[1] = BGCNT_SCREENBASE(31) | BGCNT_CHARBASE(2) | BGCNT_256COLOR | BGCNT_PRIORITY(2);
+@@ -252,6 +255,13 @@ void sub_808A4EC(TitleScreenSA3 *title)
+     bg2->paletteOffset = 0;
+     bg2->flags = BACKGROUND_FLAG_4 | BACKGROUND_FLAGS_BG_ID(2);
+     DrawBackground(bg2);
++#if PLATFORM_3DS
++    // (sa3-3ds: the framed view: the "3" (BG2, affine), big as it flies in,
++    // and the sprites shown past the GBA screen's edges)
++    PORT_FRAMED_BG(2, PORT_FRAME_WRAP);
++    gPortFramedAffineSplit[0] = -DISPLAY_HEIGHT_MAX; // (its lines above the GBA screen's as the matrix has them, not mirrored)
++    PORT_FRAMED_OBJ(PORT_FRAME_WRAP);
++#endif
+ }
+ 
+ void Task_TitleScreenMainWithFade(void)
 diff --git a/src/game/shared/rings_manager.c b/src/game/shared/rings_manager.c
 index e48ea24a..6fbbe45b 100644
 --- a/src/game/shared/rings_manager.c
