@@ -5754,10 +5754,10 @@ index b4d12b29..81de1f14 100644
      gHBlankCopyTarget = (void *)&REG_WIN0H;
      gHBlankCopySize = sizeof(winreg_t);
 diff --git a/src/game/sa3/options/options_menu.c b/src/game/sa3/options/options_menu.c
-index 86fd92c7..1ca708be 100644
+index 86fd92c7..accb6f6d 100644
 --- a/src/game/sa3/options/options_menu.c
 +++ b/src/game/sa3/options/options_menu.c
-@@ -119,6 +119,170 @@ extern s32 gUnknown_080D6ED4[3];
+@@ -119,6 +119,176 @@ extern s32 gUnknown_080D6ED4[3];
  extern const TileInfo2 gUnknown_080D7458;
  extern const TileInfo2 gUnknown_080D7460;
  
@@ -5769,6 +5769,12 @@ index 86fd92c7..1ca708be 100644
 +extern u8 gPortScreenSize;
 +extern void Port_ScreenSizeStore(void);
 +extern void Port_ScreenSizeApply(void);
++
++// (the menu under it 2 lines lower than the GBA's, clear of it: its sprites
++// by DisplaySprite's scene offset, BG1 (its panels) by its scroll, the
++// lines' blending with them; the header and the pill where they were)
++#define PORT_OPTIONS_DY 2
++extern int gPortSceneOffsetY;
 +
 +#define PORT_SIZE_W     128
 +#define PORT_SIZE_H     16
@@ -5928,7 +5934,17 @@ index 86fd92c7..1ca708be 100644
  void CreateOptions(u16 arg0)
  {
      OptionsMenu *options;
-@@ -336,6 +500,9 @@ void Task_808B398(void)
+@@ -173,6 +343,9 @@ void CreateOptions(u16 arg0)
+ 
+     m4aSongNumStart(MUS_OPTIONS_COPY);
+     gStageData.playerIndex = PLAYER_1;
++#if PLATFORM_3DS
++    gPortSceneOffsetY = PORT_OPTIONS_DY;
++#endif
+ }
+ 
+ static inline void sub_808B0A4_subinline(OptionsMenu *options)
+@@ -336,6 +509,9 @@ void Task_808B398(void)
      }
      gBldRegs.bldY = 0x10;
      gBldRegs.bldCnt = 0x3FFF;
@@ -5938,7 +5954,19 @@ index 86fd92c7..1ca708be 100644
      if (options->unk3 != 0) {
          switch (options->unk14[options->unk8]) {
              case 0:
-@@ -636,6 +803,11 @@ void Task_808B9B4(void)
+@@ -388,7 +564,11 @@ void sub_808B4EC(OptionsMenu *options)
+ 
+     gBgCntRegs[1] = BGCNT_TXT512x256 | BGCNT_SCREENBASE(30) | BGCNT_CHARBASE(1) | BGCNT_PRIORITY(2);
+     gBgScrollRegs[1][0] = -I(options->unk30.x);
++#if PLATFORM_3DS
++    gBgScrollRegs[1][1] = -I(options->unk30.y) - PORT_OPTIONS_DY;
++#else
+     gBgScrollRegs[1][1] = -I(options->unk30.y);
++#endif
+     bg1 = &options->bgEC;
+     bg1->graphics.dest = BG_CHAR_ADDR(1);
+     bg1->graphics.anim = 0;
+@@ -636,6 +816,11 @@ void Task_808B9B4(void)
      }
  
      sub_808B664(options, 0);
@@ -5950,7 +5978,7 @@ index 86fd92c7..1ca708be 100644
      if (options->initArg0 != 0) {
          Options_LoadSelectedMenu(options);
      }
-@@ -802,6 +974,9 @@ void Task_808BD90(void)
+@@ -802,6 +987,9 @@ void Task_808BD90(void)
      if (sub_808BFA0(options) == 1) {
          options->unkA0.x = 0;
      }
@@ -5960,7 +5988,19 @@ index 86fd92c7..1ca708be 100644
      if (1 & gPressedKeys) {
          m4aSongNumStart(SE_SELECT);
          options->unkC = 0;
-@@ -872,7 +1047,11 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -863,7 +1051,11 @@ void sub_808BEEC(OptionsMenu *options)
+     offsets = gBgOffsetsHBlankPrimary;
+     options->unk12 = 0;
+     for (var_r4 = 0; var_r4 < DISPLAY_HEIGHT; var_r4++) {
++#if PLATFORM_3DS
++        temp_r0 = I(options->unk38[var_r5].y) + PORT_OPTIONS_DY;
++#else
+         temp_r0 = I(options->unk38[var_r5].y);
++#endif
+         if ((var_r4 >= temp_r0) && (var_r4 < (s32)(temp_r0 + 0x10))) {
+             for (var_r1 = 0; var_r1 < 16; var_r1++, var_r4++) {
+                 *offsets = gUnknown_080D6E54[unk8][options->unk12];
+@@ -872,7 +1064,11 @@ void sub_808BEEC(OptionsMenu *options)
              options->unk12 += 1;
              var_r5 += 1;
          } else {
@@ -5973,7 +6013,7 @@ index 86fd92c7..1ca708be 100644
              *offsets = gUnknown_080D6E54[0][0];
  #else
              // BUG: Pointer gets downcast to s16!
-@@ -881,6 +1060,14 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -881,6 +1077,14 @@ void sub_808BEEC(OptionsMenu *options)
              offsets += 1;
          }
      }
@@ -5988,7 +6028,7 @@ index 86fd92c7..1ca708be 100644
  }
  
  u32 sub_808BFA0(OptionsMenu *options)
-@@ -1460,6 +1647,9 @@ void sub_808CB74(OptionsMenu *options)
+@@ -1460,6 +1664,9 @@ void sub_808CB74(OptionsMenu *options)
              DisplaySprite(s);
          }
      }
@@ -5998,7 +6038,19 @@ index 86fd92c7..1ca708be 100644
  }
  
  void sub_808CC48(OptionsMenu *options)
-@@ -1643,6 +1833,13 @@ void sub_808CFC4(OptionsMenu *options)
+@@ -1607,7 +1814,11 @@ void sub_808CF4C(OptionsMenu *options)
+ {
+     Sprite *s = &options->spr34C;
+     s->x = I(options->unkA0.x);
++#if PLATFORM_3DS
++    s->y = I(options->unkA0.y) - PORT_OPTIONS_DY; // (the header where it was)
++#else
+     s->y = I(options->unkA0.y);
++#endif
+     DisplaySprite(s);
+ }
+ 
+@@ -1643,6 +1854,14 @@ void sub_808CFC4(OptionsMenu *options)
      }
  }
  
@@ -6007,6 +6059,7 @@ index 86fd92c7..1ca708be 100644
 +{
 +    gWinRegs[WINREG_WININ] = 0;
 +#if PLATFORM_3DS
++    gPortSceneOffsetY = 0;
 +    sPortSizeTiles = NULL;
 +    Port_ScreenSizeApply(); // (sa3-3ds: the screen size chosen, from the next screen on)
 +#endif
