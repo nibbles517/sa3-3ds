@@ -1844,10 +1844,15 @@ void GpuDraw_List(C3D_RenderTarget *target, const C3D_Mtx *proj, int x, int y, i
     sGlFrameH = l->h;
     sGlOx = sGlOy = 0;
     bool direct = (w == l->w && h == l->h) || sCanvasTarget == NULL || l->w > CANVAS_W || l->h > CANVAS_H;
+    // (sa3-3ds: the whole picture darkened, gPortScreenDim 0-16: Settings' screen switch, as the screen change
+    // fade's level)
+    extern int gPortScreenDim;
+    int dim = gPortScreenDim < 0 ? 0 : gPortScreenDim > 16 ? 16 : gPortScreenDim;
+    unsigned level = 255u * (unsigned)(16 - dim) / 16u;
     if (direct)
-        GpuDrawList(target, proj, l, l->quads, l->quadCount, 255, x, y, w, h);
+        GpuDrawList(target, proj, l, l->quads, l->quadCount, level, x, y, w, h);
     else
-        GpuDrawCanvas(target, proj, l, l->quads, l->quadCount, 255, x, y, w, h);
+        GpuDrawCanvas(target, proj, l, l->quads, l->quadCount, level, x, y, w, h);
 }
 
 float GpuDraw_TakeUploadMs(uint32_t lists, char *parts, int size)

@@ -246,6 +246,18 @@ void Backend_Present(const uint16_t *frame, int width, int height)
     sW = width;
     sH = height;
     memcpy(sFrame, frame, (size_t)width * height * 2);
+    {
+        extern int gPortScreenDim; // (sa3-3ds: the picture darkened as the 3DS's: Settings' screen switch)
+        int dim = gPortScreenDim < 0 ? 0 : gPortScreenDim > 16 ? 16 : gPortScreenDim;
+        if (dim) {
+            int lv = 255 * (16 - dim) / 16;
+            for (int i = 0; i < width * height; i++) {
+                uint16_t c = sFrame[i];
+                int r = (c & 31) * lv / 255, g = ((c >> 5) & 31) * lv / 255, b = ((c >> 10) & 31) * lv / 255;
+                sFrame[i] = (uint16_t)(r | (g << 5) | (b << 10));
+            }
+        }
+    }
 }
 
 uint16_t Backend_PollKeys(void)

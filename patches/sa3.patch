@@ -1155,7 +1155,7 @@ index 8e7aa2ca..2dbce53a 100644
  // Copies the font to VRAM and displays the input text by using it as tileset.
  s32 RenderText(void *dest, const void *font, u16 x, u16 y, u8 bg, const char *text, u8 palette)
 diff --git a/src/code_0_0.c b/src/code_0_0.c
-index 55027065..74976ca0 100644
+index 55027065..12c61224 100644
 --- a/src/code_0_0.c
 +++ b/src/code_0_0.c
 @@ -836,6 +836,17 @@ void sub_8001D58(VoidFn voidFn, u16 color)
@@ -1176,7 +1176,7 @@ index 55027065..74976ca0 100644
  
      t = TaskCreate(Task_8000918, sizeof(SaveManager), 0x1000, 0, NULL);
      mgr = TASK_DATA(t);
-@@ -851,8 +862,151 @@ void sub_8001DDC(u32 playerId)
+@@ -851,8 +862,155 @@ void sub_8001DDC(u32 playerId)
      ValidateSaveSector(&gSaveSectorData, playerId);
  }
  
@@ -1254,7 +1254,7 @@ index 55027065..74976ca0 100644
 +#endif
 +
 +// sa3-3ds: the Settings' screen size (options_menu.c: 0 the 3DS's, 1 Fit,
-+// 2 the GBA's), kept in a block of its own after the Altar records' (not
++// 2 the GBA's) and screen (0 the top one, 1 the bottom: gPortScreenBottom, view.c), kept in a block of its own after the Altar records' (not
 +// reset by Delete Game Data), read with the save.
 +#define PORT_SETTINGS_AT    0x10100
 +#define PORT_SETTINGS_MAGIC 0x53503353 // "S3PS"
@@ -1262,11 +1262,12 @@ index 55027065..74976ca0 100644
 +    u32 magic;
 +    u16 version;
 +    u8 screenSize;
-+    u8 pad;
++    u8 screenBottom; // (0 in a save from before it: the top screen)
 +    u32 checksum;
 +} PortSettingsBlock;
 +
 +u8 gPortScreenSize; // (0 the 3DS's: the default)
++extern u8 gPortScreenBottom;
 +
 +static u32 Port_SettingsSum(const PortSettingsBlock *b)
 +{
@@ -1287,6 +1288,7 @@ index 55027065..74976ca0 100644
 +    b.magic = PORT_SETTINGS_MAGIC;
 +    b.version = 1;
 +    b.screenSize = gPortScreenSize;
++    b.screenBottom = gPortScreenBottom;
 +    b.checksum = Port_SettingsSum(&b);
 +    memcpy(FLASH_BASE + PORT_SETTINGS_AT, &b, sizeof(b));
 +}
@@ -1309,8 +1311,10 @@ index 55027065..74976ca0 100644
 +        return;
 +    sLoaded = TRUE; // (once, at the start: a game over's reload leaves it be)
 +    memcpy(&b, FLASH_BASE + PORT_SETTINGS_AT, sizeof(b));
-+    if (b.magic == PORT_SETTINGS_MAGIC && b.version == 1 && b.checksum == Port_SettingsSum(&b) && b.screenSize <= 2)
++    if (b.magic == PORT_SETTINGS_MAGIC && b.version == 1 && b.checksum == Port_SettingsSum(&b) && b.screenSize <= 2) {
 +        gPortScreenSize = b.screenSize;
++        gPortScreenBottom = b.screenBottom == 1;
++    }
 +    Port_ScreenSizeApply();
 +    {
 +        extern void Port_ResetView(void);
@@ -1328,7 +1332,7 @@ index 55027065..74976ca0 100644
      if (!(gFlags & FLAGS_NO_FLASH_MEMORY)) {
          s16 i;
  
-@@ -946,6 +1100,15 @@ void Task_8001FB0(void)
+@@ -946,6 +1104,15 @@ void Task_8001FB0(void)
  
      TaskDestroy(gCurTask);
  
@@ -1344,7 +1348,7 @@ index 55027065..74976ca0 100644
      func();
  }
  
-@@ -976,6 +1139,10 @@ s16 sub_8002024(void)
+@@ -976,6 +1143,10 @@ s16 sub_8002024(void)
      SaveSectorData *sector = &gSaveSectorData;
      s16 sectorId;
  
@@ -6009,18 +6013,22 @@ index b4d12b29..81de1f14 100644
      gHBlankCopyTarget = (void *)&REG_WIN0H;
      gHBlankCopySize = sizeof(winreg_t);
 diff --git a/src/game/sa3/options/options_menu.c b/src/game/sa3/options/options_menu.c
-index 86fd92c7..3b4b3230 100644
+index 86fd92c7..e15e0f83 100644
 --- a/src/game/sa3/options/options_menu.c
 +++ b/src/game/sa3/options/options_menu.c
-@@ -119,6 +119,197 @@ extern s32 gUnknown_080D6ED4[3];
+@@ -119,6 +119,338 @@ extern s32 gUnknown_080D6ED4[3];
  extern const TileInfo2 gUnknown_080D7458;
  extern const TileInfo2 gUnknown_080D7460;
  
 +#if PLATFORM_3DS
-+// sa3-3ds: the screen size, above the first option: L and R choose the 3DS's
-+// size (400x240), Fit (320x240) or the GBA's (saved at once: code_0_0.c, gPortScreenSize; the view
++// sa3-3ds: the screen size, above the first option: R steps through the 3DS's
++// size (400x240), Fit (320x240) and the GBA's (saved at once: code_0_0.c, gPortScreenSize; the view
 +// changed as the menu is left, TaskDestructor_Options). Drawn here: a white
 +// pill as the header's, in its palette (6), 128x16 from four 32x16 sprites.
++// And left of the options, upright: L switches the game between the top
++// screen and the bottom one (gPortScreenBottom: the picture faded to black,
++// saved and switched there, faded in again; no keys meanwhile), 16x96 from
++// three 16x32 sprites.
 +extern u8 gPortScreenSize;
 +extern void Port_ScreenSizeStore(void);
 +extern void Port_ScreenSizeApply(void);
@@ -6053,6 +6061,22 @@ index 86fd92c7..3b4b3230 100644
 +#define PORT_SIZE_X    (DISPLAY_WIDTH - PORT_SIZE_W) // (right of the header: its rounded ends leave a pixel free at the GBA screen's right edge)
 +#define PORT_SIZE_REST 9
 +static u8 sPortSizePix[PORT_SIZE_H][PORT_SIZE_W];
++static u8 *sPortPix = &sPortSizePix[0][0]; // (the pixels being drawn: the size pill's or the screen pill's)
++static s32 sPortPixW = PORT_SIZE_W, sPortPixH = PORT_SIZE_H;
++
++#define PORT_SCR_W     16
++#define PORT_SCR_H     96 // (the pill 82 of it)
++#define PORT_SCR_TILES (PORT_SCR_W / 8 * PORT_SCR_H / 8)
++#define PORT_SCR_REST  10 // (its x: left of the options' bars)
++#define PORT_SCR_Y     52
++extern u8 gPortScreenBottom;
++extern int gPortScreenDim;
++static u8 *sPortScrTiles;
++static u8 sPortScrShown = 0xFF;
++static s16 sPortScrX;       // (where it is: flying in and out from the left)
++static u8 sPortFlip;        // (the switch: 0 none, 1 fading out, 2 black, 3 fading in)
++static u8 sPortFlipWait;
++static u8 sPortScrPix[PORT_SCR_H][PORT_SCR_W];
 +
 +// 5x7 letters, a row a byte (bit 4 the leftmost)
 +static const u8 sPortSizeFont[][7] = {
@@ -6067,13 +6091,16 @@ index 86fd92c7..3b4b3230 100644
 +    { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }, // A
 +    { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F }, // L
 +    { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 }, // R
++    { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }, // O
++    { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 }, // P
 +};
++static const u8 sPortScrWords[2][3] = { { 5, 11, 12 }, { 7, 11, 5 } }; // TOP, BOT
 +static const u8 sPortSizeWords[3][3] = { { 0, 1, 2 }, { 3, 4, 5 }, { 6, 7, 8 } };
 +
 +static void Port_SizeDot(s32 x, s32 y, u8 c)
 +{
-+    if (x >= 0 && x < PORT_SIZE_W && y >= 0 && y < PORT_SIZE_H)
-+        sPortSizePix[y][x] = c;
++    if (x >= 0 && x < sPortPixW && y >= 0 && y < sPortPixH)
++        sPortPix[y * sPortPixW + x] = c;
 +}
 +
 +// A letter at (x, y), outlined (outline: its colour, or 0 none)
@@ -6112,19 +6139,20 @@ index 86fd92c7..3b4b3230 100644
 +{
 +    u8 tiles[PORT_SIZE_TILES * TILE_SIZE_4BPP];
 +    s32 i, x, y;
++    sPortPix = &sPortSizePix[0][0];
++    sPortPixW = PORT_SIZE_W;
++    sPortPixH = PORT_SIZE_H;
 +    memset(sPortSizePix, PSC_CLEAR, sizeof(sPortSizePix));
 +    // (the pill: white, a light shade along its bottom, as the header's)
 +    Port_SizeBox(0, 1, PORT_SIZE_W - 1, 14, 7, PSC_LIGHT);
 +    Port_SizeBox(0, 1, PORT_SIZE_W - 1, 13, 7, PSC_WHITE);
-+    // (the shoulder buttons: dark keys with white letters)
-+    Port_SizeBox(5, 3, 15, 12, 3, PSC_DARK);
-+    Port_SizeLetter(8, 4, 9, PSC_WHITE, 0);
++    // (its shoulder button, R: a dark key with a white letter)
 +    Port_SizeBox(PORT_SIZE_W - 16, 3, PORT_SIZE_W - 6, 12, 3, PSC_DARK);
 +    Port_SizeLetter(PORT_SIZE_W - 13, 4, 10, PSC_WHITE, 0);
 +    // (the three sizes: the chosen one orange, outlined black as the header's
 +    // letters, on a yellow underline; the others grey)
 +    for (i = 0; i < 3; i++) {
-+        s32 cx = 37 + i * 27, lx = cx - 8;
++        s32 cx = 24 + i * 32, lx = cx - 8;
 +        if (i == sel) {
 +            for (x = lx - 2; x <= lx + 18; x++)
 +                Port_SizeDot(x, 12, PSC_YELLOW);
@@ -6191,14 +6219,131 @@ index 86fd92c7..3b4b3230 100644
 +    }
 +}
 +
-+// L and R: the size to the left or right (saved at once)
++// The screen pill's pixels: upright, the L key at its top, TOP and BOT a
++// letter under another, the chosen one orange outlined black beside a
++// yellow line, the other grey
++static void Port_ScrDraw(u8 sel)
++{
++    u8 tiles[PORT_SCR_TILES * TILE_SIZE_4BPP];
++    s32 i, k, x, y;
++    sPortPix = &sPortScrPix[0][0];
++    sPortPixW = PORT_SCR_W;
++    sPortPixH = PORT_SCR_H;
++    memset(sPortScrPix, PSC_CLEAR, sizeof(sPortScrPix));
++    // (white, a light shade along its bottom, as the other's)
++    Port_SizeBox(1, 0, 14, 81, 7, PSC_LIGHT);
++    Port_SizeBox(1, 0, 14, 80, 7, PSC_WHITE);
++    Port_SizeBox(3, 4, 12, 14, 3, PSC_DARK);
++    Port_SizeLetter(6, 6, 9, PSC_WHITE, 0);
++    for (i = 0; i < 2; i++) {
++        s32 ty = 20 + i * 32;
++        if (i == sel) {
++            for (y = ty - 2; y <= ty + 24; y++)
++                Port_SizeDot(12, y, PSC_YELLOW);
++            for (k = 0; k < 3; k++)
++                Port_SizeLetter(4, ty + k * 8, sPortScrWords[i][k], PSC_ORANGE, PSC_BLACK);
++        } else {
++            for (k = 0; k < 3; k++)
++                Port_SizeLetter(5, ty + k * 8, sPortScrWords[i][k], PSC_GREY, 0);
++        }
++    }
++    // (into three 16x32 sprites' tiles, each's 2x4 tiles in order)
++    memset(tiles, 0, sizeof(tiles));
++    for (y = 0; y < PORT_SCR_H; y++)
++        for (x = 0; x < PORT_SCR_W; x++) {
++            s32 spr = y / 32, tx = x / 8, ty = (y % 32) / 8;
++            u8 *b = &tiles[(spr * 8 + ty * 2 + tx) * TILE_SIZE_4BPP + (y & 7) * 4 + ((x & 7) >> 1)];
++            u8 c = sPortScrPix[y][x];
++            *b = (x & 1) ? (u8)((*b & 0x0F) | (c << 4)) : (u8)((*b & 0xF0) | c);
++        }
++    DmaCopy16(3, tiles, sPortScrTiles, sizeof(tiles));
++}
++
++// Left of the screen's left edge (the framed view's too): where it flies from and to
++static s16 Port_ScrHidden(void)
++{
++    s32 left = gPortFramedView ? (DISPLAY_WIDTH_VIEW - DISPLAY_WIDTH) / 2 : 0;
++    return (s16)(-left - PORT_SCR_W - 2);
++}
++
++// The screen pill: in and out as the size pill
++static void Port_ScrShow(void)
++{
++    s32 i, x, target, d;
++    if (sPortScrTiles == NULL)
++        return;
++    if (sPortScrShown != gPortScreenBottom) {
++        sPortScrShown = gPortScreenBottom;
++        Port_ScrDraw(gPortScreenBottom);
++    }
++    target = gCurTask->main == Task_808BD90 ? PORT_SCR_REST : Port_ScrHidden();
++    d = target - sPortScrX;
++    if (d != 0) {
++        s32 step = d / 4;
++        if (step == 0)
++            step = d > 0 ? 1 : -1;
++        sPortScrX += (s16)step;
++    }
++    x = sPortScrX;
++    if (x <= Port_ScrHidden())
++        return;
++    for (i = 0; i < 3; i++) {
++        OamData *o = OamMalloc(4);
++        s32 sy = PORT_SCR_Y + i * 32;
++        if (iwram_end == o)
++            return;
++        o->all.attr0 = (u16)(0x8000 | (sy & 0xFF)); // (16x32: tall, size 2)
++        o->all.attr1 = (u16)(0x8000 | (x & 0x1FF));
++        o->all.attr2 = (u16)((PORT_SIZE_PAL << 12) | (3 << 10) | (GET_TILE_NUM(sPortScrTiles) + i * 8));
++    }
++}
++
++// The switch between the screens, a step a frame: returns whether it's
++// going on (no keys for the menu meanwhile)
++#define PORT_FLIP_STEP 1 // (of 16: about a quarter of a second each way)
++static bool32 Port_FlipStep(void)
++{
++    switch (sPortFlip) {
++    case 1:
++        gPortScreenDim += PORT_FLIP_STEP;
++        if (gPortScreenDim >= 16) {
++            gPortScreenDim = 16;
++            // (black: saved, and switched at the next frame's drawing: main.c)
++            gPortScreenBottom = !gPortScreenBottom;
++            Port_ScreenSizeStore();
++            sPortFlipWait = 3;
++            sPortFlip = 2;
++        }
++        return TRUE;
++    case 2:
++        if (--sPortFlipWait == 0)
++            sPortFlip = 3;
++        return TRUE;
++    case 3:
++        gPortScreenDim -= PORT_FLIP_STEP;
++        if (gPortScreenDim <= 0) {
++            gPortScreenDim = 0;
++            sPortFlip = 0;
++        }
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
++// R: the next size (saved at once); L: the other screen (faded to it)
 +static void Port_SizeKeys(void)
 +{
 +    u8 sel = gPortScreenSize;
-+    if ((L_BUTTON & gPressedKeys) && sel > 0)
-+        sel--;
-+    else if ((R_BUTTON & gPressedKeys) && sel < 2)
-+        sel++;
++    if (sPortFlip)
++        return;
++    if (L_BUTTON & gPressedKeys) {
++        m4aSongNumStart(SE_DPAD_SELECT);
++        sPortFlip = 1;
++        return;
++    }
++    if (R_BUTTON & gPressedKeys)
++        sel = (u8)((sel + 1) % 3);
 +    if (sel != gPortScreenSize) {
 +        m4aSongNumStart(SE_DPAD_SELECT);
 +        gPortScreenSize = sel;
@@ -6210,7 +6355,7 @@ index 86fd92c7..3b4b3230 100644
  void CreateOptions(u16 arg0)
  {
      OptionsMenu *options;
-@@ -173,6 +364,9 @@ void CreateOptions(u16 arg0)
+@@ -173,6 +505,9 @@ void CreateOptions(u16 arg0)
  
      m4aSongNumStart(MUS_OPTIONS_COPY);
      gStageData.playerIndex = PLAYER_1;
@@ -6220,7 +6365,7 @@ index 86fd92c7..3b4b3230 100644
  }
  
  static inline void sub_808B0A4_subinline(OptionsMenu *options)
-@@ -336,6 +530,9 @@ void Task_808B398(void)
+@@ -336,6 +671,9 @@ void Task_808B398(void)
      }
      gBldRegs.bldY = 0x10;
      gBldRegs.bldCnt = 0x3FFF;
@@ -6230,7 +6375,7 @@ index 86fd92c7..3b4b3230 100644
      if (options->unk3 != 0) {
          switch (options->unk14[options->unk8]) {
              case 0:
-@@ -365,6 +562,9 @@ void sub_808B4EC(OptionsMenu *options)
+@@ -365,6 +703,9 @@ void sub_808B4EC(OptionsMenu *options)
  {
      Background *bg0, *bg1;
      gBgCntRegs[0] = BGCNT_SCREENBASE(6) | BGCNT_CHARBASE(0) | BGCNT_PRIORITY(3) | BGCNT_16COLOR | BGCNT_TXT256x256;
@@ -6240,7 +6385,7 @@ index 86fd92c7..3b4b3230 100644
      gBgScrollRegs[0][0] = 0;
      gBgScrollRegs[0][1] = 0;
  
-@@ -388,7 +588,11 @@ void sub_808B4EC(OptionsMenu *options)
+@@ -388,7 +729,11 @@ void sub_808B4EC(OptionsMenu *options)
  
      gBgCntRegs[1] = BGCNT_TXT512x256 | BGCNT_SCREENBASE(30) | BGCNT_CHARBASE(1) | BGCNT_PRIORITY(2);
      gBgScrollRegs[1][0] = -I(options->unk30.x);
@@ -6252,7 +6397,7 @@ index 86fd92c7..3b4b3230 100644
      bg1 = &options->bgEC;
      bg1->graphics.dest = BG_CHAR_ADDR(1);
      bg1->graphics.anim = 0;
-@@ -636,6 +840,12 @@ void Task_808B9B4(void)
+@@ -636,6 +981,16 @@ void Task_808B9B4(void)
      }
  
      sub_808B664(options, 0);
@@ -6261,21 +6406,39 @@ index 86fd92c7..3b4b3230 100644
 +    sPortSizeShown = 0xFF;
 +    sPortSizeY = Port_SizeHidden();
 +    options->vramA8 += PORT_SIZE_TILES * TILE_SIZE_4BPP;
++    sPortScrTiles = options->vramA8; // (the screen pill's)
++    sPortScrShown = 0xFF;
++    sPortScrX = Port_ScrHidden();
++    options->vramA8 += PORT_SCR_TILES * TILE_SIZE_4BPP;
 +#endif
      if (options->initArg0 != 0) {
          Options_LoadSelectedMenu(options);
      }
-@@ -802,6 +1012,9 @@ void Task_808BD90(void)
+@@ -789,6 +1144,13 @@ void Task_808BD90(void)
+     u16 temp_r2;
+     u16 temp_r2_2;
+ 
++#if PLATFORM_3DS
++    if (Port_FlipStep()) { // (sa3-3ds: switching screens: no keys till it's done)
++        gPressedKeys = 0;
++        gRepeatedKeys = 0;
++        gInput = 0;
++    }
++#endif
+     sub_808BEEC(options);
+     sub_808C2E4(options);
+     sub_808CED0(options);
+@@ -802,6 +1164,9 @@ void Task_808BD90(void)
      if (sub_808BFA0(options) == 1) {
          options->unkA0.x = 0;
      }
 +#if PLATFORM_3DS
-+    Port_SizeKeys(); // (sa3-3ds: L and R, the screen size)
++    Port_SizeKeys(); // (sa3-3ds: R the screen size, L the screen)
 +#endif
      if (1 & gPressedKeys) {
          m4aSongNumStart(SE_SELECT);
          options->unkC = 0;
-@@ -863,7 +1076,11 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -863,7 +1228,11 @@ void sub_808BEEC(OptionsMenu *options)
      offsets = gBgOffsetsHBlankPrimary;
      options->unk12 = 0;
      for (var_r4 = 0; var_r4 < DISPLAY_HEIGHT; var_r4++) {
@@ -6287,7 +6450,7 @@ index 86fd92c7..3b4b3230 100644
          if ((var_r4 >= temp_r0) && (var_r4 < (s32)(temp_r0 + 0x10))) {
              for (var_r1 = 0; var_r1 < 16; var_r1++, var_r4++) {
                  *offsets = gUnknown_080D6E54[unk8][options->unk12];
-@@ -872,7 +1089,11 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -872,7 +1241,11 @@ void sub_808BEEC(OptionsMenu *options)
              options->unk12 += 1;
              var_r5 += 1;
          } else {
@@ -6300,7 +6463,7 @@ index 86fd92c7..3b4b3230 100644
              *offsets = gUnknown_080D6E54[0][0];
  #else
              // BUG: Pointer gets downcast to s16!
-@@ -881,6 +1102,14 @@ void sub_808BEEC(OptionsMenu *options)
+@@ -881,6 +1254,14 @@ void sub_808BEEC(OptionsMenu *options)
              offsets += 1;
          }
      }
@@ -6315,17 +6478,18 @@ index 86fd92c7..3b4b3230 100644
  }
  
  u32 sub_808BFA0(OptionsMenu *options)
-@@ -1460,6 +1689,9 @@ void sub_808CB74(OptionsMenu *options)
+@@ -1460,6 +1841,10 @@ void sub_808CB74(OptionsMenu *options)
              DisplaySprite(s);
          }
      }
 +#if PLATFORM_3DS
 +    Port_SizeShow(options);
++    Port_ScrShow();
 +#endif
  }
  
  void sub_808CC48(OptionsMenu *options)
-@@ -1607,7 +1839,11 @@ void sub_808CF4C(OptionsMenu *options)
+@@ -1607,7 +1992,11 @@ void sub_808CF4C(OptionsMenu *options)
  {
      Sprite *s = &options->spr34C;
      s->x = I(options->unkA0.x);
@@ -6337,7 +6501,7 @@ index 86fd92c7..3b4b3230 100644
      DisplaySprite(s);
  }
  
-@@ -1643,6 +1879,14 @@ void sub_808CFC4(OptionsMenu *options)
+@@ -1643,6 +2032,17 @@ void sub_808CFC4(OptionsMenu *options)
      }
  }
  
@@ -6348,6 +6512,9 @@ index 86fd92c7..3b4b3230 100644
 +#if PLATFORM_3DS
 +    gPortSceneOffsetY = 0;
 +    sPortSizeTiles = NULL;
++    sPortScrTiles = NULL;
++    sPortFlip = 0;
++    gPortScreenDim = 0;
 +    Port_ScreenSizeApply(); // (sa3-3ds: the screen size chosen, from the next screen on)
 +#endif
 +}

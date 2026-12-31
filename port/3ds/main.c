@@ -628,6 +628,18 @@ static void PacingFrameEnd(void)
 
 static C3D_RenderTarget *sTargetTop;
 static C3D_Mtx sProjTop;
+// sa3-3ds: the game on the bottom screen instead (Settings: gPortScreenBottom,
+// view.c), the top one black then; the status text back on the bottom one
+// when it's on the top again (GPU video only)
+static C3D_RenderTarget *sTargetBot;
+static C3D_Mtx sProjBot;
+static C3D_RenderTarget *sTarget; // (the game's screen's)
+static C3D_Mtx *sProj;
+static gfxScreen_t sScreen = GFX_TOP;
+static int sScrW = 400;     // (its width)
+static int sTopBlank;       // (frames the top screen is still to be cleared on: both its buffers)
+extern uint8_t gPortScreenBottom;
+extern int gPortScreenDim;  // (view.c: 0-16, the whole picture darkened: Settings' screen switch)
 static DVLB_s *sShaderDvlb;
 static shaderProgram_s sShader;
 static int sProjLoc;
@@ -658,9 +670,10 @@ static void GpuInit(void)
         return;
     }
     sTargetTop = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    sTargetBot = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     sShaderDvlb = DVLB_ParseFile(sPresentShader, PRESENT_SHADER_SIZE);
     sStage = linearAlloc(TEX_W * TEX_H * 2);
-    if (sTargetTop == NULL || sShaderDvlb == NULL || sStage == NULL || !C3D_TexInitVRAM(&sTex, TEX_W, TEX_H, GPU_RGB565)) {
+    if (sTargetTop == NULL || sTargetBot == NULL || sShaderDvlb == NULL || sStage == NULL || !C3D_TexInitVRAM(&sTex, TEX_W, TEX_H, GPU_RGB565)) {
         Backend_Log("video: CPU (GPU setup failed)");
         C3D_Fini();
         return;
@@ -670,6 +683,7 @@ static void GpuInit(void)
     C3D_TexSetFilter(&sTex, GPU_LINEAR, GPU_LINEAR); // (bilinear when scaled; 1:1, each pixel as it is)
     C3D_TexSetWrap(&sTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     C3D_RenderTargetSetOutput(sTargetTop, GFX_TOP, GFX_LEFT, SCREEN_TRANSFER_FLAGS);
+    C3D_RenderTargetSetOutput(sTargetBot, GFX_BOTTOM, GFX_LEFT, SCREEN_TRANSFER_FLAGS); // (drawn only while the game's there)
 
     shaderProgramInit(&sShader);
     shaderProgramSetVsh(&sShader, &sShaderDvlb->DVLE[0]);
@@ -687,6 +701,9 @@ static void GpuInit(void)
     C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
     // Screen pixels, y downwards (the 3DS's screens are turned sideways)
     Mtx_OrthoTilt(&sProjTop, 0.0f, 400.0f, 240.0f, 0.0f, 1.0f, -1.0f, true);
+    Mtx_OrthoTilt(&sProjBot, 0.0f, 320.0f, 240.0f, 0.0f, 1.0f, -1.0f, true);
+    sTarget = sTargetTop;
+    sProj = &sProjTop;
     sGpu = true;
     Backend_Log("video: GPU");
     flag = fopen(NOGPUDRAW_FLAG, "r");
@@ -735,7 +752,7 @@ static void GpuWaitForSwap(void)
     if (sCopiedTo == NULL)
         return;
     u64 giveUp = svcGetSystemTick() + SYSCLOCK_ARM11 / 30;
-    while (gspIsPresentPending(GFX_TOP) && svcGetSystemTick() < giveUp)
+    while (gspIsPresentPending(sScreen) && svcGetSystemTick() < giveUp)
         gspWaitForAnyEvent();
     sCopiedTo = NULL;
 }
@@ -761,6 +778,61 @@ void Backend_LinesDrawn(const uint16_t *frame, int width, int y0, int y1)
     sConvertedFrame = frame;
     sConvertedW = width;
     __atomic_fetch_add(&sConvertedRows, y1 - y0, __ATOMIC_RELEASE);
+}
+
+// sa3-3ds: while the game's on the bottom screen, the top one cleared to black
+// (in the frame being drawn: its two buffers, a frame each)
+static void TopBlank(void)
+{
+    if (sTopBlank <= 0)
+        return;
+    sTopBlank--;
+    C3D_RenderTargetClear(sTargetTop, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_FrameDrawOn(sTargetTop);
+}
+
+static void ResetStatusShown(void);
+
+// sa3-3ds: the game to the screen Settings chose (between frames: the last
+// one's drawing done and on its screen)
+static void ScreenFollow(void)
+{
+    gfxScreen_t want = (sGpu && gPortScreenBottom) ? GFX_BOTTOM : GFX_TOP;
+    if (want == sScreen)
+        return;
+    GpuWaitForSwap();
+    {
+        u64 giveUp = svcGetSystemTick() + SYSCLOCK_ARM11 / 30;
+        while (gspIsPresentPending(sScreen) && svcGetSystemTick() < giveUp)
+            gspWaitForAnyEvent();
+    }
+    sScreen = want;
+    if (want == GFX_BOTTOM) {
+        gfxSetDoubleBuffering(GFX_BOTTOM, true); // (drawn by the GPU each frame now)
+        sTarget = sTargetBot;
+        sProj = &sProjBot;
+        sScrW = 320;
+        sTopBlank = 2;
+    } else {
+        sTarget = sTargetTop;
+        sProj = &sProjTop;
+        sScrW = 400;
+        consoleInit(GFX_BOTTOM, &sConsole); // (single-buffered again, cleared: the status drawn again)
+        ResetStatusShown();
+    }
+    PrintStatus();
+}
+
+// The status text back on the bottom screen (a crash's or the watchdog's)
+static void ConsoleBack(void)
+{
+    if (sScreen != GFX_BOTTOM)
+        return;
+    sScreen = GFX_TOP;
+    sTarget = sTargetTop;
+    sProj = &sProjTop;
+    sScrW = 400;
+    consoleInit(GFX_BOTTOM, &sConsole);
 }
 
 static bool sListedLast; // (the last frame was drawn from its list: GPU Drawing's state left)
@@ -789,12 +861,22 @@ static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int ou
         u0 = 0.5f / TEX_W; u1 = (w - 0.5f) / TEX_W;
         v0 = 0.5f / TEX_H; v1 = (h - 0.5f) / TEX_H;
     }
-    C3D_RenderTargetClear(sTargetTop, C3D_CLEAR_ALL, 0x000000FF, 0); // black borders
-    C3D_FrameDrawOn(sTargetTop);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, &sProjTop);
+    TopBlank();
+    C3D_RenderTargetClear(sTarget, C3D_CLEAR_ALL, 0x000000FF, 0); // black borders
+    C3D_FrameDrawOn(sTarget);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sProjLoc, sProj);
     if (sListedLast)
         GpuPictureState(); // (after a list: as the picture is drawn)
     sListedLast = false;
+    if (gPortScreenDim > 0) { // (sa3-3ds: darkened, as the list's level)
+        unsigned lv = 255u * (unsigned)(16 - (gPortScreenDim > 16 ? 16 : gPortScreenDim)) / 16u;
+        C3D_TexEnv *env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_CONSTANT, GPU_TEXTURE0);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+        C3D_TexEnvColor(env, 0xFF000000 | (lv << 16) | (lv << 8) | lv);
+        sListedLast = true; // (the picture's own state again next time)
+    }
     C3D_TexBind(0, &sTex);
     C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
     C3D_ImmSendAttrib(x0, y0, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v0, 0.0f, 0.0f);
@@ -802,7 +884,7 @@ static void GpuPresent(const uint16_t *frame, int w, int h, int x, int y, int ou
     C3D_ImmSendAttrib(x0, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u0, v1, 0.0f, 0.0f);
     C3D_ImmSendAttrib(x1, y1, 0.5f, 0.0f); C3D_ImmSendAttrib(u1, v1, 0.0f, 0.0f);
     C3D_ImmDrawEnd();
-    sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    sCopiedTo = gfxGetFramebuffer(sScreen, GFX_LEFT, NULL, NULL);
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the picture was flushed)
 }
 
@@ -844,6 +926,7 @@ void Backend_DrawStart(void)
 {
     Part(T_GAME);
     PresentJobWait(); // (the last frame's list drawn: its textures and the caches free)
+    ScreenFollow(); // (sa3-3ds: the game's screen, Settings' choice)
     Part(T_JOBWAIT);
     sDrawStartTick = sMarkTick;
 }
@@ -869,14 +952,16 @@ void Backend_Present(const uint16_t *frame, int width, int height)
             ClearTop();
         PrintStatus();
     }
-    int scaled = sScaled && width * 3 / 2 <= TOP_W && height * 3 / 2 <= TOP_H;
+    int scaled = sScaled && width * 3 / 2 <= sScrW && height * 3 / 2 <= TOP_H;
     int outW = scaled ? width * 3 / 2 : width;
     int outH = scaled ? height * 3 / 2 : height;
-    if (outW > TOP_W)
-        outW = TOP_W;
+    if (outW > sScrW) { // (sa3-3ds: the 3DS size's 400 on the bottom screen: made smaller to fit)
+        outH = outH * sScrW / outW;
+        outW = sScrW;
+    }
     if (outH > TOP_H)
         outH = TOP_H;
-    int ox = (TOP_W - outW) / 2;
+    int ox = (sScrW - outW) / 2;
     int oy = (TOP_H - outH) / 2;
 
     if (sGpu) {
@@ -927,14 +1012,16 @@ void Backend_PresentList(int width, int height)
         lastH = height;
         PrintStatus();
     }
-    int scaled = sScaled && width * 3 / 2 <= TOP_W && height * 3 / 2 <= TOP_H;
+    int scaled = sScaled && width * 3 / 2 <= sScrW && height * 3 / 2 <= TOP_H;
     int outW = scaled ? width * 3 / 2 : width;
     int outH = scaled ? height * 3 / 2 : height;
-    if (outW > TOP_W)
-        outW = TOP_W;
+    if (outW > sScrW) { // (sa3-3ds: the 3DS size's 400 on the bottom screen: made smaller to fit)
+        outH = outH * sScrW / outW;
+        outW = sScrW;
+    }
     if (outH > TOP_H)
         outH = TOP_H;
-    int ox = (TOP_W - outW) / 2;
+    int ox = (sScrW - outW) / 2;
     int oy = (TOP_H - outH) / 2;
     sListDescribe += sMarkTick - sDrawStartTick;
     sJobOx = ox;
@@ -958,7 +1045,8 @@ static void PresentJobRun(void)
     C3D_FrameBegin(0); // (waits for the last frame: the GPU is done with the textures)
     sListGpuWait += svcGetSystemTick() - w0;
     u64 w1 = svcGetSystemTick();
-    GpuDraw_List(sTargetTop, &sProjTop, sJobOx, sJobOy, sJobW, sJobH);
+    TopBlank();
+    GpuDraw_List(sTarget, sProj, sJobOx, sJobOy, sJobW, sJobH);
     u64 w2 = svcGetSystemTick();
     sListCmds += w2 - w1; // (the textures' part: taken off, the meter)
     sPresentEndPending = 1;
@@ -976,7 +1064,7 @@ static void PresentJobEnd(void)
     GpuWaitForSwap();
     u64 w = svcGetSystemTick();
     sListGpuWait += w - w0;
-    sCopiedTo = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    sCopiedTo = gfxGetFramebuffer(sScreen, GFX_LEFT, NULL, NULL);
     C3D_FrameEnd(GX_CMDLIST_FLUSH); // (only the command list: the textures were flushed)
     sListEnd += svcGetSystemTick() - w;
 }
@@ -1015,7 +1103,7 @@ static void StLine(int attr, const char *fmt, ...)
 
 static void StatusTick(void)
 {
-    if (!sStDirty)
+    if (!sStDirty || sScreen == GFX_BOTTOM) // (sa3-3ds: the game's there: drawn when it's left)
         return;
     static const char *const attrs[4] = { "\x1b[0m", "\x1b[0m\x1b[1m", "\x1b[0m\x1b[31m", "\x1b[0m\x1b[33m" };
     int budget = ST_PER_FRAME, minCol = ST_COLS, maxCol = -1, left = 0;
@@ -1057,6 +1145,12 @@ static void StatusTick(void)
         // (w: the column's height in pixels (240), h: the screen's width (320))
         FlushRange(fb + (size_t)minCol * 8 * w * 2, (u32)(maxCol - minCol + 1) * 8 * w * 2);
     }
+}
+
+static void ResetStatusShown(void)
+{
+    memset(sStHave, ' ', sizeof(sStHave)); // (the console cleared: spaces there)
+    memset(sStHaveAttr, 0, sizeof(sStHaveAttr));
 }
 
 static void PrintStatus(void)
@@ -1504,6 +1598,7 @@ static void Watchdog(void *arg)
         // Stuck for 3 s or more. Report once, then again every 10 s.
         if (!reported || now - lastChange > (u64)(3 + 10 * reported) * SYSCLOCK_ARM11) {
             char line[160];
+            ConsoleBack(); // (sa3-3ds: the game's picture off the bottom screen)
             consoleSelect(&sConsole);
             printf("\x1b[18;1H\x1b[31mNo frame for %lu s:\x1b[0m        \n",
                    (unsigned long)((now - lastChange) / SYSCLOCK_ARM11));
@@ -1532,6 +1627,7 @@ static void Watchdog(void *arg)
 void Backend_Fatal(const char *msg)
 {
     Backend_Log("FATAL: %s", msg);
+    ConsoleBack(); // (sa3-3ds: the game's picture off the bottom screen)
     consoleSelect(&sConsole);
     consoleClear();
     printf("\x1b[31msa3-3ds stopped:\x1b[0m\n%s\n\nPress START to exit.\n", msg);
@@ -1730,6 +1826,7 @@ static void CrashHandler(ERRF_ExceptionInfo *excep, CpuRegisters *regs)
         FSFILE_Close(fh);
     }
 
+    ConsoleBack(); // (sa3-3ds: the game's picture off the bottom screen)
     consoleSelect(&sConsole);
     consoleClear();
     printf("\x1b[31mThe game crashed\x1b[0m (%s)\n\n", (unsigned)excep->type < 4 ? kinds[excep->type] : "exception");
