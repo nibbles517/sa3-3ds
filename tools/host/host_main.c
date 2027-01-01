@@ -567,6 +567,9 @@ int main(int argc, char **argv)
     {
         extern int gPortDebug; // (sa3-3ds: SA3HOST_RELEASE: as the 3DS without debug.txt)
         gPortDebug = getenv("SA3HOST_RELEASE") == NULL;
+        extern int gPort3DMargin; // (SA3HOST_3D: the backgrounds described past the edges, as the 3DS's in 3D)
+        if (getenv("SA3HOST_3D"))
+            gPort3DMargin = (int)(atof(getenv("SA3HOST_3D")) * 2.0 + 0.999) + 1;
     }
     {
         extern int gPortListFrameLog;

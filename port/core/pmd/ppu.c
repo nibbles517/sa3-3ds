@@ -458,14 +458,28 @@ static inline uint32_t EvenBits(uint64_t v)
     return (uint32_t)(v | (v >> 16));
 }
 
+#ifndef PPU_INSTANCE_B
+int gPort3DMargin; // (sa3-3ds: the 3DS's 3D picture: a line's cache pieces at the screen's edges described this far past them, a layer moved by its depth showing them)
+#else
+extern int gPort3DMargin;
+#endif
+
 static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
 {
     const int wPx = c->tilesW * 8;
     const int tx0 = x >> 3, skip = x & 7, ty = y >> 3;
     const int k = (skip + sW + 7) >> 3; // tile columns the line covers (at most 42)
     const uint64_t cols = (1ull << k) - 1;
+    // (sa3-3ds: the tiles to decode: with gPort3DMargin, those past the edges too)
+    const int dm = sListMode ? gPort3DMargin : 0;
+    const int xd = (x - dm) & (wPx - 1), tx0d = xd >> 3;
+    int kd = ((xd & 7) + sW + 2 * dm + 7) >> 3;
+    if (kd > c->tilesW)
+        kd = c->tilesW;
+    const uint64_t colsd = dm ? (kd >= 64 ? ~0ull : (1ull << kd) - 1) : cols;
+    const int tx0u = dm ? tx0d : tx0;
 
-    uint64_t todo = CacheRowBits(c->todo[ty], c->tilesW, tx0) & cols;
+    uint64_t todo = CacheRowBits(c->todo[ty], c->tilesW, tx0u) & colsd;
     if (__builtin_expect(c == gBgCacheHelp, 0)) {
         // (sa3-3ds: the other core helping with this cache's tiles: each taken
         // by clearing its bit (whoever clears it decodes it); then those it
@@ -474,7 +488,7 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
             uint32_t lo32 = (uint32_t)todo;
             int i = lo32 ? __builtin_ctz(lo32) : 32 + __builtin_ctz((uint32_t)(todo >> 32));
             todo &= todo - 1;
-            int tx = (tx0 + i) & (c->tilesW - 1);
+            int tx = (tx0u + i) & (c->tilesW - 1);
             uint32_t bit = 1u << (tx & 31);
             if (__atomic_fetch_and(&c->todo[ty][tx >> 5], ~bit, __ATOMIC_ACQ_REL) & bit)
                 BgCache_Decode(c, tx, ty);
@@ -482,7 +496,7 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
         for (;;) {
             uint32_t b2[2] = { __atomic_load_n(&gBgCacheHelpBusy[ty][0], __ATOMIC_ACQUIRE),
                                __atomic_load_n(&gBgCacheHelpBusy[ty][1], __ATOMIC_ACQUIRE) };
-            if (!(CacheRowBits(b2, c->tilesW, tx0) & cols))
+            if (!(CacheRowBits(b2, c->tilesW, tx0u) & colsd))
                 break;
         }
     }
@@ -490,7 +504,7 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
         uint32_t lo32 = (uint32_t)todo; // (the lowest bit: 32-bit ctz, no library call)
         int i = lo32 ? __builtin_ctz(lo32) : 32 + __builtin_ctz((uint32_t)(todo >> 32));
         todo &= todo - 1;
-        BgCache_Decode(c, (tx0 + i) & (c->tilesW - 1), ty);
+        BgCache_Decode(c, (tx0u + i) & (c->tilesW - 1), ty);
     }
     // (sa3-3ds: tiles the other core decoded: their pixels seen after their bits)
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -501,12 +515,12 @@ static int RenderCachedLine(BgCache *c, int y, int x, uint16_t *out)
         // described, not copied: the list's textures are coloured from the
         // colour numbers (so stale colours don't matter), but for a cache
         // without them (its colours made first where they are stale)
-        uint64_t stale = c->indexOk ? 0 : CacheRowBits(c->recolor[ty], c->tilesW, tx0) & cols;
+        uint64_t stale = c->indexOk ? 0 : CacheRowBits(c->recolor[ty], c->tilesW, tx0u) & colsd;
         while (stale) {
             uint32_t lo32 = (uint32_t)stale;
             int i = lo32 ? __builtin_ctz(lo32) : 32 + __builtin_ctz((uint32_t)(stale >> 32));
             stale &= stale - 1;
-            BgCache_Recolor(c, (tx0 + i) & (c->tilesW - 1), ty);
+            BgCache_Recolor(c, (tx0u + i) & (c->tilesW - 1), ty);
         }
         sDesc.c = c;
         sDesc.y = y;
@@ -2620,6 +2634,16 @@ int Ppu_ListLine(int line)
                 if (pa[k] < visA) pa[k] = visA;
                 if (pb[k] > visB) pb[k] = visB;
             }
+        // (sa3-3ds: the 3D picture: the cache's pieces at the screen's edges
+        // carried on past them, gPort3DMargin: a layer moved by its depth
+        // shows them, not the backdrop; not the renderer's pixels, the strips)
+        const int m3 = gPort3DMargin;
+        if (m3 > 0)
+            for (int k = 0; k < pn; k++)
+                if (pk[k] == PK_DESC || pk[k] == PK_SHIFT || pk[k] == PK_STRETCH) {
+                    if (pa[k] == 0 && visA == 0) pa[k] = -m3;
+                    if (pb[k] == sW && visB == sW) pb[k] = sW + m3;
+                }
         int pixDone = 0, anyPix = 0;
         for (int k = 0; k < pn; k++)
             anyPix |= pk[k] == PK_PIX;
@@ -2635,8 +2659,9 @@ int Ppu_ListLine(int line)
             // not, are the palettes' as they are: faded as the layer is)
             int cacheFlags = flags;
             for (int k = 0; k < pn; k++) {
-                int a = pa[k] > runX[r] ? pa[k] : runX[r];
-                int e = pb[k] < runX[r + 1] ? pb[k] : runX[r + 1];
+                int ra = (r == 0 && m3 > 0) ? -m3 : runX[r], rb = (r == runN - 1 && m3 > 0) ? sW + m3 : runX[r + 1];
+                int a = pa[k] > ra ? pa[k] : ra;
+                int e = pb[k] < rb ? pb[k] : rb;
                 if (a >= e || (pk[k] == PK_PIX) != pass)
                     continue;
                 if (pk[k] == PK_DESC)

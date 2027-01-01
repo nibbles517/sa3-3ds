@@ -1218,10 +1218,10 @@ static int GlAlphaRuns(const GpuList *l, int blend, const uint8_t *alpha, int n,
 // depths they stood apart); the players and objects (sprites, 1) at the
 // screen; the HUD (sprites, 0) out of it.
 float gGlEye;
-const float gGlDepthBgDefault[4] = { 0.15f, 0.15f, 0.7f, 1.0f };
-const float gGlDepthObjDefault[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
-float gGlDepthBg[4] = { 0.15f, 0.15f, 0.7f, 1.0f };   // (main.c's 3D menu, with debug.txt: changed there)
-float gGlDepthObj[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
+const float gGlDepthBgDefault[4] = { -0.5f, -0.5f, 2.0f, 0.95f };
+const float gGlDepthObjDefault[4] = { -0.5f, 0.0f, 0.0f, -0.5f };
+float gGlDepthBg[4] = { -0.5f, -0.5f, 2.0f, 0.95f };   // (main.c's 3D menu, with debug.txt: changed there)
+float gGlDepthObj[4] = { -0.5f, 0.0f, 0.0f, -0.5f };
 static inline float GlDepth(uint16_t key)
 {
     int prio = (key >> 8) & 3;
@@ -1568,7 +1568,8 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         const GpuQuad *q = &quads[order[n]];
         // (sa3-3ds: a whole number of pixels: a sprite at a fraction of one was
         // sampled between its texels (pieces seamed, the HUD's digits torn))
-        const float px = gGlEye != 0.0f ? pxBase + roundf(gGlEye * GlDepth(q->key) * sx) : pxBase;
+        const float shiftS = gGlEye != 0.0f ? roundf(gGlEye * GlDepth(q->key) * sx) : 0.0f;
+        const float px = pxBase + shiftS;
         // Cut to the list's area (sprites can reach past it); sa3-3ds: a
         // zoomed one (gpulist.h: zoom) to the zoom's part, drawn zoom times
         // as big from zoomDst (its texels the cut's: each zoom x zoom pixels)
@@ -1580,8 +1581,12 @@ static void GpuDrawList(C3D_RenderTarget *target, const C3D_Mtx *proj, const Gpu
         const int ax1 = st ? l->stretchSrc[2] : zm > 1 ? l->zoomSrc[2] : l->w, ay1 = st ? l->stretchSrc[3] : zm > 1 ? l->zoomSrc[3] : l->h;
         const float stX = st ? (float)l->w / (float)(ax1 - ax0) : 1.0f, stY = st ? (float)l->h / (float)(ay1 - ay0) : 1.0f;
         int dx0 = q->dx, dy0 = q->dy, dx1 = q->dx + q->w, dy1 = q->dy + q->h;
-        int cx0 = dx0 < ax0 ? ax0 : dx0, cy0 = dy0 < ay0 ? ay0 : dy0;
-        int cx1 = dx1 > ax1 ? ax1 : dx1, cy1 = dy1 > ay1 ? ay1 : dy1;
+        // (sa3-3ds: in 3D, cut where it's to be once moved: the list's area on
+        // the screen, the part past its edge (gPort3DMargin's, a sprite's) in)
+        const int mvl = (!st && zm == 1 && shiftS != 0.0f) ? (int)roundf(shiftS / sx) : 0;
+        const int cutL = ax0 - mvl, cutR = ax1 - mvl;
+        int cx0 = dx0 < cutL ? cutL : dx0, cy0 = dy0 < ay0 ? ay0 : dy0;
+        int cx1 = dx1 > cutR ? cutR : dx1, cy1 = dy1 > ay1 ? ay1 : dy1;
         if (cx0 >= cx1 || cy0 >= cy1)
             continue;
 #define GL_ZX(c) (st ? (int)((float)((c) - ax0) * stX + 0.5f) : zm > 1 ? l->zoomDst[0] + ((c) - ax0) * zm : (c))

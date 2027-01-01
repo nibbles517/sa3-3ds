@@ -639,7 +639,7 @@ static C3D_RenderTarget *sTargetBot;
 static C3D_RenderTarget *sTargetTopR;
 static int s3D;
 static float sEye; // (each eye's move at the deepest layer, in pixels: the slider's)
-#define EYE_MAX_DEFAULT 5.0f
+#define EYE_MAX_DEFAULT 8.0f
 static float sEyeMax = EYE_MAX_DEFAULT; // (the 3D menu's strength, with debug.txt)
 static int sLastFrameListed; // (the last frame shown was drawn from its list: the 3D menu draws it again)
 static int sFreezeWanted;  // (with debug.txt: SELECT+X+Y, the game held and the 3D menu shown: FreezeMenu)
@@ -984,6 +984,16 @@ void Backend_DrawStart(void)
     PresentJobWait(); // (the last frame's list drawn: its textures and the caches free)
     ScreenFollow(); // (sa3-3ds: the game's screen, Settings' choice)
     Stereo3DFollow(); // (... and the 3D slider)
+    { // (the backgrounds described past the screen's edges as far as the deepest moves: ppu.c)
+        extern int gPort3DMargin;
+        float most = 0.0f;
+        for (int k = 0; k < 4; k++) {
+            float d = fabsf(gGlDepthBg[k]);
+            if (d > most) most = d;
+        }
+        int m = s3D ? (int)ceilf(sEye * most) + 1 : 0;
+        gPort3DMargin = m > 48 ? 48 : m;
+    }
     Part(T_JOBWAIT);
     sDrawStartTick = sMarkTick;
 }

@@ -337,8 +337,8 @@ void Port_GpuListDrawSoftware(uint16_t *dst, int stride)
 void Port_GpuListDrawEye(uint16_t *dst, int stride, float eye)
 {
     static GpuQuad q[GPU_MAX_QUADS];
-    static const float bg[4] = { 0.15f, 0.15f, 0.7f, 1.0f };
-    static const float obj[4] = { -0.9f, 0.0f, 0.15f, 0.8f };
+    static const float bg[4] = { -0.5f, -0.5f, 2.0f, 0.95f };
+    static const float obj[4] = { -0.5f, 0.0f, 0.0f, -0.5f };
     int n = gGpuList.quadCount;
     memcpy(q, gGpuList.quads, (size_t)n * sizeof(q[0]));
     for (int i = 0; i < n; i++) {
