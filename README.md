@@ -3,6 +3,9 @@
 A native Nintendo 3DS port of [SAT-R/sa3](https://github.com/SAT-R/sa3), the
 decompilation of *Sonic Advance 3*.
 
+## AI DISCLAIMER!
+- You can pretty much tell this was all done with AI. The truth is, I wanted to experience my all time favorite childhood game, with a wider view, even better experience, on a console I enjoy. I don't think there's anything wrong with that, though I will never claim to be an expert on how it works. Not even in the slightest. The experts are those credited below, and it's because of them that this is even remotely possible. Don't thank me. Thank them.
+
 ## Features
 
 - **Pretty much the entire game!**
