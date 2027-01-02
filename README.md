@@ -27,6 +27,7 @@ decompilation of *Sonic Advance 3*.
 - Multiplayer is completely disabled
 - Some graphical issues every now and then, though pretty rare
 - Sound/Music has slight hitches if 60fps is not consistent. Doesn't happen in N3DS but can happen sometimes on O3DS
+- Gemerl and other robots/bosses may behave oddly in bigger screen sizes.
 - You tell me...
 
 ## To play...
