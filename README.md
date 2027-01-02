@@ -1,4 +1,4 @@
-# sa3-3ds
+# Sonic Advance 3 port for the 3DS!
 
 A native Nintendo 3DS port of [SAT-R/sa3](https://github.com/SAT-R/sa3), the
 decompilation of *Sonic Advance 3*.
