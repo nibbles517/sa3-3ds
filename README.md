@@ -3,85 +3,40 @@
 A native Nintendo 3DS port of [SAT-R/sa3](https://github.com/SAT-R/sa3), the
 decompilation of *Sonic Advance 3*.
 
-The game's C code is compiled for the 3DS's own processor: it isn't running in a
-GBA emulator. It uses sa3's portable build (the one its SDL PC port uses), with a
-3DS platform layer in place of SDL.
-
-**No game data is included.** The `.3dsx` has none of the ROM's data in it: when
-it starts, it reads it from your own copy of the game.
-
 ## Features
 
-- **The whole game, start to finish**, at 60 frames a second.
-- **Three screen sizes**, chosen in the game's Settings menu (R):
-  - **3DS**: the full 400 × 240 top screen. Stages, hubs, bosses, menus and
-    cutscenes are widened to fill it.
-  - **Fit**: 320 × 240, with the same widened scenes.
-  - **GBA**: the original 240 × 160. **Y** switches it between 1:1 and 1.5x.
-- **Top or bottom screen**, also in Settings (L): the game can be played on
-  either one.
-- **Stereoscopic 3D** with the 3D slider: each layer of the picture sits at its
-  own depth. The backdrop is deep, the level and the characters sit near the
-  screen, and the HUD floats in front.
-- **Saves**: the game saves to `SD:/3ds/sa3-3ds/sa3.sav` as it normally would,
-  Time Attack records included.
-- **GPU drawing**: almost every frame is drawn by the 3DS's GPU.
+- **Pretty much the entire game!**
+- **Increased Resolution Options**
+  - **3DS**: 400x240, Widescreen allows you to see more of the game in front, behind, above, and below!
+  - **Fit**: 320x240, more screen real-estate like above, but perfect for the bottom screen.
+  - **GBA**: 240x160, just like the original game. Can also scale the image on to the screen by pressing Y.
+- **Stereoscopic 3D**: Similar to the M2 ports 3D Classic Sonic The Hedgehog 1 and 2, though not as robust.
+- **Extras**:
+  - **Altar Emerald Time Attack**: Altar Emerald Boss is now selectable in BOSS Time Attacks.
+  - **Quit to Main Menu**: Hubs now have the option to leave the game, which results in the Game Over screen and returns you to the demo/main menu.
+  - You can bring your own save file!
 
 ## Performance
 
-- **New 3DS / New 2DS XL:** full speed essentially all the time.
-- **Old 3DS / 2DS:** full speed about 99% of the time. In the rare moments it
-  falls behind, it skips drawing a frame now and then, so the game itself keeps
-  playing and sounding at full speed.
-- **3D:** turning the 3D slider up draws every frame twice. New 3DS models keep
-  up; Old 3DS models drop some frames with 3D on.
+- **New 3DS:** Full Speed 100% of the time
+- **Old 3DS:** Full Speed 97% of the time, with some frame skipping
+  - ***Note***: enabling 3D can result in performance drops, especially on Old 3DS
 
-## Not in this release
+## Issues
 
-- **Multiplayer** isn't implemented yet and is disabled.
+- Multiplayer is completely disabled
+- Some graphical issues every now and then, though pretty rare
+- Sound/Music has slight hitches if 60fps is not consistent. Doesn't happen in N3DS but can happen sometimes on O3DS
+- You tell me...
 
-## Playing
+## To play...
 
-You need:
-
-- A 3DS with custom firmware and the Homebrew Launcher (or the Azahar emulator).
-- Your own ROM of *Sonic Advance 3* (**Europe**), SHA-1
+- 3DS with custom firmware
+- *Sonic Advance 3* (**Europe**) ROM with the following SHA-256
   `685af3a2dc0f1b3f8922e73ec42c1dc92e210e39`, named **`sa3.gba`**.
-- For sound on a 3DS, `SD:/3ds/dspfirm.cdc` (most custom firmware setups already
-  have it).
+- Make sure *dspfirm* has been dumped or you won't have sound
+- `SD:/3ds/sa3-3ds/sa3.gba` (or anywhere in `SD:/3ds/`)
 
-1. Download `sa3-3ds.3dsx` from the latest release.
-2. Copy it to `SD:/3ds/sa3-3ds/` (or anywhere in `SD:/3ds/`).
-3. Put `sa3.gba` in the same folder as the `.3dsx`, or in `SD:/3ds/sa3-3ds/`.
-4. Start it from the Homebrew Launcher.
-
-If the ROM is missing, or isn't the Europe release, the port says so and stops.
-Other releases, hacks and trimmed ROMs won't work.
-
-## Controls
-
-| 3DS | Game |
-|---|---|
-| A / B | A / B |
-| D-pad or Circle Pad | D-pad |
-| L or ZL, R or ZR | L, R |
-| START / SELECT | START / SELECT |
-| Y | GBA size: 1:1 or 1.5x |
-| HOME | the HOME Menu (quit from there) |
-
-In the Settings menu, **R** changes the screen size and **L** switches between
-the top and bottom screens. Both are saved at once.
-
-## Reporting bugs
-
-If the game crashes, it saves `crash_NNN.txt` (the crash details) and
-`crash_NNN.bmp` (the last picture shown) in `SD:/3ds/sa3-3ds/`, and says so on
-the bottom screen; press START to quit. Please attach those two files to a bug
-report.
-
-For slowdowns or other problems, create an empty `SD:/3ds/sa3-3ds/debug.txt`.
-The port then writes a log, `port.log`, next to it and shows its status on the
-other screen. Attach that log to your report.
 
 ## Credits
 
